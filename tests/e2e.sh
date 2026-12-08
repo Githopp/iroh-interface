@@ -16,8 +16,6 @@
 #   v4bridge      2-peer IPv4-only listener bridge over the mesh (tests/e2e/v4bridge)
 #   reliability   4-peer full-mesh packet-loss test (ping + iperf3 UDP) (tests/e2e/reliability)
 #   restore-offline 3-peer member-restore-with-coordinator-offline test (tests/e2e/restore-offline)
-#   file-resume   2-peer interrupted file receives resume and finish (tests/e2e/file-resume)
-#   files-authz   2-peer who may send files and where received files land (tests/e2e/files-authz)
 #   unpair        3-peer `ray unpair` device-cert revocation test (tests/e2e/unpair)
 #   manage        3-peer remote management: enrollment, delegated join/leave and
 #                 SSH grants, refused outside networks the controller coordinates
@@ -123,15 +121,9 @@ scenario_meta(){
     restore-offline) DIR="$ROOT/tests/e2e/restore-offline"
                  NAMES=(rayfish-restore-a rayfish-restore-b rayfish-restore-c)
                  LABELS=(srv-a srv-b srv-c) ;;
-    file-resume) DIR="$ROOT/tests/e2e/file-resume"
-                 NAMES=(rayfish-fresume-a rayfish-fresume-b)
-                 LABELS=(srv-a srv-b) ;;
     manage)      DIR="$ROOT/tests/e2e/manage"
                  NAMES=(rayfish-manage-c rayfish-manage-m rayfish-manage-y)
                  LABELS=(srv-c srv-m srv-y) ;;
-    files-authz) DIR="$ROOT/tests/e2e/files-authz"
-                 NAMES=(rayfish-fauthz-a rayfish-fauthz-b)
-                 LABELS=(srv-a srv-b) ;;
     unpair)      DIR="$ROOT/tests/e2e/unpair"
                  NAMES=(rayfish-unpair-a rayfish-unpair-b rayfish-unpair-c)
                  LABELS=(srv-a srv-b srv-c) ;;
@@ -163,7 +155,7 @@ case "$scenario" in -h|--help|help|"") usage 0 ;; esac
 # dispatcher per scenario (provision-if-needed + run, then teardown). Prints a
 # pass/fail summary and exits non-zero if any scenario failed.
 if [[ "$scenario" == all ]]; then
-  all_scenarios=(device-cert connect firewall closed-net apply invites dns ssh operator v4bridge reliability restore-offline file-resume files-authz manage unpair coordinators churn exit-node)
+  all_scenarios=(device-cert connect firewall closed-net apply invites dns ssh operator v4bridge reliability restore-offline manage unpair coordinators churn exit-node)
   passed=(); failed=(); skipped=()
   hint="check 'doctl compute droplet list'"
   [[ "$E2E_BACKEND" == "docker" ]] && hint="check 'docker ps -a'"

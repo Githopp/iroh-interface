@@ -71,12 +71,6 @@ pub(crate) enum Command {
         /// it, suggestions queue for `ray firewall accept`.
         #[arg(long)]
         auto_accept_firewall: bool,
-        /// Opt out of auto-accepting file transfers from your own paired devices
-        /// on this network. By default own-device offers are accepted without a
-        /// manual `ray files accept` (only offers whose sender is one of your own
-        /// devices, identity-checked); pass this to require manual acceptance.
-        #[arg(long)]
-        no_auto_accept_files: bool,
         /// Run the join on an enrolled machine instead of this one.
         #[arg(long)]
         delegate: Option<ipc::ManagedMachineSelector>,
@@ -524,23 +518,6 @@ pub(crate) enum Command {
         /// Username or numeric UID to grant operator access
         #[arg(value_hint = clap::ValueHint::Username)]
         user: String,
-    },
-    /// Send one or more files to a peer (queued if the peer is offline)
-    Send {
-        /// Peer hostname, mesh IP, or short ID
-        #[arg(add = complete::peers())]
-        peer: String,
-        /// File paths to send
-        #[arg(required = true, value_hint = clap::ValueHint::AnyPath)]
-        files: Vec<String>,
-    },
-    /// Manage incoming file transfers
-    Files {
-        #[command(subcommand)]
-        action: Option<FilesAction>,
-        /// Emit machine-readable JSON instead of styled text
-        #[arg(long, global = true)]
-        json: bool,
     },
     /// Pair this device with another device (share user identity)
     Pair {
@@ -1174,97 +1151,4 @@ pub(crate) enum ExitNodeAction {
         #[arg(add = complete::networks())]
         network: Option<String>,
     },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum FilesAction {
-    /// Accept a pending file transfer
-    Accept {
-        /// Transfer ID (from 'ray files')
-        #[arg(add = complete::incoming_files())]
-        id: u64,
-        /// Output directory (default: ~/Downloads)
-        #[arg(long, short, value_hint = clap::ValueHint::DirPath)]
-        output: Option<String>,
-    },
-    /// Decline a pending file transfer
-    ///
-    /// Drops the offer from the queue without fetching it. The sender is not
-    /// told: their offer is simply never pulled.
-    Reject {
-        /// Transfer ID (from 'ray files')
-        #[arg(add = complete::incoming_files())]
-        id: u64,
-    },
-    /// Cancel a queued send that hasn't reached its peer yet
-    Cancel {
-        /// Queued-send ID (from 'ray files')
-        #[arg(add = complete::queued_sends())]
-        id: u64,
-    },
-    /// Cancel a transfer in progress
-    ///
-    /// Cancels an outgoing transfer that has been offered or started, or stops
-    /// an incoming one, including one waiting to resume. A stopped incoming
-    /// file goes back to the queue with what was downloaded.
-    CancelTransfer {
-        /// Transfer ID (from 'ray files')
-        id: u64,
-    },
-    /// Auto-accept files from trusted peers or your own devices
-    ///
-    /// Use add/remove/list for exact peers, or <network> on|off for your own
-    /// paired devices. Enabling also accepts already-pending offers.
-    #[command(subcommand_negates_reqs = true, args_conflicts_with_subcommands = true)]
-    AutoAccept {
-        #[command(subcommand)]
-        action: Option<FilesAutoAcceptAction>,
-        /// Network name (own devices only)
-        #[arg(required = true, add = complete::networks())]
-        network: Option<String>,
-        /// `on` or `off`
-        #[arg(required = true, add = complete::words(&ON_OFF))]
-        state: Option<String>,
-    },
-    /// Set the directory auto-accepted files are written to
-    ///
-    /// An absolute path. With no argument, prints the current value; `--clear`
-    /// reverts to the download-user / operator fallback.
-    DownloadDir {
-        /// Absolute path (omit to show current)
-        #[arg(value_hint = clap::ValueHint::DirPath)]
-        path: Option<String>,
-        /// Clear the setting (revert to download-user / operator fallback)
-        #[arg(long)]
-        clear: bool,
-    },
-    /// Set the unix user that owns auto-accepted files
-    ///
-    /// Their ~/Downloads also receives the files when no download-dir is set.
-    /// With no argument, prints the current value.
-    DownloadUser {
-        /// Username or numeric uid (omit to show current)
-        #[arg(value_hint = clap::ValueHint::Username)]
-        user: Option<String>,
-        /// Clear the setting
-        #[arg(long)]
-        clear: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum FilesAutoAcceptAction {
-    /// Trust this exact peer to send files without approval
-    Add {
-        #[arg(add = complete::peers())]
-        peer: String,
-    },
-    /// Remove this peer from the trusted senders
-    Remove {
-        #[arg(add = complete::peers())]
-        peer: String,
-    },
-    /// List trusted sender identities
-    #[command(visible_alias = "ls")]
-    List,
 }

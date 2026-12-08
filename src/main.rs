@@ -140,7 +140,6 @@ fn json_requested(command: &Command) -> bool {
         | Command::V4Bridge { json }
         | Command::Mdns { json, .. }
         | Command::Dns { json, .. }
-        | Command::Files { json, .. }
         | Command::Pair { json, .. }
         | Command::Machines { json, .. }
         | Command::Controller { json, .. }
@@ -203,7 +202,6 @@ async fn run() -> Result<()> {
             hostname,
             tor,
             auto_accept_firewall,
-            no_auto_accept_files,
             delegate,
             group,
         } => match delegate {
@@ -213,14 +211,7 @@ async fn run() -> Result<()> {
                 }
                 let network = ipc::NetworkName::new(network_key);
                 let hostname = hostname.map(|value| value.parse()).transpose()?;
-                ipc_delegated_join(
-                    &machine,
-                    &network,
-                    hostname,
-                    auto_accept_firewall,
-                    !no_auto_accept_files,
-                )
-                .await
+                ipc_delegated_join(&machine, &network, hostname, auto_accept_firewall, true).await
             }
             None => {
                 ipc_join(
@@ -229,7 +220,7 @@ async fn run() -> Result<()> {
                     hostname,
                     tor,
                     auto_accept_firewall,
-                    !no_auto_accept_files,
+                    true,
                     group,
                 )
                 .await
@@ -345,8 +336,6 @@ async fn run() -> Result<()> {
         Command::Dns { action, json: _ } => cmd_dns(action).await,
         Command::Config { action, .. } => cmd_config(action).await,
         Command::SetOperator { user } => cmd_set_operator(&user).await,
-        Command::Send { peer, files } => ipc_send_files(&files, &peer).await,
-        Command::Files { action, json: _ } => ipc_files(action).await,
         Command::Pair {
             action,
             ticket,
@@ -578,41 +567,6 @@ mod tests {
             ));
         }
         assert!(Cli::try_parse_from(["ray", "identityof"]).is_err());
-    }
-
-    #[test]
-    fn file_auto_accept_supports_peers_and_legacy_network_toggle() {
-        for operation in ["add", "remove"] {
-            let cli = Cli::try_parse_from(["ray", "files", "auto-accept", operation, "build-box"])
-                .unwrap();
-            assert!(matches!(
-                cli.command,
-                Command::Files {
-                    action: Some(FilesAction::AutoAccept {
-                        action: Some(_),
-                        ..
-                    }),
-                    ..
-                }
-            ));
-        }
-        for operation in ["list", "ls"] {
-            assert!(Cli::try_parse_from(["ray", "files", "auto-accept", operation]).is_ok());
-        }
-        for state in ["on", "off"] {
-            let cli =
-                Cli::try_parse_from(["ray", "files", "auto-accept", "network-a", state]).unwrap();
-            assert!(
-                matches!(cli.command, Command::Files { action: Some(FilesAction::AutoAccept { action: None, network: Some(network), state: Some(_), }), .. } if network == "network-a")
-            );
-        }
-        for args in [
-            vec!["ray", "files", "auto-accept"],
-            vec!["ray", "files", "auto-accept", "add"],
-            vec!["ray", "files", "auto-accept", "network-a"],
-        ] {
-            assert!(Cli::try_parse_from(args).is_err());
-        }
     }
 
     #[test]

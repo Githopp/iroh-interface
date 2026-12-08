@@ -67,7 +67,6 @@ const ROOT: Groups = &[
         "Devices & links",
         &["connect", "pair", "unpair", "machines", "controller"],
     ),
-    ("Files", &["send", "files"]),
     (
         "Policy",
         &["firewall", "ssh", "exit-node", "v4-bridge", "apply"],

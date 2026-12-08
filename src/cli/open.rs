@@ -6,7 +6,6 @@ use rayfish::deeplink::{RayfishLink, parse_rayfish_uri};
 
 /// A link carries no flags, so it joins the way a bare `ray join <code>` does.
 const JOIN_AUTO_ACCEPT_FIREWALL: bool = false;
-const JOIN_AUTO_ACCEPT_FILES: bool = true;
 
 pub(crate) async fn cmd_open(uri: &str) -> Result<()> {
     match parse_rayfish_uri(uri)? {
@@ -17,7 +16,7 @@ pub(crate) async fn cmd_open(uri: &str) -> Result<()> {
                 None,
                 false,
                 JOIN_AUTO_ACCEPT_FIREWALL,
-                JOIN_AUTO_ACCEPT_FILES,
+                true,
                 None,
             )
             .await
@@ -36,12 +35,10 @@ mod tests {
         match cli.command {
             Command::Join {
                 auto_accept_firewall,
-                no_auto_accept_files,
                 tor,
                 ..
             } => {
                 assert_eq!(auto_accept_firewall, JOIN_AUTO_ACCEPT_FIREWALL);
-                assert_eq!(!no_auto_accept_files, JOIN_AUTO_ACCEPT_FILES);
                 assert!(!tor);
             }
             _ => panic!("wrong command"),

@@ -24,7 +24,6 @@ mod block;
 pub(crate) mod complete;
 mod connect;
 mod exit_node;
-mod files;
 mod firewall;
 mod group;
 pub(crate) mod help;
@@ -43,7 +42,6 @@ pub(crate) use args::*;
 pub(crate) use block::*;
 pub(crate) use connect::*;
 pub(crate) use exit_node::*;
-pub(crate) use files::*;
 pub(crate) use firewall::*;
 pub(crate) use group::*;
 pub(crate) use invite::*;
@@ -67,7 +65,7 @@ pub(crate) async fn ipc_request(request: IpcMessage) -> anyhow::Result<IpcMessag
 ///
 /// The daemon parses the word again through the settings registry, which is the
 /// authority; this pre-check exists for two reasons the registry cannot serve.
-/// The `ray firewall` / `ray files` handlers print a daemon error and still
+/// The `ray firewall` handler prints a daemon error and still
 /// return `Ok(())`, so a typo caught only server-side would exit 0 instead of 1.
 /// And the wording here is the one those commands have always printed, which
 /// differs from the registry's.

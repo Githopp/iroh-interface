@@ -42,8 +42,6 @@ use crate::*;
 
 use ipc::{IpcMessage, NetworkStatus, NodeKey, NodeStatus};
 
-use super::files::format_size;
-
 /// The environment variable the installed stub sets to ask for completions.
 const VAR: &str = "COMPLETE";
 
@@ -194,59 +192,6 @@ pub(crate) fn invite_ids() -> ArgValueCompleter {
                 }),
         )
     })
-}
-
-/// Incoming transfers awaiting a decision, for `ray files accept|reject <id>`.
-pub(crate) fn incoming_files() -> ArgValueCompleter {
-    ArgValueCompleter::new(|current: &OsStr| {
-        let (files, _) = file_queues();
-        described(
-            current,
-            files.into_iter().map(|file| {
-                (
-                    file.id.to_string(),
-                    format!(
-                        "{} from {}, {}",
-                        file.filename,
-                        file.from,
-                        format_size(file.size)
-                    ),
-                )
-            }),
-        )
-    })
-}
-
-/// Sends still queued for an offline peer, for `ray files cancel <id>`.
-///
-/// The outbox, not the inbox: cancelling takes back something of ours that has
-/// not left yet, and offering an incoming id here would only ever fail.
-pub(crate) fn queued_sends() -> ArgValueCompleter {
-    ArgValueCompleter::new(|current: &OsStr| {
-        let (_, outbox) = file_queues();
-        described(
-            current,
-            outbox.into_iter().map(|file| {
-                (
-                    file.id.to_string(),
-                    format!(
-                        "{} to {}, {}",
-                        file.filename,
-                        file.peer,
-                        format_size(file.size)
-                    ),
-                )
-            }),
-        )
-    })
-}
-
-fn file_queues() -> (Vec<ipc::PendingFileInfo>, Vec<ipc::OutboxFileInfo>) {
-    ask(IpcMessage::ListFiles, |reply| match reply {
-        IpcMessage::FileList { files, outbox, .. } => Some((files, outbox)),
-        _ => None,
-    })
-    .unwrap_or_default()
 }
 
 /// Rule positions, for `ray firewall remove <index>`.
@@ -1061,16 +1006,13 @@ mod tests {
     /// is not something the model records.
     #[test]
     fn every_id_read_off_a_listing_has_a_completer() {
-        let expected: [(&[&str], &str); 10] = [
+        let expected: [(&[&str], &str); 7] = [
             (&["requests", "accept"], "id"),
             (&["requests", "deny"], "id"),
             (&["accept"], "id"),
             (&["deny"], "id"),
             (&["connect", "approve"], "id"),
             (&["invite", "revoke"], "id"),
-            (&["files", "accept"], "id"),
-            (&["files", "reject"], "id"),
-            (&["files", "cancel"], "id"),
             (&["firewall", "remove"], "index"),
         ];
         for (path, name) in expected {

@@ -112,14 +112,6 @@ pub(crate) fn print_message(message: &str) -> Result<()> {
     })
 }
 
-/// [`print_message`] with a check mark in front of the human form.
-pub(crate) fn print_checked_message(message: &str) -> Result<()> {
-    printout(&MessageOutput {
-        message,
-        checked: true,
-    })
-}
-
 /// Print the message of a daemon `Ok` reply, ending the command through
 /// [`fail_with`] or [`fail_unexpected`] for anything else.
 pub(crate) fn print_ok_reply(response: ipc::IpcMessage) -> Result<()> {
