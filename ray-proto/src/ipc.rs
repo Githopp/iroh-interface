@@ -101,10 +101,6 @@ pub enum IpcMessage {
         confirm: bool,
     },
     Status,
-    /// Build a diagnostic bundle (logs + metrics + sanitized status) on disk and
-    /// return its path plus a pre-filled GitHub issue title/body. Open to any
-    /// local user, like `Status`.
-    Report,
     /// Read the daemon's rolling log files. `since` keeps only lines newer than
     /// that long ago (`None` = everything since the last daily rotation);
     /// `follow` keeps the stream open and forwards new lines as they land.
@@ -763,14 +759,6 @@ pub enum IpcMessage {
     /// run is concatenated in order.
     LogChunk {
         data: Vec<u8>,
-    },
-    /// A diagnostic bundle was written to `path` (a `.tgz`, owned by the caller).
-    /// `issue_title`/`issue_body` pre-fill a GitHub issue; the user attaches the
-    /// bundle file manually.
-    ReportBundle {
-        path: String,
-        issue_title: String,
-        issue_body: String,
     },
     /// An invite was minted; `code` is the shareable invite string.
     InviteCreated {
@@ -2666,23 +2654,6 @@ mod tests {
                 assert_eq!(name, "test");
                 assert_eq!(network_key, key);
                 assert_eq!(my_ipv6, Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, 5));
-            }
-            _ => panic!("wrong variant"),
-        }
-    }
-
-    #[test]
-    fn test_report_bundle_roundtrip() {
-        let resp = IpcMessage::ReportBundle {
-            path: "/tmp/rayfish-report-123.tgz".to_string(),
-            issue_title: "[report] diagnostics".to_string(),
-            issue_body: "body".to_string(),
-        };
-        let bytes = rmp_serde::to_vec(&resp).unwrap();
-        let decoded: IpcMessage = rmp_serde::from_slice(&bytes).unwrap();
-        match decoded {
-            IpcMessage::ReportBundle { path, .. } => {
-                assert!(path.ends_with(".tgz"));
             }
             _ => panic!("wrong variant"),
         }

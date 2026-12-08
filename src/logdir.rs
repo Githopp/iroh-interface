@@ -1,7 +1,7 @@
 //! Filesystem location for the daemon's rolling log files.
 //!
-//! The daemon runs as root, so these files are root-owned. `ray report` reads
-//! them daemon-side (it already has access) and bundles them for the user.
+//! The daemon runs as root, so these files are root-owned; `ray logs` reads
+//! them daemon-side and streams them to the user over IPC.
 
 use std::path::PathBuf;
 

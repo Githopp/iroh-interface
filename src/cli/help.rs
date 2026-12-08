@@ -87,14 +87,8 @@ const ROOT: Groups = &[
             "set-operator",
         ],
     ),
-    (
-        "Diagnostics",
-        &["ping", "netcheck", "logs", "report", "mdns"],
-    ),
-    (
-        "Setup",
-        &["config", "update", "completions", "gui", "version"],
-    ),
+    ("Diagnostics", &["ping", "netcheck", "logs", "mdns"]),
+    ("Setup", &["config", "update", "completions", "version"]),
 ];
 
 /// `ray firewall`, the one page with enough actions to need headings: rules to
@@ -176,19 +170,6 @@ fn group(cmd: Command, path: &[&str], groups: Groups) -> Command {
     cmd.help_template(template).after_help(listing)
 }
 
-/// Whether `<command>` takes `--json`.
-///
-/// Read back out of the clap model rather than kept as a list here, so it stays
-/// true by construction as commands gain or lose the flag. The GUI asks before
-/// appending `--json` to a command line it is about to run: since the flag is no
-/// longer global, appending it to a command that does not take one is a parse
-/// error rather than something harmlessly ignored.
-pub(crate) fn supports_json(command: &str) -> bool {
-    Cli::command()
-        .find_subcommand(command)
-        .is_some_and(|sub| sub.get_arguments().any(|a| a.get_id() == "json"))
-}
-
 /// Render one page's grouped listing, pulling each description from `cmd`
 /// itself.
 fn render(cmd: &Command, groups: Groups) -> String {
@@ -238,11 +219,10 @@ mod tests {
     const LIMIT: usize = 80;
 
     #[test]
-    fn lists_browser_ui_and_operator_commands() {
+    fn lists_operator_command() {
         let cmd = command();
-        for name in ["gui", "set-operator"] {
-            assert!(cmd.find_subcommand(name).is_some(), "`{name}` is missing");
-        }
+        let name = "set-operator";
+        assert!(cmd.find_subcommand(name).is_some(), "`{name}` is missing");
     }
 
     /// Resolve a page's path against the clap model.

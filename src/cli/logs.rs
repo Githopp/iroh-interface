@@ -1,7 +1,7 @@
 //! `ray logs`: read daemon log files without root.
 //!
 //! The files are `0644 root:root` under `logdir::log_dir()`, so the read goes
-//! through the daemon over IPC, the same way `ray report` gets at them. The
+//! through the daemon over IPC. The
 //! reply is the protocol's one multi-frame response: a run of `LogChunk`s
 //! ended by an `Ok` sentinel, or never ended at all under `--follow`.
 

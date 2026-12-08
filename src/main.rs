@@ -288,7 +288,6 @@ async fn run() -> Result<()> {
         Command::Status {
             machines, with_ips, ..
         } => ipc_status(machines, with_ips).await,
-        Command::Report => ipc_report().await,
         Command::Logs { since, follow } => ipc_logs(since, follow).await,
         #[cfg(target_os = "linux")]
         Command::Rootless {
@@ -338,7 +337,6 @@ async fn run() -> Result<()> {
         Command::Install { auto_update } => cmd_install(auto_update).await,
         Command::Restart => cmd_restart().await,
         Command::Completions { shell, install } => complete::cmd_completions(shell, install),
-        Command::Gui { port, no_open } => cmd_gui(port, no_open),
         Command::Invite {
             network,
             action,

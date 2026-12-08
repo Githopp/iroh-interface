@@ -14,7 +14,7 @@ Design reasoning lives in module docs, next to the code it constrains. Read thos
 ## Build & test
 
 ```bash
-cargo -q build          # --features tor, otel
+cargo -q build          # --features tor
 cargo -q check --workspace --all-targets
 cargo -q clippy --workspace --all-targets -- -D warnings
 cargo -q test --workspace

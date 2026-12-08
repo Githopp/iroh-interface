@@ -1,4 +1,4 @@
-//! Diagnostics for `Daemon`: `status`, `build_report`, `ping`,
+//! Diagnostics for `Daemon`: `status`, `ping`,
 //! `netcheck`, and connection-info helpers. Split out of `daemon/mod.rs`.
 
 use std::collections::VecDeque;
@@ -706,130 +706,6 @@ impl Daemon {
         }
     }
 
-    /// Assemble a diagnostic `.tgz` (logs + metrics + sanitized status + system
-    /// info) on disk and return its path plus a pre-filled GitHub issue. Runs
-    /// daemon-side because the log files are root-owned; the resulting bundle is
-    /// chowned to the calling user so an unprivileged `ray report` can attach it.
-    ///
-    /// Sanitization: the bundle is built only from already-public material: the
-    /// `StatusResponse` (which never carries secret keys), counters, and the log
-    /// files. It never touches `secret_key` or `network_secret_key`.
-    ///
-    /// Running `uname`, reading the logs and compressing the bundle all block,
-    /// so that part runs on the blocking pool rather than an async worker.
-    pub(crate) async fn build_report(&self, peer: Option<&PeerIdentity>) -> IpcMessage {
-        use std::fmt::Write as _;
-
-        let requester = peer.map(PeerIdentity::report_requester);
-
-        // --- sysinfo.txt ---
-        let version = env!("CARGO_PKG_VERSION");
-        let os = std::env::consts::OS;
-        let arch = std::env::consts::ARCH;
-        let uptime = self.start.elapsed().as_secs();
-        let active = self.active.load(Ordering::SeqCst);
-        // Everything after the `uname` line, which the blocking part fills in.
-        let mut sysinfo = String::new();
-        let _ = writeln!(sysinfo, "endpoint_id: {}", self.transport.endpoint.id());
-        let _ = writeln!(sysinfo, "uptime_secs: {uptime}");
-        let _ = writeln!(sysinfo, "active: {active}");
-        let _ = writeln!(sysinfo, "networks: {}", self.registry.networks.len());
-
-        // --- metrics.txt ---
-        let snap = self.transport.stats.snapshot(self.start);
-        let total_drops: u64 = snap.drops.iter().map(|(_, c)| c).sum();
-        let mut metrics = String::new();
-        let _ = writeln!(metrics, "packets_rx: {}", snap.packets_rx);
-        let _ = writeln!(metrics, "packets_tx: {}", snap.packets_tx);
-        let _ = writeln!(metrics, "bytes_rx:   {}", snap.bytes_rx);
-        let _ = writeln!(metrics, "bytes_tx:   {}", snap.bytes_tx);
-        let _ = writeln!(metrics, "drops_total: {total_drops}");
-        for (reason, count) in &snap.drops {
-            let _ = writeln!(metrics, "  drop[{reason}]: {count}");
-        }
-
-        // --- status.txt (sanitized: StatusResponse carries no secrets) ---
-        let status = format!("{:#?}", self.status());
-
-        let written = tokio::task::spawn_blocking(move || {
-            let uname = std::process::Command::new("uname")
-                .arg("-a")
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            let mut head = String::new();
-            let _ = writeln!(head, "rayfish {version}");
-            let _ = writeln!(head, "os: {os}  arch: {arch}");
-            if !uname.is_empty() {
-                let _ = writeln!(head, "uname: {uname}");
-            }
-
-            // --- collect files for the tarball ---
-            let mut files: Vec<(String, Vec<u8>)> = vec![
-                ("sysinfo.txt".to_string(), (head + &sysinfo).into_bytes()),
-                ("metrics.txt".to_string(), metrics.into_bytes()),
-                ("status.txt".to_string(), status.into_bytes()),
-            ];
-            files.extend(collect_recent_logs());
-            let has_panics = files.iter().any(|(name, _)| name == "logs/panic.log");
-
-            // --- write the gzipped tarball ---
-            // The daemon is root and the temp directory is attacker-controlled,
-            // so allocation, writes, permissions, and ownership all stay on one
-            // exclusively-created file descriptor. A random name also prevents
-            // same-second collisions.
-            #[cfg(unix)]
-            let dir = std::path::PathBuf::from("/tmp");
-            // No fixed `/tmp` on Windows, and the service account's own temp
-            // directory is where a LocalSystem process may write.
-            #[cfg(windows)]
-            let dir = std::env::temp_dir();
-            create_report_bundle(&dir, &files, requester.as_ref()).map(|path| (path, has_panics))
-        })
-        .await;
-        let (path, has_panics) = match written {
-            Ok(Ok(written)) => written,
-            Ok(Err(e)) => return ipc_err(format!("failed to write report bundle: {e}")),
-            Err(e) => return ipc_err(format!("report task failed: {e}")),
-        };
-
-        let issue_title = if has_panics {
-            format!("[report] crash diagnostics from {os} (rayfish {version})")
-        } else {
-            format!("[report] diagnostics from {os} (rayfish {version})")
-        };
-        let mut issue_body = String::new();
-        let _ = writeln!(issue_body, "**rayfish {version}** on {os}/{arch}");
-        let _ = writeln!(issue_body);
-        if has_panics {
-            let _ = writeln!(
-                issue_body,
-                "⚠️ One or more panics were recorded — see `logs/panic.log` in the bundle.\n"
-            );
-        }
-        let _ = writeln!(
-            issue_body,
-            "Metrics: rx {} pkts / tx {} pkts, {} drops, uptime {}s",
-            snap.packets_rx, snap.packets_tx, total_drops, uptime
-        );
-        let _ = writeln!(issue_body);
-        let _ = writeln!(
-            issue_body,
-            "Diagnostic bundle: `{}` — **please attach this file to the issue.**",
-            path.display()
-        );
-        let _ = writeln!(issue_body);
-        let _ = writeln!(issue_body, "<!-- Describe what went wrong below. -->");
-
-        IpcMessage::ReportBundle {
-            path: path.display().to_string(),
-            issue_title,
-            issue_body,
-        }
-    }
-
     pub(crate) fn gather_conn_info(
         &self,
         conn: &iroh::endpoint::Connection,
@@ -1085,9 +961,9 @@ const DAY_LEN: usize = 10;
 const TS_LEN: usize = 27;
 
 /// How often `--follow` looks for appended bytes. Polling the file the daemon
-/// writes itself needs no new plumbing, shows exactly what `ray report` would
-/// bundle, and picks the daily rotation up for free by re-resolving "today"
-/// each tick.
+/// writes itself needs no new plumbing, shows exactly what the daemon wrote,
+/// and picks the daily rotation up for free by re-resolving "today" each
+/// tick.
 const FOLLOW_POLL: Duration = Duration::from_millis(500);
 
 /// How long one log frame may take to reach the client. A client that stops
@@ -1236,8 +1112,7 @@ pub(crate) async fn stream_logs<S: Hangup>(
 ///
 /// `None` selects just `today`'s file, which is everything since the last
 /// daily rotation and what a bare `ray logs` shows. `panic.log` is not in
-/// either set: it carries no timestamps to filter on, and `ray report` is what
-/// collects it.
+/// either set: it carries no timestamps to filter on.
 fn select_log_files(dir: &Path, cutoff: Option<&str>, today: &str) -> Vec<PathBuf> {
     let Some(cutoff) = cutoff else {
         let path = dir.join(format!("{LOG_PREFIX}{today}"));

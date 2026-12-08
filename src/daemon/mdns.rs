@@ -2,7 +2,7 @@
 //!
 //! Discovery runs in short windows instead of keeping its sockets open. An
 //! open mDNS socket receives every mDNS packet on the LAN, and a busy network
-//! (hotel or office Wi-Fi) sends hundreds a second, which kept the radio and
+//! (public or office Wi-Fi) sends hundreds a second, which kept the radio and
 //! CPU awake for nothing. A window opens at start, right away when the node's
 //! LAN addresses change (it joined another network), and on every wall-clock
 //! multiple of [`WINDOW_INTERVAL`] (:00, :05, :10, ...). Clock alignment is what

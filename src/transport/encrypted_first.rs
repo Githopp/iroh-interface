@@ -1,7 +1,7 @@
 //! The endpoint's own lookups (relays, pkarr) ask encrypted public DNS first
 //! and the network's nameservers only when that fails.
 //!
-//! Some networks rewrite plain DNS answers, such as a hotel filter that sends
+//! Some networks rewrite plain DNS answers, such as a public-Wi-Fi filter that sends
 //! every relay name to its block page. A rewritten answer is not a failure, so
 //! racing the network's nameservers, or asking them first, lets it win and the
 //! node reaches no relay. Encrypted answers cannot be rewritten in transit.

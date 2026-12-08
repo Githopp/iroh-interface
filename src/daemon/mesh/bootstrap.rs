@@ -798,7 +798,6 @@ async fn build_daemon_inner(
         registry,
         connection_history: Mutex::new(Default::default()),
         paired_network_joins: Arc::new(DashSet::new()),
-        start: Instant::now(),
         protocol_router: Arc::clone(&protocol_router),
         mdns,
         auto_update,
@@ -1517,8 +1516,8 @@ async fn handle_ipc_client(
         // key: <what the client sent>`, and a frame may carry a megabyte of it.
         // Unbounded, any local user (the socket is 0666 by design) could size
         // the reply and then never read it, parking a task and an fd on a write
-        // that cannot complete, and could flood the rolling log `ray report`
-        // bundles. This bounds the one reply attacker-sized input can generate;
+        // that cannot complete, and could flood the rolling log. This bounds
+        // the one reply attacker-sized input can generate;
         // it is not a general cap on how long a client can hold a task.
         Err(e) => {
             let msg = truncate(&format!("{e:#}"));

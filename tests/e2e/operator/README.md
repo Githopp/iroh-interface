@@ -22,7 +22,6 @@ real socket, a real root daemon.
 | 8 | The grant is **one UID**: mallory is still denied, still allowed to read, and alice cannot hand the grant on. |
 | 9 | The grant is persisted, not in-memory: it survives `systemctl restart rayfish`. |
 | 10 | `set-operator` on an unknown user fails cleanly and leaves the existing operator alone. |
-| 11 | `ray report` is an open read, and the bundle it hands an unprivileged requester is `0600` and owned by them — it packs the root daemon's logs, so a widened mode would publish them to every other local user. |
 
 The users are made with `useradd` and driven with `su -s /bin/bash <user> -c`
 (the node image has no sudo, and root needs no password). Assertions check the

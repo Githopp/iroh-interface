@@ -4,7 +4,7 @@ use crate::*;
 
 /// Full version string: the crate version plus the git short SHA stamped in by
 /// `build.rs` (e.g. `0.1.0 (abc12345)`). The SHA distinguishes nightly builds
-/// that share a crate version, and is what a tester quotes in a `ray report`.
+/// that share a crate version, and is what a tester quotes in a bug report.
 pub(crate) const FULL_VERSION: &str =
     concat!(env!("CARGO_PKG_VERSION"), " (", env!("RAY_GIT_SHA"), ")");
 
@@ -154,10 +154,6 @@ pub(crate) enum Command {
         #[arg(long, visible_alias = "ips")]
         with_ips: bool,
     },
-    /// Collect diagnostics and open a pre-filled GitHub issue
-    ///
-    /// Bundles the rolling log files and the forward metrics.
-    Report,
     /// Show Rayfish logs
     ///
     /// Reads daemon log files over IPC, or unified app and core logs on macOS.
@@ -255,17 +251,6 @@ pub(crate) enum Command {
         /// it for you to redirect somewhere yourself
         #[arg(long)]
         install: bool,
-    },
-    /// Start a local browser GUI
-    ///
-    /// Covers the common workflows and every CLI command.
-    Gui {
-        /// Localhost port to listen on (0 chooses a free port)
-        #[arg(long, default_value_t = 0)]
-        port: u16,
-        /// Print the URL without trying to open a browser
-        #[arg(long)]
-        no_open: bool,
     },
     /// Review and answer private network invitations
     ///

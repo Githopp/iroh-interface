@@ -262,22 +262,4 @@ OUT="$(as "$A" "$OPUSER" "ray config get mdns")"
                 || fail "the failed grant disturbed the daemon"
 
 # ---------------------------------------------------------------------------
-step "11. ray report is an open read, and the bundle it hands back stays private"
-OUT="$(as "$A" "$NOUSER" "ray report")"; rc=$?
-echo "$OUT" | strip | sed 's/^/   mallory| /' | head -4
-BUNDLE="$(echo "$OUT" | strip | grep -oE '/[^ ]+\.tgz' | head -1)"
-if [[ $rc -eq 0 && -n "$BUNDLE" ]]; then
-  pass "$NOUSER can collect a diagnostic bundle ($BUNDLE)"
-  MODE="$(on "$A" "stat -c %a $BUNDLE" | tr -d '[:space:]')"
-  OWNER="$(on "$A" "stat -c %U $BUNDLE" | tr -d '[:space:]')"
-  [[ "$MODE" == "600" ]] && pass "the bundle is 0600 (not readable by other local users)" \
-                         || fail "the bundle is mode $MODE — the root daemon's logs are world-readable"
-  [[ "$OWNER" == "$NOUSER" ]] && pass "the bundle is owned by the requester ($OWNER)" \
-                              || fail "the bundle is owned by $OWNER, not the requester"
-  on "$A" "rm -f $BUNDLE" >/dev/null 2>&1
-else
-  fail "$NOUSER could not run 'ray report' (rc=$rc)"
-fi
-
-# ---------------------------------------------------------------------------
 summary

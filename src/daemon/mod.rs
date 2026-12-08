@@ -39,11 +39,9 @@ use bytes::Bytes;
 use iroh_metrics::service::MetricsServer;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-#[cfg(unix)]
-use std::fs::OpenOptions;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 #[cfg(unix)]
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -145,34 +143,6 @@ impl PeerIdentity {
     fn unix_cred(&self) -> Option<(u32, u32)> {
         None
     }
-
-    /// This caller in the form [`create_report_bundle`] opens the bundle to.
-    fn report_requester(&self) -> ReportRequester {
-        match self {
-            #[cfg(unix)]
-            Self::Unix { uid, gid } => ReportRequester::Unix {
-                uid: *uid,
-                gid: *gid,
-            },
-            #[cfg(windows)]
-            Self::Windows { sid, .. } => ReportRequester::Windows { sid: sid.clone() },
-        }
-    }
-}
-
-/// Who asked for a diagnostics bundle, in whatever form the platform can hand a
-/// file to.
-///
-/// The bundle packs the root daemon's `rayfish=debug` logs, peer ids and mesh
-/// addresses, and `IpcMessage::Report` sits in the open-reads tier, so it is
-/// created readable by nobody and then opened to exactly this caller: chowned on
-/// Unix, granted read by SID on Windows. Not a `(u32, u32)`, because the two
-/// platforms do not agree on what identifies a caller.
-pub(crate) enum ReportRequester {
-    #[cfg(unix)]
-    Unix { uid: u32, gid: u32 },
-    #[cfg(windows)]
-    Windows { sid: String },
 }
 
 // `Daemon`'s IPC operations are split by domain into the `mesh/` submodule;
@@ -183,9 +153,6 @@ mod ipc_dispatch;
 mod mesh;
 mod op;
 pub use op::*;
-mod report;
-use report::*;
-
 // The mesh core's join handshake and background-task/reconvergence helpers were
 // moved into `mesh/{join,background}.rs`; re-export them at the daemon level so
 // `mod.rs` and the other `mesh/` submodules (via `use super::super::*`) call them
@@ -747,8 +714,6 @@ pub struct Daemon {
     /// grouped so extracted services can depend on `Arc<Transport>`
     /// instead of the whole daemon.
     transport: Arc<Transport>,
-    /// When the daemon process started, used for uptime in diagnostics.
-    start: Instant,
     /// The network-owning service. Owns the `networks` map, `peers`, `firewall`,
     /// `device_user_map`, `pruned_peers`, the DNS service, the TUN name and
     /// writer cell, and the shutdown token; Daemon reaches all of them

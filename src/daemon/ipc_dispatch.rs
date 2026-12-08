@@ -16,7 +16,6 @@ impl Daemon {
         matches!(
             req,
             IpcMessage::Status
-                | IpcMessage::Report
                 | IpcMessage::Logs { .. }
                 | IpcMessage::FirewallShow
                 | IpcMessage::FirewallTest { .. }
@@ -567,7 +566,6 @@ impl Daemon {
                 confirm,
             } => self.registry.kick_member(&network, &peer, confirm).await,
             IpcMessage::Status => IpcMessage::StatusResponse(self.status()),
-            IpcMessage::Report => self.build_report(peer.as_ref()).await,
             IpcMessage::Up { hostname } => self.activate(hostname).await,
             IpcMessage::Down => self.deactivate().await,
             IpcMessage::Shutdown => {

@@ -1,5 +1,5 @@
 //! CLI status & diagnostics output plus shared presentation helpers
-//! (`table`, `print_error`, …): status, down, report, set-hostname.
+//! (`table`, `print_error`, …): status, down, set-hostname.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -1288,63 +1288,6 @@ fn print_pending_summary(
 /// reactivate it without root.
 pub(crate) async fn ipc_down() -> Result<()> {
     ipc_mutate(ipc::IpcMessage::Down).await
-}
-
-/// Base repository for `ray report`. Swap this for a managed upload endpoint
-/// once the diagnostics service exists; the rest of the flow stays the same.
-pub(crate) const REPORT_REPO_URL: &str = "https://github.com/rayfish/rayfish";
-
-/// Ask the daemon to build a diagnostic bundle, then open a pre-filled GitHub
-/// issue so the user can attach it. The bundle is built daemon-side (logs are
-/// root-owned) and written to a path owned by the invoking user.
-pub(crate) async fn ipc_report() -> Result<()> {
-    let resp = ipc_request(ipc::IpcMessage::Report).await?;
-    match resp {
-        ipc::IpcMessage::ReportBundle {
-            path,
-            issue_title,
-            issue_body,
-        } => {
-            println!("Diagnostic bundle written to:\n  {path}\n");
-            println!(
-                "Review it before sharing — it contains your logs, virtual IPs, and peer IDs,\n\
-                 but no private keys."
-            );
-            let url = url::Url::parse_with_params(
-                &format!("{REPORT_REPO_URL}/issues/new"),
-                &[
-                    ("title", issue_title.as_str()),
-                    ("body", issue_body.as_str()),
-                ],
-            )?;
-            println!("\nOpening a pre-filled GitHub issue — attach the bundle above.");
-            if !open_url(url.as_str()) {
-                println!("\nCouldn't open a browser. Open this URL manually:\n{url}");
-            }
-        }
-        other => fail_reply("error", other),
-    }
-    Ok(())
-}
-
-/// Best-effort: open `url` in the user's default browser. Returns false if no
-/// opener is available (e.g. headless), so the caller can print it instead.
-pub(crate) fn open_url(url: &str) -> bool {
-    // Windows has no `xdg-open`, and this is the one that matters most there:
-    // the browser GUI is the only interface Windows gets. `url.dll` rather than
-    // `cmd /c start`, which needs an empty title argument before the URL and
-    // treats `&` in one as a command separator.
-    #[cfg(windows)]
-    let (opener, args): (&str, [&str; 2]) = ("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
-    #[cfg(target_os = "macos")]
-    let (opener, args): (&str, [&str; 1]) = ("open", [url]);
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let (opener, args): (&str, [&str; 1]) = ("xdg-open", [url]);
-    std::process::Command::new(opener)
-        .args(args)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 pub(crate) async fn ipc_set_hostname(network: &str, hostname: &str) -> Result<()> {
