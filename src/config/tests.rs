@@ -1640,3 +1640,19 @@ fn network_groups_lifecycle_and_created_at_order() {
     assert!(assign_network_group("home-lab", None).unwrap().is_none());
     assert!(load_network("home-lab").unwrap().unwrap().group.is_none());
 }
+
+/// A `settings.toml` written by a build that still had the self-updater keeps
+/// loading: `AppConfig` has no `deny_unknown_fields`, so the removed
+/// `auto_update*` keys are ignored rather than failing the whole file.
+#[test]
+fn config_with_removed_auto_update_keys_still_loads() {
+    let text = "\
+auto_update = true
+auto_update_last_target = \"v0.2.0\"
+auto_update_last_attempt = 1700000000
+mdns_enabled = false
+";
+    let cfg: AppConfig = toml::from_str(text).expect("legacy settings.toml must keep loading");
+    // The neighbouring known key still applies; the unknown ones are dropped.
+    assert!(!cfg.mdns_enabled);
+}

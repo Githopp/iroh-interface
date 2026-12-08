@@ -155,7 +155,7 @@ async fn resolve_relay(relay: &PkarrRelayClient, key: EndpointId) -> Result<Opti
 /// publishing coordinator's oldest supported mesh protocol (`m,<v>` =
 /// [`transport::MESH_RECORD_VERSION`]). The version lets a joiner detect an
 /// incompatible mesh protocol *before* dialing (where the versioned ALPN would
-/// otherwise reject it opaquely), so it can surface a precise "run ray update"
+/// otherwise reject it opaquely), so it can surface a precise "update rayfish"
 /// error. The record is network-key-signed, so the version can't be spoofed.
 pub fn encode_network_record(
     key: &SecretKey,

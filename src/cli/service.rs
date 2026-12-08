@@ -11,7 +11,10 @@ use rayfish::init_system::InitSystem;
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::process::Command;
+#[cfg(target_os = "macos")]
+use std::process::Stdio;
 use std::str::FromStr;
+use std::time::{Duration, Instant};
 
 /// A validated assignment using the same keys and values as `ray config set`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,12 +63,10 @@ pub(crate) fn ensure_rayfish_group() {
 }
 
 /// Strip the `" (deleted)"` marker Linux appends to `/proc/self/exe` once the
-/// running binary's inode has been unlinked. `ray update` calls `self_replace`,
-/// which unlinks the running binary, and *then* rewrites the service unit from
-/// the running exe path. Without this strip the unit would get
+/// running binary's inode has been unlinked, which is what a package upgrade
+/// that replaces the file leaves behind. Without this strip the unit would get
 /// `ExecStart=/usr/local/bin/ray (deleted) daemon` and the service would
-/// crash-loop with `unrecognized subcommand '(deleted)'`, bricking remote
-/// self-update.
+/// crash-loop with `unrecognized subcommand '(deleted)'`.
 pub(crate) fn strip_deleted_suffix(path: &str) -> &str {
     path.strip_suffix(" (deleted)").unwrap_or(path)
 }
@@ -222,7 +223,7 @@ pub(crate) async fn install_and_start_service(hostname: Option<String>) -> Resul
     // We are root here, which is what it takes to write into the directories
     // the shells already search. Doing it from the service installer is what
     // makes tab completion something you have rather than something you set up,
-    // and `ray update` comes back through here, so the stubs stay current.
+    // and every re-install comes back through here, so the stubs stay current.
     complete::install_with_service();
 
     #[cfg(target_os = "linux")]
@@ -388,24 +389,8 @@ impl Drop for WindowsOperatorClaim {
 
 /// `ray install`: install the system service if needed (or refresh an existing
 /// install), then start it and verify the daemon comes up. Requires root.
-///
-/// `--auto-update` opts this node into automatic stable updates: it is persisted
-/// to `settings.toml` *before* the (re)start so the freshly launched daemon
-/// reads it at boot and spawns the periodic update task. Unlike the other
-/// config-writing commands (which route through the daemon, see main.rs), this
-/// one writes directly: there is no daemon to route to yet, and it runs as root
-/// immediately before starting the service, so it shares the service's config
-/// dir.
-pub(crate) async fn cmd_install(auto_update: bool) -> Result<()> {
+pub(crate) async fn cmd_install() -> Result<()> {
     require_root()?;
-    if auto_update {
-        // A no-op when it is already on: the update skips the write.
-        config::update_settings(|cfg| {
-            cfg.auto_update = true;
-            Ok(())
-        })?;
-        println!("automatic stable updates enabled for this node");
-    }
     install_and_start_service(None).await
 }
 
@@ -429,7 +414,7 @@ pub(crate) fn service_unit_exists() -> bool {
 
 /// Restart the installed service via the OS service manager (without rewriting
 /// the unit file) and wait for the daemon to accept IPC again. Shared by
-/// `ray restart` and `ray update`; mirrors the `up`/`install` diagnostics.
+/// `ray restart` and the installer; mirrors the `up`/`install` diagnostics.
 #[allow(unreachable_code)]
 pub(crate) async fn restart_service_and_wait() -> Result<()> {
     #[cfg(target_os = "linux")]
@@ -535,6 +520,143 @@ pub(crate) async fn cmd_start() -> Result<()> {
         .await;
     println!("rayfish service started.");
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Daemon reachability, service teardown and process helpers
+// ---------------------------------------------------------------------------
+
+/// How long to wait for a freshly (re)started daemon to accept IPC before
+/// declaring it unreachable. Must comfortably exceed the service manager's
+/// stop-then-relaunch latency (SIGTERM → exit → respawn); the old 8s value was
+/// shorter than an ungraceful shutdown could take, so a healthy daemon was
+/// reported as "never became reachable" and a re-run would kill the one that
+/// had just come up.
+pub(crate) const DAEMON_REACHABLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Poll the IPC socket until the daemon answers or the deadline passes.
+pub(crate) async fn wait_for_daemon(timeout: Duration) -> Option<ipc::IpcFramed> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(stream) = ipc::connect().await {
+            return Some(stream);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Print the last few lines of the daemon log so a failed startup is diagnosable.
+pub(crate) fn print_daemon_log_tail() {
+    #[cfg(target_os = "macos")]
+    {
+        let path = "/var/log/rayfish.log";
+        match std::fs::read_to_string(path) {
+            Ok(contents) => {
+                let tail: Vec<&str> = contents.lines().rev().take(15).collect();
+                if tail.is_empty() {
+                    eprintln!("\n(daemon log {path} is empty)");
+                } else {
+                    eprintln!("\nLast lines of {path}:");
+                    for line in tail.into_iter().rev() {
+                        eprintln!("  {line}");
+                    }
+                }
+            }
+            Err(e) => eprintln!("\n(could not read daemon log {path}: {e})"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        eprintln!("\nRecent daemon log (journalctl -u rayfish):");
+        run_cmd("journalctl", &["-u", "rayfish", "-n", "15", "--no-pager"]);
+    }
+}
+
+/// Run a command, reporting a non-zero exit rather than failing on it.
+///
+/// Every caller is a service-manager invocation (`systemctl`, `launchctl`,
+/// `journalctl`), so there is nothing for it to do on Windows, where the SCM is
+/// driven through `windows_service` rather than a process.
+#[cfg(unix)]
+pub(crate) fn run_cmd(program: &str, args: &[&str]) {
+    match Command::new(program).args(args).status() {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("warning: `{program}` exited with {status}"),
+        Err(e) => eprintln!("warning: failed to run `{program}`: {e}"),
+    }
+}
+
+/// Run a command, ignoring its exit status and output. For the launchd teardown
+/// in `install_and_start_service`, where unloading a job that was never loaded
+/// is both expected and noisy. macOS-only, as its one caller is.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_cmd_quiet(program: &str, args: &[&str]) {
+    let _ = Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+pub(crate) fn cmd_uninstall_service() -> Result<()> {
+    // Before any teardown: without root, the completion removal and the
+    // service manager calls fail one by one and leave a half-removed install.
+    require_root()?;
+    // Take the completion stubs with it: `ray up` installed them, so an
+    // uninstall that left them behind would leave three files pointing at a
+    // binary that may be going away too.
+    complete::uninstall_system();
+
+    #[cfg(target_os = "linux")]
+    {
+        // Tear down whatever init the unit was installed under, not just the
+        // one running now, so a host that switched inits still cleans up.
+        match InitSystem::installed() {
+            Some(init) => {
+                init.disable();
+                std::fs::remove_file(init.unit_path())?;
+                if init == InitSystem::Systemd {
+                    run_cmd("systemctl", &["daemon-reload"]);
+                }
+                println!("Removed {} service.", init);
+            }
+            None => println!("Service not installed."),
+        }
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    {
+        if rayfish::windows_service::exists() {
+            rayfish::windows_service::remove()?;
+            println!("Removed Windows service.");
+        } else {
+            println!("Service not installed.");
+        }
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let path = Path::new("/Library/LaunchDaemons/com.rayfish.vpn.plist");
+        if path.exists() {
+            run_cmd("launchctl", &["unload", "-w", &path.to_string_lossy()]);
+            std::fs::remove_file(path)?;
+            println!("Removed launchd daemon.");
+        } else {
+            println!("Service not installed.");
+        }
+        return Ok(());
+    }
+
+    #[allow(unreachable_code)]
+    {
+        anyhow::bail!("service uninstallation not supported on this platform");
+    }
 }
 
 #[cfg(test)]

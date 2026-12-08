@@ -88,7 +88,7 @@ const ROOT: Groups = &[
         ],
     ),
     ("Diagnostics", &["ping", "netcheck", "mdns"]),
-    ("Setup", &["config", "update", "completions", "version"]),
+    ("Setup", &["config", "completions", "version"]),
 ];
 
 /// `ray firewall`, the one page with enough actions to need headings: rules to
@@ -444,7 +444,6 @@ mod tests {
             vec!["ray", "deny", "net", "abc123"],
             vec!["ray", "connections"],
             vec!["ray", "connections", "approve", "abc123"],
-            vec!["ray", "auto-update", "on"],
             vec!["ray", "open", "rayfish://join/abc"],
         ] {
             assert!(
@@ -466,7 +465,7 @@ mod tests {
             vec!["ray", "connect", "someidentity"],
             vec!["ray", "connect", "approve", "abc123"],
             vec!["ray", "connect", "accept", "abc123"],
-            vec!["ray", "config", "set", "auto-update", "on"],
+            vec!["ray", "config", "set", "on-demand", "on"],
         ] {
             assert!(
                 command().try_get_matches_from(line.clone()).is_ok(),
@@ -489,7 +488,7 @@ mod tests {
     #[test]
     fn no_handler_advertises_a_hidden_spelling() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli");
-        let hidden = ["accept", "deny", "connections", "auto-update", "open"];
+        let hidden = ["accept", "deny", "connections", "open"];
 
         let mut bad = Vec::new();
         for entry in std::fs::read_dir(&dir).expect("src/cli should be readable") {
@@ -527,7 +526,7 @@ mod tests {
     #[test]
     fn the_old_spellings_are_hidden() {
         let cmd = Cli::command();
-        for name in ["accept", "deny", "connections", "auto-update", "open"] {
+        for name in ["accept", "deny", "connections", "open"] {
             let sub = cmd
                 .find_subcommand(name)
                 .unwrap_or_else(|| panic!("`{name}` should still exist, just hidden"));

@@ -272,7 +272,6 @@ struct StatusJson<'a> {
     endpoint: String,
     mdns: bool,
     lan_peers: Vec<StatusLanPeer<'a>>,
-    auto_update: bool,
     active: bool,
     identity: Option<String>,
     daemon_version: &'a str,
@@ -324,24 +323,12 @@ impl DisplayOut for StatusOutput<'_> {
         } else {
             format!("{} {}", style::label("mDNS"), style::faint("off"))
         };
-        // Only surface auto-update in the header when it is on (opt-in), so the
-        // default line stays uncluttered.
-        let auto = if json.auto_update {
-            format!(
-                "      {} {}",
-                style::label("auto-update"),
-                style::green("on")
-            )
-        } else {
-            String::new()
-        };
         println!();
         println!(
-            "  {}  {}      {}{}      {} {}",
+            "  {}  {}      {}      {} {}",
             style::bold("rayfish"),
             state,
             mdns,
-            auto,
             style::label("endpoint"),
             style::value(&self.endpoint_id.fmt_short().to_string()),
         );
@@ -469,7 +456,7 @@ impl DisplayOut for StatusOutput<'_> {
             );
             println!(
                 "  {}",
-                style::faint("run `sudo ray update` to restart the daemon onto the new binary"),
+                style::faint("run `sudo ray restart` to run the new binary in the daemon"),
             );
         }
         println!();
@@ -533,7 +520,6 @@ pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()
         ipc::IpcMessage::StatusResponse(ipc::NodeStatus {
             endpoint_id,
             mdns_enabled,
-            auto_update,
             active,
             identity,
             daemon_version,
@@ -566,7 +552,6 @@ pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()
                             last_seen_secs: peer.last_seen_secs,
                         })
                         .collect(),
-                    auto_update,
                     active,
                     identity: identity.map(|id| id.to_string()),
                     daemon_version: &daemon_version,
@@ -820,7 +805,7 @@ fn network_header(net: &ipc::NetworkStatus, live: Liveness, with_ips: bool) -> S
             "\n    {}",
             style::faint(&format!(
                 "runs mesh protocol v{}, this build speaks v{}: no peer on it is reachable. \
-                 Run `ray update` so both sides match.",
+                 Update rayfish so both sides match.",
                 m.network, m.ours
             )),
         );
@@ -1180,12 +1165,12 @@ fn device_row(
             ]
         }
         // Offline, but a dial hit the mesh-version gate: flag it as incompatible
-        // (with a `ray update` nudge) rather than a plain offline peer.
+        // (with an "update rayfish" nudge) rather than a plain offline peer.
         None if peer.incompatible => vec![
             name,
             layout::Cell::new("—", style::faint("—")),
             layout::Cell::right("incompatible", style::red("incompatible")),
-            layout::Cell::new("ray update", style::faint("ray update")),
+            layout::Cell::new("update rayfish", style::faint("update rayfish")),
         ],
         // No live connection: idle (presumed reachable, dialed on demand) vs a
         // confirmed-offline peer whose last reach failed.
@@ -1325,7 +1310,6 @@ mod grouping_tests {
             endpoint: String::new(),
             mdns: false,
             lan_peers: vec![],
-            auto_update: false,
             active: true,
             identity: None,
             daemon_version: "test",
@@ -1634,7 +1618,7 @@ mod grouping_tests {
         let out = render(&net);
         assert!(out.contains("oldbox"));
         assert!(out.contains("incompatible"), "{out}");
-        assert!(out.contains("ray update"), "{out}");
+        assert!(out.contains("update rayfish"), "{out}");
         assert!(!out.contains("offline"), "{out}");
     }
 
@@ -1654,7 +1638,7 @@ mod grouping_tests {
         // Both versions, so the reader can tell which side is behind.
         assert!(out.contains("v2"), "{out}");
         assert!(out.contains("v4"), "{out}");
-        assert!(out.contains("ray update"), "{out}");
+        assert!(out.contains("Update rayfish"), "{out}");
     }
 
     /// The same header on a healthy network carries none of that.
@@ -1666,7 +1650,7 @@ mod grouping_tests {
             false,
         );
         assert!(!out.contains("incompatible"), "{out}");
-        assert!(!out.contains("ray update"), "{out}");
+        assert!(!out.contains("update rayfish"), "{out}");
     }
 
     #[test]

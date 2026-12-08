@@ -725,11 +725,6 @@ pub struct Daemon {
     paired_network_joins: Arc<DashSet<EndpointId>>,
     protocol_router: Arc<ProtocolRouter>,
     mdns: Arc<MdnsDiscovery>,
-    /// Whether this node opted into automatic stable updates
-    /// (`ray config set auto-update on` / `ray install --auto-update`). Read at
-    /// startup; when set, `run_daemon` spawns the periodic update task. Echoed
-    /// back in `ray status`.
-    auto_update: bool,
     #[cfg(target_os = "linux")]
     linux_mesh_offload: bool,
     /// Handles for the packet-forwarding tasks spawned by
@@ -1363,7 +1358,6 @@ fn global_set_message(cfg: &AppConfig, key: GlobalKey, reset: bool) -> String {
         k @ (GlobalKey::Relay
         | GlobalKey::DiscoveryDns
         | GlobalKey::DnsUpstreams
-        | GlobalKey::AutoUpdate
         | GlobalKey::OnDemand
         | GlobalKey::Ssh
         | GlobalKey::SshPort

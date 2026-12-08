@@ -203,7 +203,7 @@ fn gate_mesh_version(
     anyhow::ensure!(
         gate == VersionGate::Record,
         "incompatible mesh protocol: this network runs v{network}, this build speaks v{ours} \
-         - run `ray update` so both sides match"
+         - update rayfish so both sides match"
     );
     Ok(Some(MeshVersionMismatch { network, ours }))
 }
@@ -1638,7 +1638,7 @@ mod tests {
         let msg = format!("{err:#}");
         assert!(msg.contains("this network runs v2"), "{msg}");
         assert!(msg.contains("this build speaks v4"), "{msg}");
-        assert!(msg.contains("ray update"), "{msg}");
+        assert!(msg.contains("update rayfish"), "{msg}");
     }
 
     #[test]

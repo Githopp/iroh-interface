@@ -80,7 +80,6 @@ fn every_command_completes_from_its_canonical_name() {
         "leave",
         "firewall",
         "exit-node",
-        "auto-update",
         "set-operator",
         "identityof",
         "completions",
@@ -230,6 +229,6 @@ fn printing_a_stub_needs_no_write_access_anywhere() {
     let script = String::from_utf8_lossy(&out.stdout);
     assert!(script.starts_with("#compdef ray"), "{script}");
     // Plain `ray` on the PATH: an absolute path here would stop working the
-    // moment `ray update` replaces the binary it points at.
+    // moment the binary is upgraded and replaced on disk.
     assert!(!script.contains(RAY), "{script}");
 }

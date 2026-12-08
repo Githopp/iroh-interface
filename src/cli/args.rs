@@ -218,12 +218,7 @@ pub(crate) enum Command {
     /// Install or refresh the system service (requires root)
     ///
     /// Starts it once installed.
-    Install {
-        /// Opt this node into automatic stable updates: the daemon periodically
-        /// checks for a newer stable release and swaps + restarts onto it
-        #[arg(long)]
-        auto_update: bool,
-    },
+    Install,
     /// Restart the system service (requires root)
     Restart,
     /// Set up tab completion for your shell
@@ -538,13 +533,6 @@ pub(crate) enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// The old spelling of `ray config set auto-update on|off`.
-    #[command(name = "auto-update", hide = true)]
-    AutoUpdate {
-        /// "on" or "off"
-        #[arg(add = complete::words(&ON_OFF))]
-        state: String,
-    },
     /// View or change daemon settings
     ///
     /// `ray config get` lists every key, `ray config set --help` describes them.
@@ -625,42 +613,6 @@ pub(crate) enum Command {
     /// Print the rayfish version
     #[command(visible_alias = "ver")]
     Version,
-    /// Update rayfish to the latest GitHub release
-    ///
-    /// A one-off update. To have the daemon do it for you, turn on automatic
-    /// stable updates with `ray config set auto-update on`.
-    #[command(visible_alias = "upgrade")]
-    Update {
-        /// Reinstall even if already on the latest version
-        #[arg(long)]
-        force: bool,
-        /// Report the latest available version without installing
-        #[arg(long)]
-        check: bool,
-        /// Track the rolling `nightly` pre-release (built from every commit to
-        /// master) instead of the latest stable release
-        #[arg(long, conflicts_with_all = ["list", "version"])]
-        nightly: bool,
-        /// List the available releases (newest first) and exit
-        #[arg(long, conflicts_with_all = ["check", "force", "version"])]
-        list: bool,
-        /// Install a specific release version, e.g. 0.1.0 (downgrades allowed)
-        #[arg(long, value_name = "VERSION")]
-        version: Option<String>,
-    },
-    /// Internal detached Windows MSI updater helper.
-    #[cfg(windows)]
-    #[command(name = "windows-update-helper", hide = true)]
-    WindowsUpdateHelper {
-        #[arg(long)]
-        msi: std::path::PathBuf,
-        #[arg(long)]
-        identity: String,
-        #[arg(long)]
-        sha256: String,
-        #[arg(long)]
-        parent_pid: u32,
-    },
 }
 
 #[derive(Subcommand)]

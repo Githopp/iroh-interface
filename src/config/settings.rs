@@ -85,7 +85,6 @@ pub fn apply_global(cfg: &mut AppConfig, key: GlobalKey, value: &str, replace: b
             cfg.tcp_congestion =
                 parse_or_default(value, "TCP congestion control must be system or bbr")?
         }
-        GlobalKey::AutoUpdate => cfg.auto_update = parse_bool(value, false)?,
         GlobalKey::OnDemand => cfg.on_demand = parse_bool(value, true)?,
         // Writing `ssh_enabled` is only half of `ray firewall ssh on|off`: the
         // caller must also seed/remove the passthrough for the configured port and
@@ -229,7 +228,6 @@ pub fn render_global(cfg: &AppConfig, key: GlobalKey) -> String {
         GlobalKey::MeshOffload => on_off(cfg.mesh_offload),
         GlobalKey::TcpCongestion => cfg.tcp_congestion.as_ref().to_string(),
         GlobalKey::QuicWindowMib => cfg.quic_window_mib.to_string(),
-        GlobalKey::AutoUpdate => on_off(cfg.auto_update),
         GlobalKey::OnDemand => on_off(cfg.on_demand),
         GlobalKey::Ssh => on_off(cfg.ssh_enabled),
         GlobalKey::SshPort => cfg.ssh_port.to_string(),
@@ -479,16 +477,16 @@ mod tests {
     #[test]
     fn toggles_round_trip_and_unset_returns_each_key_to_its_own_default() {
         let mut cfg = AppConfig::default();
-        apply_global(&mut cfg, GlobalKey::AutoUpdate, "on", false).unwrap();
-        assert!(cfg.auto_update);
+        apply_global(&mut cfg, GlobalKey::Ssh, "on", false).unwrap();
+        assert!(cfg.ssh_enabled);
         apply_global(&mut cfg, GlobalKey::OnDemand, "off", false).unwrap();
         assert!(!cfg.on_demand);
 
         // The two defaults differ, so a shared "reset to false" would pass one and
         // fail the other.
-        apply_global(&mut cfg, GlobalKey::AutoUpdate, "", false).unwrap();
+        apply_global(&mut cfg, GlobalKey::Ssh, "", false).unwrap();
         apply_global(&mut cfg, GlobalKey::OnDemand, "", false).unwrap();
-        assert!(!cfg.auto_update);
+        assert!(!cfg.ssh_enabled);
         assert!(cfg.on_demand);
     }
 

@@ -254,8 +254,7 @@ impl Daemon {
     /// Apply one settings key and persist it. Serves `ray config set|unset` and
     /// every single-value command that used to carry its own IPC variant
     /// (`ray mdns`, `ray firewall on|off|reject|default`, `ray firewall ssh
-    /// on|off`, `ray files download-dir|download-user`, and the hidden
-    /// `ray auto-update`, whose only spelling is now the key itself).
+    /// on|off`, `ray files download-dir|download-user`).
     ///
     /// Dispatch is on the key's store, because the two a [`NodeKey`] can name
     /// are not interchangeable: a firewall key writes the live `ArcSwap` the
@@ -317,7 +316,6 @@ impl Daemon {
                 k @ (GlobalKey::Relay
                 | GlobalKey::DiscoveryDns
                 | GlobalKey::DnsUpstreams
-                | GlobalKey::AutoUpdate
                 | GlobalKey::OnDemand
                 | GlobalKey::QuicEngine
                 | GlobalKey::MeshOffload
@@ -924,7 +922,6 @@ fn rootless_request_supported(req: &IpcMessage) -> bool {
             NodeKey::Global(
                 GlobalKey::SshPort
                     | GlobalKey::V4Bridge
-                    | GlobalKey::AutoUpdate
                     | GlobalKey::PfPassthrough
                     | GlobalKey::DownloadUser
                     | GlobalKey::Dns
@@ -942,7 +939,7 @@ mod tests {
     fn rootless_rejects_host_network_mutations() {
         for key in [
             GlobalKey::V4Bridge,
-            GlobalKey::AutoUpdate,
+            GlobalKey::PfPassthrough,
             GlobalKey::Dns,
             GlobalKey::DownloadUser,
         ] {
@@ -1062,7 +1059,7 @@ mod tests {
             }
         }
         let other = IpcMessage::ConfigSet {
-            key: NodeKey::Global(GlobalKey::AutoUpdate),
+            key: NodeKey::Global(GlobalKey::Mdns),
             value: "on".into(),
             replace: false,
         };

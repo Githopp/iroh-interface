@@ -186,8 +186,8 @@ impl InitSystem {
         }
     }
 
-    /// A restart command the *daemon itself* can spawn and walk away from (used
-    /// by the auto-updater, which cannot wait for its own replacement).
+    /// A restart command the *daemon itself* can spawn and walk away from
+    /// (nothing may wait for its own replacement).
     ///
     /// Under systemd the restart runs in a transient `systemd-run --scope` unit
     /// so it sits **outside** `rayfish.service`'s cgroup: the service teardown

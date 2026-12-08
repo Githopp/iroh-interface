@@ -606,7 +606,7 @@ pub(crate) fn registration(shell: Shell, out: &mut dyn Write) -> Result<()> {
         anyhow::bail!("no completion support for {name}");
     };
     // The completer is plain `ray` on the PATH, not the path of the binary
-    // writing this: `ray update` replaces that binary, and an installed script
+    // writing this: a package upgrade replaces that binary, and an installed script
     // naming a path it moved away from is a script that stops working.
     completer.write_registration(VAR, "ray", "ray", "ray", out)?;
     if shell == Shell::Zsh {
@@ -764,7 +764,7 @@ fn zsh_searches(dir: &Path) -> Option<bool> {
 ///
 /// An install that predates [`zsh_system_dir`] put the file somewhere zsh never
 /// reads, and on Ubuntu that is exactly the box where completion has been
-/// quietly dead. `ray update` and `sudo ray up` both come through the install,
+/// quietly dead. `sudo ray up` and a re-install both come through the install,
 /// so that is the moment to take the dead copy away.
 fn stale_zsh_paths(root: &Path) -> Vec<PathBuf> {
     let chosen = zsh_system_dir();
@@ -831,7 +831,7 @@ fn is_root() -> bool {
 
 /// Write one stub, or leave the file alone when it already says this.
 ///
-/// Idempotent on purpose: every `sudo ray up` and every `ray update` comes
+/// Idempotent on purpose: every `sudo ray up` and every re-install comes
 /// through here, and rewriting three identical files on each one would churn
 /// mtimes for nothing. Returns whether anything changed.
 fn write_stub(shell: Shell, path: &Path) -> Result<bool> {
@@ -1023,7 +1023,7 @@ mod tests {
 
     #[test]
     fn the_stub_names_ray_on_the_path_not_this_binary() {
-        // An absolute path here would break on the next `ray update`, which
+        // An absolute path here would break on the next binary upgrade, which
         // moves the binary out from under whatever the script points at.
         let mut written = Vec::new();
         registration(Shell::Bash, &mut written).unwrap();
@@ -1223,7 +1223,7 @@ mod system_install_tests {
         }
 
         // Second time round there is nothing to do: `sudo ray up` and every
-        // `ray update` come through here, and each one must not rewrite three
+        // re-install come through here, and each one must not rewrite three
         // identical files.
         assert!(install_system_under(root.path()).is_empty());
 

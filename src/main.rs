@@ -179,10 +179,9 @@ async fn run() -> Result<()> {
             Command::Daemon { .. }
                 | Command::Start
                 | Command::Restart
-                | Command::Install { .. }
+                | Command::Install
                 | Command::Uninstall
                 | Command::SetOperator { .. }
-                | Command::Update { .. }
         );
         let rootless_daemon = matches!(cli.command, Command::Rootless { .. });
         anyhow::ensure!(
@@ -328,7 +327,7 @@ async fn run() -> Result<()> {
         Command::Stop => cmd_stop().await,
         Command::Start => cmd_start().await,
         Command::Uninstall => cmd_uninstall_service(),
-        Command::Install { auto_update } => cmd_install(auto_update).await,
+        Command::Install => cmd_install().await,
         Command::Restart => cmd_restart().await,
         Command::Completions { shell, install } => complete::cmd_completions(shell, install),
         Command::Invite {
@@ -404,7 +403,6 @@ async fn run() -> Result<()> {
         Command::Group { action, .. } => cmd_group(action.unwrap_or(GroupAction::List)).await,
         Command::Mdns { action, json: _ } => cmd_mdns(action).await,
         Command::Dns { action, json: _ } => cmd_dns(action).await,
-        Command::AutoUpdate { state } => cmd_auto_update(&state).await,
         Command::Config { action, .. } => cmd_config(action).await,
         Command::SetOperator { user } => cmd_set_operator(&user).await,
         Command::Send { peer, files } => ipc_send_files(&files, &peer).await,
@@ -422,20 +420,6 @@ async fn run() -> Result<()> {
             println!("ray {FULL_VERSION}");
             Ok(())
         }
-        Command::Update {
-            force,
-            check,
-            nightly,
-            list,
-            version,
-        } => cmd_update(force, check, nightly, list, version).await,
-        #[cfg(windows)]
-        Command::WindowsUpdateHelper {
-            msi,
-            identity,
-            sha256,
-            parent_pid,
-        } => rayfish::update::run_msi_update_helper(&msi, &identity, &sha256, parent_pid).await,
     }
 }
 
@@ -482,17 +466,6 @@ async fn cmd_dns(action: DnsAction) -> Result<()> {
     ipc_mutate(config_set(
         ipc::NodeKey::Global(ipc::GlobalKey::Dns),
         action.to_string(),
-    ))
-    .await
-}
-
-/// `ray auto-update on|off`: back-compat alias for `ray config set auto-update
-/// <on|off>`. The daemon persists it and reads it at startup, so the change
-/// takes effect on the next daemon restart.
-async fn cmd_auto_update(state: &str) -> Result<()> {
-    ipc_mutate(config_set(
-        ipc::NodeKey::Global(ipc::GlobalKey::AutoUpdate),
-        state.to_string(),
     ))
     .await
 }
@@ -641,9 +614,6 @@ async fn cmd_set_operator(user: &str) -> Result<()> {
 mod tests {
     use super::*;
     use ipc::FirewallRuleView;
-    use rayfish::update::{
-        nightly_asset_name, normalize_version, release_asset_name, version_is_newer,
-    };
 
     #[test]
     fn identityof_accepts_global_and_scoped_lookups() {
@@ -900,9 +870,10 @@ mod tests {
 
     #[test]
     fn strip_deleted_suffix_sanitizes_replaced_binary_path() {
-        // After `self_replace` unlinks the running binary, Linux reports
-        // `/proc/self/exe` with a trailing " (deleted)". The service unit must
-        // not inherit it, or the daemon crash-loops on `ray (deleted) daemon`.
+        // Once the running binary's inode has been unlinked (a package upgrade
+        // replacing the file), Linux reports `/proc/self/exe` with a trailing
+        // " (deleted)". The service unit must not inherit it, or the daemon
+        // crash-loops on `ray (deleted) daemon`.
         assert_eq!(
             strip_deleted_suffix("/usr/local/bin/ray (deleted)"),
             "/usr/local/bin/ray"
@@ -964,73 +935,6 @@ mod tests {
     fn parse_suggest_token_rejects_empty() {
         assert!(parse_suggest_token("", "--allow").is_err());
         assert!(parse_suggest_token("alice", "--allow").is_err());
-    }
-
-    #[test]
-    fn release_asset_name_maps_supported_platforms() {
-        assert_eq!(
-            release_asset_name("linux", "x86_64").unwrap(),
-            "ray-linux-x86_64"
-        );
-        assert_eq!(
-            release_asset_name("linux", "aarch64").unwrap(),
-            "ray-linux-aarch64"
-        );
-        assert_eq!(
-            release_asset_name("macos", "x86_64").unwrap(),
-            "ray-macos-x86_64"
-        );
-        assert_eq!(
-            release_asset_name("macos", "aarch64").unwrap(),
-            "ray-macos-aarch64"
-        );
-        assert_eq!(
-            release_asset_name("windows", "x86_64").unwrap(),
-            "ray-windows-x86_64.msi"
-        );
-        assert_eq!(
-            nightly_asset_name("windows", "x86_64").unwrap(),
-            "ray-windows-x86_64.exe"
-        );
-        assert_eq!(
-            nightly_asset_name("windows", "aarch64").unwrap(),
-            "ray-windows-aarch64.exe"
-        );
-    }
-
-    #[test]
-    fn release_asset_name_rejects_unsupported_platforms() {
-        assert!(release_asset_name("windows", "aarch64").is_err());
-        assert!(release_asset_name("linux", "riscv64").is_err());
-    }
-
-    #[test]
-    fn normalize_version_strips_leading_v() {
-        assert_eq!(normalize_version("v0.1.0"), "0.1.0");
-        assert_eq!(normalize_version("0.1.0"), "0.1.0");
-        assert_eq!(normalize_version("v1.2.3-rc1"), "1.2.3-rc1");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn nightly_updates_show_both_commit_labels() {
-        assert_eq!(
-            update_label("0.4.2", "nightly (abcdef12)"),
-            format!("nightly ({})", env!("RAY_GIT_SHA"))
-        );
-        assert_eq!(update_label("0.4.2", "v0.4.3"), "v0.4.2");
-    }
-
-    #[test]
-    fn version_is_newer_orders_semver() {
-        assert!(version_is_newer("0.2.0", "0.1.0"));
-        assert!(version_is_newer("1.0.0", "0.9.9"));
-        assert!(!version_is_newer("0.1.0", "0.1.0"));
-        assert!(!version_is_newer("0.1.0", "0.2.0")); // older latest ⇒ no downgrade
-        assert!(version_is_newer("0.1.0", "0.1.0-rc1")); // release beats prerelease
-        // Unparseable tags fall back to inequality.
-        assert!(version_is_newer("nightly", "0.1.0"));
-        assert!(!version_is_newer("weird", "weird"));
     }
 
     fn view(

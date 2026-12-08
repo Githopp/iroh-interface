@@ -835,20 +835,6 @@ pub struct AppConfig {
     /// `None` uses [`DEFAULT_IDLE_TIMEOUT_SECS`]. Only consulted when `on_demand`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_timeout_secs: Option<u64>,
-    /// Opt-in automatic updates: when on, the daemon periodically checks for a
-    /// newer stable release, swaps the binary, and restarts itself onto it. Off
-    /// by default; enable via `ray install --auto-update` or `ray config set auto-update on`.
-    #[serde(default)]
-    pub auto_update: bool,
-    /// Last release tag the auto-updater attempted (e.g. `v0.2.0`). Persisted so a
-    /// swapped binary that keeps mis-reporting its version can't tight-loop: the
-    /// same target is retried at most once per backoff window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_update_last_target: Option<String>,
-    /// Unix seconds of the last auto-update attempt, paired with
-    /// `auto_update_last_target` for the backoff guard.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_update_last_attempt: Option<i64>,
     /// Exact device identities allowed to send files without approval.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_auto_accept_peers: Vec<EndpointId>,
@@ -955,9 +941,6 @@ impl Default for AppConfig {
             pf_passthrough: true,
             on_demand: true,
             idle_timeout_secs: None,
-            auto_update: false,
-            auto_update_last_target: None,
-            auto_update_last_attempt: None,
             file_auto_accept_peers: Vec::new(),
             inbound: InboundPolicy::default(),
             blocked: Vec::new(),

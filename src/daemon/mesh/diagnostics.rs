@@ -473,7 +473,6 @@ impl Daemon {
         NodeStatus {
             endpoint_id: self.transport.endpoint.id(),
             mdns_enabled: self.mdns.enabled(),
-            auto_update: self.auto_update,
             active: self.active.load(Ordering::SeqCst),
             identity: Some(self.registry.own_identity()),
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),

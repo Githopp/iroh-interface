@@ -873,7 +873,7 @@ pub async fn connect_to_peer_with_alpn(
     }
     let error = mismatch.expect("at least one ALPN candidate was tried");
     Err(error).context(
-        "no shared protocol with peer; it may be running an incompatible rayfish version (run `ray update`)",
+        "no shared protocol with peer; it may be running an incompatible rayfish version (update rayfish)",
     )
 }
 

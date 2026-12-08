@@ -508,10 +508,9 @@ pub enum IpcMessage {
     Netcheck,
     /// Set one settings key (`config::settings`), whatever store backs it: the
     /// daemon dispatches on the key's scope, so this one variant serves
-    /// `ray config set`, `ray mdns`, `ray auto-update`, `ray firewall
-    /// on|off|reject|default`, `ray firewall ssh on|off` and `ray files
-    /// download-dir|download-user`. `value` is the raw word; the registry parses
-    /// it.
+    /// `ray config set`, `ray mdns`, `ray firewall on|off|reject|default`,
+    /// `ray firewall ssh on|off` and `ray files download-dir|download-user`.
+    /// `value` is the raw word; the registry parses it.
     ///
     /// Routed through the daemon rather than written client-side so the write
     /// always lands in the config dir the daemon reads: on non-Linux,
@@ -1409,11 +1408,6 @@ pub struct InactiveNetwork {
 pub struct NodeStatus {
     pub endpoint_id: EndpointId,
     pub mdns_enabled: bool,
-    /// Whether this node opted into automatic stable updates. Reflects the
-    /// running daemon's setting (which can differ from on-disk config until a
-    /// restart). Defaulted so an older CLI/daemon pair still deserializes.
-    #[serde(default)]
-    pub auto_update: bool,
     /// Whether the VPN is active (TUN up, networks connected) or on standby.
     pub active: bool,
     /// What to share for `ray connect`: the paired user identity, or this
@@ -1421,9 +1415,9 @@ pub struct NodeStatus {
     #[serde(default)]
     pub identity: Option<EndpointId>,
     /// The running daemon's compiled version (`CARGO_PKG_VERSION`). The CLI
-    /// compares it to its own version and hints `ray update` on a mismatch
-    /// — e.g. after a self-update where the daemon never restarted onto the
-    /// new binary. Empty when talking to a daemon predating this field.
+    /// compares it to its own version and hints a daemon restart on a mismatch
+    /// — e.g. after a package upgrade where the daemon kept running the old
+    /// binary. Empty when talking to a daemon predating this field.
     #[serde(default)]
     pub daemon_version: String,
     pub networks: Vec<NetworkStatus>,
@@ -1552,7 +1546,7 @@ pub struct PeerStatus {
     /// True when a mesh dial to this peer last failed because it speaks an
     /// incompatible mesh protocol version (the ALPN gate rejected it). Such a
     /// peer can't connect and would otherwise look identical to a plain offline
-    /// peer; status flags it so the user knows to run `ray update`. Cleared on any
+    /// peer; status flags it so the user knows to update rayfish. Cleared on any
     /// successful (re)connection.
     #[serde(default)]
     pub incompatible: bool,
@@ -2791,7 +2785,7 @@ mod tests {
         // the wire types must survive the named-map codec.
         for msg in [
             IpcMessage::ConfigSet {
-                key: NodeKey::Global(crate::GlobalKey::AutoUpdate),
+                key: NodeKey::Global(crate::GlobalKey::OnDemand),
                 value: "off".to_string(),
                 replace: false,
             },
@@ -2818,11 +2812,11 @@ mod tests {
         }
 
         let resp = IpcMessage::ConfigValues {
-            rows: vec![("auto-update".to_string(), "off".to_string())],
+            rows: vec![("on-demand".to_string(), "off".to_string())],
         };
         match roundtrip(&resp) {
             IpcMessage::ConfigValues { rows } => {
-                assert_eq!(rows, vec![("auto-update".to_string(), "off".to_string())]);
+                assert_eq!(rows, vec![("on-demand".to_string(), "off".to_string())]);
             }
             other => panic!("wrong variant: {other:?}"),
         }
@@ -2835,7 +2829,6 @@ mod tests {
         let resp = IpcMessage::StatusResponse(NodeStatus {
             endpoint_id: ep_id,
             mdns_enabled: true,
-            auto_update: false,
             active: true,
             identity: Some(ep_id),
             daemon_version: "0.1.0".to_string(),

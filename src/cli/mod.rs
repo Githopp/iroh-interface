@@ -36,7 +36,6 @@ mod pair;
 mod service;
 mod startup;
 mod status;
-mod update;
 mod v4_bridge;
 
 pub(crate) use alias::*;
@@ -55,7 +54,6 @@ pub(crate) use pair::*;
 pub(crate) use service::*;
 pub(crate) use startup::*;
 pub(crate) use status::*;
-pub(crate) use update::*;
 pub(crate) use v4_bridge::*;
 
 /// Send one request to the daemon and return its reply.

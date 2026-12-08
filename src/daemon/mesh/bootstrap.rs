@@ -110,14 +110,6 @@ pub async fn run_daemon(token: CancellationToken, stats: Arc<ForwardMetrics>) ->
         tracing::error!("data plane did not start: {message}");
     }
 
-    // Opt-in automatic updates: a single daemon-wide task that periodically
-    // checks for a newer stable release and swaps + restarts onto it. Desktop-only
-    // (the self-replacing updater is not built into the Android lib).
-    #[cfg(feature = "desktop")]
-    if daemon.auto_update {
-        spawn_auto_update(daemon.registry.shutdown_token.clone());
-    }
-
     let result = serve_ipc(&daemon, token, ipc).await;
 
     // Close connections while protocol handlers flush their persistent state.
@@ -791,7 +783,6 @@ async fn build_daemon_inner(
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let metrics_server: Option<MetricsServer> = None;
 
-    let auto_update = app_config.auto_update;
     let daemon = Arc::new(Daemon {
         transport,
         registry,
@@ -799,7 +790,6 @@ async fn build_daemon_inner(
         paired_network_joins: Arc::new(DashSet::new()),
         protocol_router: Arc::clone(&protocol_router),
         mdns,
-        auto_update,
         #[cfg(target_os = "linux")]
         linux_mesh_offload: app_config.mesh_offload,
         tun_tasks: Mutex::new(None),
@@ -1857,15 +1847,6 @@ async fn send_windows_reply(
         .context("timed out sending the IPC response")?
 }
 
-/// First auto-update check runs ~5 min after boot (jittered), then every 6h.
-#[cfg(feature = "desktop")]
-const AUTO_UPDATE_INITIAL_DELAY: Duration = Duration::from_secs(300);
-#[cfg(feature = "desktop")]
-const AUTO_UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-/// Restart-loop guard: refuse a repeat of the same target inside this window.
-#[cfg(feature = "desktop")]
-const AUTO_UPDATE_BACKOFF_SECS: i64 = 24 * 60 * 60;
-
 /// How often the resume watch compares clocks.
 #[cfg(target_os = "linux")]
 const RESUME_CHECK_INTERVAL: Duration = Duration::from_secs(5);
@@ -1940,112 +1921,6 @@ fn spawn_resume_watch(daemon: Arc<Daemon>) {
     });
 }
 
-/// Opt-in automatic updates: a single daemon-wide task that periodically checks
-/// GitHub for a newer stable release and, when found, swaps the binary and
-/// restarts the service onto it. All errors are logged and swallowed so the task
-/// never crashes the daemon.
-#[cfg(feature = "desktop")]
-fn spawn_auto_update(token: CancellationToken) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        // Jitter each tick so a fleet upgraded together doesn't hit the GitHub
-        // API in lockstep (anonymous limit is 60/hr per IP).
-        let first = AUTO_UPDATE_INITIAL_DELAY + Duration::from_secs(rand::random::<u64>() % 300);
-        tokio::select! {
-            _ = token.cancelled() => return,
-            _ = tokio::time::sleep(first) => {}
-        }
-        loop {
-            if let Err(e) = auto_update_once(&token).await {
-                tracing::warn!(error = %e, "auto-update check failed");
-            }
-            let next = AUTO_UPDATE_INTERVAL + Duration::from_secs(rand::random::<u64>() % 300);
-            tokio::select! {
-                _ = token.cancelled() => break,
-                _ = tokio::time::sleep(next) => {}
-            }
-        }
-    })
-}
-
-/// One auto-update cycle: check for a newer stable release and, if found and not
-/// backed off, swap the binary and trigger a self-restart. `Ok(())` means nothing
-/// needed doing (or the swap+restart was scheduled, the daemon is torn down and
-/// relaunched onto the new binary shortly after).
-#[cfg(feature = "desktop")]
-async fn auto_update_once(shutdown: &CancellationToken) -> Result<()> {
-    let current = env!("CARGO_PKG_VERSION");
-    let asset = crate::update::release_asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
-    let client = crate::update::build_http_client()?;
-    let token = crate::update::github_token();
-
-    let release = crate::update::resolve_stable_release(&client, &token).await?;
-    let tag = release.tag_name.clone();
-    let latest = crate::update::normalize_version(&tag).to_string();
-    if !crate::update::version_is_newer(&latest, current) {
-        tracing::debug!(current, latest = %latest, "auto-update: already on latest stable");
-        return Ok(());
-    }
-
-    // Restart-loop guard: refuse a repeat of the same target inside the backoff
-    // window so a bad build that keeps mis-reporting its version can't tight-loop
-    // download + restart.
-    let cfg = config::load()?;
-    let now = unix_now();
-    if !crate::update::should_attempt_target(
-        &tag,
-        cfg.auto_update_last_target.as_deref(),
-        cfg.auto_update_last_attempt,
-        now,
-        AUTO_UPDATE_BACKOFF_SECS,
-    ) {
-        tracing::warn!(target = %tag, "auto-update: recently attempted this target, backing off");
-        return Ok(());
-    }
-
-    // Record the attempt *before* swapping so a crash mid-swap still counts
-    // against the backoff; it survives the restart via settings.toml.
-    let attempted = tag.clone();
-    if let Err(e) = config::update_settings(|cfg| {
-        cfg.auto_update_last_target = Some(attempted);
-        cfg.auto_update_last_attempt = Some(now);
-        Ok(())
-    }) {
-        tracing::warn!(error = %e, "auto-update: failed to persist attempt marker");
-    }
-
-    tracing::info!(current, target = %tag, "auto-update: found newer stable release, swapping");
-    let expected = crate::update::fetch_checksum(&client, &tag, &asset).await?;
-    let bin_url = crate::update::asset_download_url(&tag, &asset);
-    #[cfg(windows)]
-    {
-        let msi = crate::update::download_msi_to_temp(&client, &bin_url, &expected, &asset).await?;
-        let identity = crate::update::fetch_version_manifest(&client, &tag, &asset).await?;
-        crate::update::schedule_msi_update(&msi, &identity, &expected)?;
-        tracing::info!(target = %identity, path = %msi.display(), "auto-update: detached Windows MSI installation scheduled");
-        shutdown.cancel();
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = shutdown;
-        crate::update::download_and_swap(&client, &bin_url, &expected, &asset).await?;
-
-        tracing::info!(target = %tag, "auto-update: binary swapped, restarting service onto it");
-        crate::update::trigger_detached_restart();
-        Ok(())
-    }
-}
-
-/// Current unix time in whole seconds (best-effort; 0 before the epoch, which
-/// never happens in practice).
-#[cfg(feature = "desktop")]
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2083,7 +1958,7 @@ mod tests {
         let msg = format!(
             "decode IPC message: {}",
             "unknown config key: bogus (mdns, relay, discovery-dns, dns-upstreams, \
-             auto-update, on-demand, ssh, download-dir, download-user, firewall.enabled, \
+             on-demand, ssh, download-dir, download-user, firewall.enabled, \
              firewall.reject, firewall.default-in, net.auto-accept-firewall, \
              net.auto-accept-files, net.ephemeral-ttl)"
         );
