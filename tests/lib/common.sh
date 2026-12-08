@@ -95,7 +95,7 @@ wait_all_ssh(){
   done
 }
 
-# seed_known_hosts <ip...> : pre-seed ~/.ssh/known_hosts so `just deploy` (which
+# seed_known_hosts <ip...> : pre-seed ~/.ssh/known_hosts so `just scp` (which
 # uses the default known_hosts) doesn't block on an interactive host-key prompt.
 seed_known_hosts(){
   local h

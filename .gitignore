@@ -4,41 +4,18 @@
 /.firecrawl
 .superpowers
 
-# Xcode build output
-macos/build/
-
-# Android build outputs / local config
-android/.gradle/
-android/.kotlin/
-android/build/
-android/app/build/
-**/jniLibs/**
-android/local.properties
-android/keystore.properties
-*.jks
-*.keystore
-**/.cxx/
-
 # OS / editor cruft
 .DS_Store
 *.swp
 *.swo
 *~
 *.log
-xcuserdata/
-
-# Local macOS signing override
-/macos/Rayfish/RayfishSigning.entitlements
 
 # Local secrets — never commit
 .env
 .env.local
 *.key
 secrets/
-
-# Android Studio / IntelliJ project settings
-android/.idea/
-*.iml
 
 # proptest failure seeds: generated locally, none are tracked here
 *.proptest-regressions

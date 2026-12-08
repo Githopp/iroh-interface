@@ -11,14 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::*;
 
 const GUI_HTML: &str = include_str!("gui.html");
-const GUI_LOGO: &[u8] =
-    include_bytes!("../../macos/Rayfish/Assets.xcassets/Logo.imageset/logo.png");
-const GUI_CHAKRA_REGULAR: &[u8] =
-    include_bytes!("../../macos/Rayfish/Fonts/ChakraPetch-Regular.ttf");
-const GUI_CHAKRA_SEMIBOLD: &[u8] =
-    include_bytes!("../../macos/Rayfish/Fonts/ChakraPetch-SemiBold.ttf");
-const GUI_MONO: &[u8] = include_bytes!("../../macos/Rayfish/Fonts/IBMPlexMono-Regular.ttf");
-const GUI_LOGO_FONT: &[u8] = include_bytes!("../../macos/Rayfish/Fonts/PressStart2P-Regular.ttf");
+const GUI_LOGO: &[u8] = include_bytes!("assets/logo.png");
+const GUI_CHAKRA_REGULAR: &[u8] = include_bytes!("assets/ChakraPetch-Regular.ttf");
+const GUI_CHAKRA_SEMIBOLD: &[u8] = include_bytes!("assets/ChakraPetch-SemiBold.ttf");
+const GUI_MONO: &[u8] = include_bytes!("assets/IBMPlexMono-Regular.ttf");
+const GUI_LOGO_FONT: &[u8] = include_bytes!("assets/PressStart2P-Regular.ttf");
 const MAX_BODY: usize = 64 * 1024;
 const MAX_OUTPUT: usize = 256 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);

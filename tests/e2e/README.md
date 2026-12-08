@@ -68,7 +68,8 @@ unprivileged container, with no capabilities or TUN device.
 ## Prerequisites (host backends)
 
 - `jq` (the assertions parse `ray status --json` on the runner), plus `just` and
-  `cross` with Docker running (the x86_64-linux build behind `just deploy`).
+  `cross` with Docker running (the x86_64-linux build `just cross` produces,
+  which `just scp` installs).
 - An SSH keypair at one of `~/.ssh/id_*`. Leave `SSH_KEY` at its default: `just scp`
   runs bare `rsync`/`ssh` with no `-i`, so the hosts have to accept ssh's default
   identity.

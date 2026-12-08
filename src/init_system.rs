@@ -102,8 +102,8 @@ impl InitSystem {
     fn template(self) -> &'static str {
         match self {
             Self::Systemd => include_str!("../contrib/rayfish.service"),
-            Self::OpenRc => include_str!("../contrib/rayfish.openrc"),
-            Self::SysVInit => include_str!("../contrib/rayfish.init"),
+            Self::OpenRc => include_str!("init_system/openrc.sh"),
+            Self::SysVInit => include_str!("init_system/sysvinit.sh"),
         }
     }
 

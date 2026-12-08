@@ -15,22 +15,12 @@ categories = ["network-programming", "command-line-utilities"]
 # The repo root is both the `rayfish` package (binary `ray`) and the workspace
 # root. `ray-proto` is a member crate holding the shared IPC wire protocol.
 [workspace]
-members = ["ray-proto", "ray-mobile", "ray-apple", "ray-windows"]
+members = ["ray-proto"]
 
-[workspace.metadata.release]
-publish = false
-
-[package.metadata.release]
-pre-release-hook = ["python3", "scripts/update-release-versions.py", "{{version}}"]
-
-# Strip debug symbols from release builds. This is what shrinks the Android
-# release .so from hundreds of MiB down to tens of MiB. Do not add
-# `panic = "abort"` here: UniFFI's generated bindings need `panic = "unwind"`
-# (the default), so panic is left unset.
+# Strip debug symbols from release builds.
 # Fat LTO with one codegen unit makes the daemon's data path about 12% faster
-# and the binaries a quarter smaller. The UniFFI libraries keep every exported
-# symbol, and bindings generated from them are unchanged. Release builds take
-# about five times longer to link; debug builds are unaffected.
+# and the binaries a quarter smaller. Release builds take about five times
+# longer to link; debug builds are unaffected.
 [profile.release]
 strip = "symbols"
 lto = "fat"
@@ -39,22 +29,19 @@ codegen-units = 1
 [[bin]]
 name = "ray"
 path = "src/main.rs"
-# The `ray` CLI/daemon binary is desktop-only: it drives the TUN device, the
-# embedded SSH server, 1Password backup, and self-replace update, none of which
-# exist on Android. Gating it on the `desktop` feature means a
-# `--no-default-features` build (the Android library build) compiles only the
-# library and skips this target instead of failing on desktop-only code.
+# The `ray` CLI/daemon binary drives the TUN device, the embedded SSH server,
+# 1Password backup, and self-replace update, all of which only the `desktop`
+# feature pulls in. A `--no-default-features` build (a library-only consumer)
+# then compiles just the library and skips this target instead of failing on
+# desktop-only code.
 required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-# The CLI bundled inside Rayfish.app uses the native UI and its user session.
-# Standalone macOS CLI builds keep the browser GUI and operator commands.
-macos-app = ["desktop"]
 # Desktop-only surface: the TUN-backed daemon binary, the embedded mesh SSH
 # server (russh/pty-process/uzers), interactive password prompts (rpassword),
-# and in-place self-update (self-replace). Off for the Android library build,
-# which reuses only the mesh/forward core.
+# and in-place self-update (self-replace). A `--no-default-features` build
+# reuses only the mesh/forward core.
 desktop = [
     "dep:russh",
     "dep:pty-process",
@@ -185,11 +172,8 @@ tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 proptest = "1"
 
-# The `tun` crate wraps the OS TUN device and is inherently desktop: on Android
-# the packet interface is a `VpnService` fd handed in from Kotlin, not an OS
-# device. Gating it out of the Android build keeps the library free of a
-# dependency that can't cross-compile there. The desktop TUN code in `src/tun.rs`
-# is likewise `#[cfg(not(target_os = "android"))]`.
+# The `tun` crate wraps the OS TUN device. Kept behind the same gate as the TUN
+# code in `src/tun.rs`.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tun-rs = { version = "2.8.18", features = ["async", "async_framed"] }
 
@@ -205,44 +189,10 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 # EventStream we can select! on alongside the cancellation token.
 inotify = { version = "0.11", default-features = false, features = ["stream"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-tracing-oslog = "0.3"
-system-configuration = "0.8"
-core-foundation = "0.10"
-
 [target.'cfg(unix)'.dependencies]
 # PTY allocation + passwd lookup are Unix-only SSH shell dependencies.
 pty-process = { version = "0.5", features = ["async"], optional = true }
 uzers = { version = "0.12", optional = true }
-
-[target.'cfg(windows)'.dependencies]
-# Enables ANSI escape processing on legacy Windows consoles (no-op on modern terminals).
-enable-ansi-support = "0.3"
-tempfile = "3"
-windows-service = "0.8.1"
-windows-sys = { version = "0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_NetworkManagement_Ndis",
-    "Win32_NetworkManagement_NetManagement",
-    "Win32_Networking_WinSock",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_Security_Authentication_Identity",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_Console",
-    "Win32_System_Environment",
-    "Win32_System_IO",
-    "Win32_System_JobObjects",
-    "Win32_System_Memory",
-    "Win32_System_Pipes",
-    "Win32_System_Registry",
-    "Win32_System_Threading",
-    "Win32_System_SystemInformation",
-    "Win32_System_WindowsProgramming",
-    "Win32_UI_Shell",
-] }
 
 [patch.crates-io]
 # Deliver the first refused Linux UDP GSO batch before using the live limit

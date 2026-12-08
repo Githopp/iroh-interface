@@ -3,8 +3,8 @@
 # 0.0.0.0:22 with root key login, and the handful of tools the scripts shell out
 # to on the remote side.
 #
-# Ubuntu 22.04 on purpose: it is the glibc floor `just cross` builds against
-# (see Cross.toml / cross/Dockerfile.gnu), so the deployed binary runs as-is.
+# Ubuntu 22.04 on purpose: it is newer than the glibc floor `just cross` builds
+# against, so the deployed binary runs as-is.
 FROM ubuntu:22.04
 
 # systemd/systemd-sysv/dbus: PID 1 and service management, so `ray up`,

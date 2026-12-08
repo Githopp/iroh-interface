@@ -1,7 +1,0 @@
-module ray_appleFFI {
-    header "ray_appleFFI.h"
-    export *
-    use "Darwin"
-    use "_Builtin_stdbool"
-    use "_Builtin_stdint"
-}

@@ -22,8 +22,7 @@ use anyhow::{Context, Error, Result};
 use reqwest::{Client, RequestBuilder};
 use semver::Version;
 
-/// GitHub `owner/repo` the release binaries are published under (the same repo
-/// `install.sh` pulls from).
+/// GitHub `owner/repo` the release binaries are published under.
 pub const REPO_SLUG: &str = "rayfish/rayfish";
 
 /// Map the host OS/arch to the release asset name CI publishes

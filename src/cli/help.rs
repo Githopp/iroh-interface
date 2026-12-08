@@ -84,7 +84,6 @@ const ROOT: Groups = &[
             "restart",
             "install",
             "uninstall",
-            #[cfg(not(all(target_os = "macos", feature = "macos-app")))]
             "set-operator",
         ],
     ),
@@ -94,14 +93,7 @@ const ROOT: Groups = &[
     ),
     (
         "Setup",
-        &[
-            "config",
-            "update",
-            "completions",
-            #[cfg(not(all(target_os = "macos", feature = "macos-app")))]
-            "gui",
-            "version",
-        ],
+        &["config", "update", "completions", "gui", "version"],
     ),
 ];
 
@@ -191,7 +183,6 @@ fn group(cmd: Command, path: &[&str], groups: Groups) -> Command {
 /// appending `--json` to a command line it is about to run: since the flag is no
 /// longer global, appending it to a command that does not take one is a parse
 /// error rather than something harmlessly ignored.
-#[cfg(not(all(target_os = "macos", feature = "macos-app")))]
 pub(crate) fn supports_json(command: &str) -> bool {
     Cli::command()
         .find_subcommand(command)
@@ -247,13 +238,10 @@ mod tests {
     const LIMIT: usize = 80;
 
     #[test]
-    fn only_macos_app_builds_omit_browser_ui_and_operator_commands() {
+    fn lists_browser_ui_and_operator_commands() {
         let cmd = command();
         for name in ["gui", "set-operator"] {
-            assert_eq!(
-                cmd.find_subcommand(name).is_none(),
-                cfg!(all(target_os = "macos", feature = "macos-app"))
-            );
+            assert!(cmd.find_subcommand(name).is_some(), "`{name}` is missing");
         }
     }
 

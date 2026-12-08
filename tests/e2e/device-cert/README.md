@@ -23,7 +23,7 @@ IP (the multi-homed-peer model). The test pings and `ray send`s between srv-c an
 
 - `doctl` authenticated (`doctl account get` should work).
 - `jq` installed.
-- Docker running (used by `cross` for the x86_64-linux build behind `just deploy`).
+- Docker running (used by `cross` for the x86_64-linux build `just scp` installs).
 - An SSH key on the DigitalOcean account (so the droplets accept `root@<ip>`).
   The provisioner attaches every key on the account; override the key the runner
   connects with via `SSH_KEY=...`.

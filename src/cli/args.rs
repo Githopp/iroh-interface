@@ -196,10 +196,6 @@ pub(crate) enum Command {
         #[arg(long)]
         cleanup: bool,
     },
-    /// Serve macOS app SSH sessions (started only by launchd).
-    #[cfg(all(target_os = "macos", feature = "macos-app"))]
-    #[command(hide = true)]
-    AppSshHelper,
     /// Install the system service if needed and start it
     Up {
         /// Set your default hostname for future networks (e.g. "laptop"). Used
@@ -263,7 +259,6 @@ pub(crate) enum Command {
     /// Start a local browser GUI
     ///
     /// Covers the common workflows and every CLI command.
-    #[cfg(not(all(target_os = "macos", feature = "macos-app")))]
     Gui {
         /// Localhost port to listen on (0 chooses a free port)
         #[arg(long, default_value_t = 0)]
@@ -590,7 +585,6 @@ pub(crate) enum Command {
         json: bool,
     },
     /// Authorize a user to run ray without sudo (requires root)
-    #[cfg(not(all(target_os = "macos", feature = "macos-app")))]
     SetOperator {
         /// Username or numeric UID to grant operator access
         #[arg(value_hint = clap::ValueHint::Username)]
