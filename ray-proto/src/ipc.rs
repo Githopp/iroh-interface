@@ -322,18 +322,6 @@ pub enum IpcMessage {
     /// List this user's paired devices (enumerated from the network rosters).
     /// Reply: [`IpcMessage::PairedDevices`].
     ListPairedDevices,
-    /// Create an encrypted identity backup in the daemon-owned config tree.
-    /// This is a mutation because it releases the local identity to an
-    /// authorized caller, wrapped by the caller-supplied password.
-    BackupIdentity {
-        password: Option<String>,
-        onepassword: bool,
-    },
-    /// Restore an encrypted identity backup into the daemon-owned config tree.
-    RestoreIdentity {
-        backup: String,
-        password: Option<String>,
-    },
     /// Revoke one of this user's paired devices (`ray unpair`). Primary-only.
     /// Saves the revocation, nullifies the device's cert in the signed blob of
     /// every network this node coordinates and severs it there, then tells the
@@ -725,11 +713,6 @@ pub enum IpcMessage {
     /// Returns machines enrolled with this controller.
     ManagedMachinesResponse {
         machines: Vec<ManagedMachineInfo>,
-    },
-    /// Encrypted identity backup returned by [`IpcMessage::BackupIdentity`].
-    IdentityBackup {
-        code: String,
-        public_key: String,
     },
     /// Nodes seen on the LAN over mDNS (reply to `ListLanPeers`).
     LanPeersList {

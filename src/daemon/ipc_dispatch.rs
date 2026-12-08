@@ -724,36 +724,6 @@ impl Daemon {
                 |user_identity| IpcMessage::PairingComplete { user_identity },
             ),
             IpcMessage::ListPairedDevices => self.list_paired_devices(),
-            IpcMessage::BackupIdentity {
-                password,
-                onepassword,
-            } => {
-                let backup = if onepassword {
-                    crate::keybackup::backup_current_identity_for_onepassword()
-                } else {
-                    let Some(password) = password.as_deref() else {
-                        return ipc_err("backup password is required");
-                    };
-                    crate::keybackup::backup_current_identity(password)
-                };
-                match backup {
-                    Ok(backup) => IpcMessage::IdentityBackup {
-                        code: backup.code,
-                        public_key: backup.public_key,
-                    },
-                    Err(error) => ipc_err(error.to_string()),
-                }
-            }
-            IpcMessage::RestoreIdentity { backup, password } => {
-                match crate::keybackup::restore_current_identity(&backup, password.as_deref()) {
-                    Ok(public_key) => IpcMessage::Ok {
-                        message: format!(
-                            "Restored user identity: {public_key}. Restart the daemon for changes to take effect."
-                        ),
-                    },
-                    Err(error) => ipc_err(error.to_string()),
-                }
-            }
             IpcMessage::Unpair { device } => reply(self.unpair(&device).await),
             IpcMessage::MachineEnrollmentCreate {
                 expires_in,

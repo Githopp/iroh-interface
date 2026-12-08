@@ -29,22 +29,21 @@ codegen-units = 1
 [[bin]]
 name = "ray"
 path = "src/main.rs"
-# The `ray` CLI/daemon binary drives the TUN device, the embedded SSH server
-# and 1Password backup, all of which only the `desktop` feature pulls in. A `--no-default-features` build (a library-only consumer)
-# then compiles just the library and skips this target instead of failing on
-# desktop-only code.
+# The `ray` CLI/daemon binary drives the TUN device and the embedded SSH server,
+# both of which only the `desktop` feature pulls in. A `--no-default-features`
+# build (a library-only consumer) then compiles just the library and skips this
+# target instead of failing on desktop-only code.
 required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-# Desktop-only surface: the TUN-backed daemon binary, the embedded mesh SSH
-# server (russh/pty-process/uzers) and interactive password prompts (rpassword).
-# A `--no-default-features` build reuses only the mesh/forward core.
+# Desktop-only surface: the TUN-backed daemon binary and the embedded mesh SSH
+# server (russh/pty-process/uzers). A `--no-default-features` build reuses only
+# the mesh/forward core.
 desktop = [
     "dep:russh",
     "dep:pty-process",
     "dep:uzers",
-    "dep:rpassword",
     "dep:smoltcp",
     "dep:base64",
     "dep:hyper",
@@ -110,9 +109,6 @@ smol_str = { version = "0.3.6", features = ["serde"] }
 arc-swap = "1.9.1"
 qr2term = "0.3.3"
 bs58 = "0.5.1"
-chacha20poly1305 = "0.10.1"
-argon2 = "0.5.3"
-rpassword = { version = "7.5.4", optional = true }
 async-trait = "0.1"
 bytesize = "2.4.0"
 # Embedded mesh SSH server (`ray firewall ssh on`): pure-Rust async SSH on tokio.

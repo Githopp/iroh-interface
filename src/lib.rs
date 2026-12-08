@@ -98,7 +98,6 @@ pub mod init_system;
 pub mod instance;
 pub mod invite;
 pub mod ipc;
-pub mod keybackup;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod rootless;
 // Kernel notification of listen()/close on the host's TCP sockets, which is
@@ -115,7 +114,6 @@ pub mod management;
 pub mod membership;
 pub mod network_name;
 #[cfg(feature = "desktop")]
-pub mod onepassword;
 pub mod peers;
 pub mod ratelimit;
 pub mod reject;

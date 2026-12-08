@@ -41,7 +41,8 @@ impl Node {
         let key = node.key.clone();
         let relay = relay.url.to_string();
         node.run(async move {
-            identity::store_secret_key(&key).unwrap();
+            let key_path = config::config_dir().unwrap().join("secret_key");
+            config::write_file(&key_path, &key.to_bytes(), true).unwrap();
             config::update_settings(|cfg| {
                 cfg.mdns_enabled = false;
                 cfg.discovery_dns = config::ServerOverride {

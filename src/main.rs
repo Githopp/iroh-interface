@@ -3,8 +3,7 @@
 // client built on top.
 use rayfish::term::{layout, picker, progress, style};
 use rayfish::{
-    DNS_DOMAIN, apply, config, daemon, firewall, hostname, invite, ipc, membership, onepassword,
-    shutdown, stats,
+    DNS_DOMAIN, apply, config, daemon, firewall, hostname, invite, ipc, membership, shutdown, stats,
 };
 
 use std::collections::BTreeMap;
@@ -693,23 +692,6 @@ mod tests {
                     with_ips: true,
                     machines: true,
                     json: true,
-                }
-            ));
-        }
-    }
-
-    #[test]
-    fn pair_backup_accepts_the_1password_flag_spellings() {
-        for flag in ["--1p", "--1password", "--op"] {
-            let cli = Cli::try_parse_from(["ray", "pair", "backup", flag]).unwrap();
-            assert!(matches!(
-                cli.command,
-                Command::Pair {
-                    action: Some(PairAction::Backup {
-                        onepassword: true,
-                        ..
-                    }),
-                    ..
                 }
             ));
         }

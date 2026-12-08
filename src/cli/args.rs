@@ -680,32 +680,6 @@ pub(crate) enum PairAction {
     /// List this user's paired devices
     #[command(visible_alias = "ls")]
     List,
-    /// Export an encrypted backup of the signing key
-    Backup {
-        /// Store the backup in 1Password instead of printing it
-        #[arg(long = "1p", aliases = ["1password", "op"])]
-        onepassword: bool,
-        /// 1Password vault (defaults to your default vault)
-        #[arg(long)]
-        vault: Option<String>,
-        /// 1Password item title
-        #[arg(long, default_value = "Rayfish Identity")]
-        item: String,
-    },
-    /// Restore a signing key from an encrypted backup
-    Restore {
-        /// The encrypted backup string (omit when using --1p)
-        backup: Option<String>,
-        /// Read the backup from 1Password
-        #[arg(long = "1p", aliases = ["1password", "op"])]
-        onepassword: bool,
-        /// 1Password vault (defaults to your default vault)
-        #[arg(long)]
-        vault: Option<String>,
-        /// 1Password item title
-        #[arg(long, default_value = "Rayfish Identity")]
-        item: String,
-    },
 }
 
 #[derive(Subcommand)]
