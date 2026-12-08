@@ -561,7 +561,7 @@ impl Daemon {
         // firewall stay consistent with what the daemon can actually do.
         // `off` still goes through, so a config carried over from another
         // platform can be turned back off here.
-        if let Some(reason) = mesh_ssh_unavailable(crate::instance::is_rootless())
+        if let Some(reason) = mesh_ssh_unavailable()
             && settings::parse_bool(value, false).unwrap_or(false)
         {
             return op_err(format!("{reason}; nothing was changed"));
@@ -944,15 +944,12 @@ fn firewall_set_message(config: &firewall::FirewallConfig, key: FirewallKey) -> 
 }
 
 /// Why this node cannot run mesh SSH, or `None` when it can. A build without
-/// `desktop` (Android, iOS) has no embedded server, and a rootless instance
-/// cannot bind the mesh address.
-fn mesh_ssh_unavailable(rootless: bool) -> Option<&'static str> {
-    if !cfg!(feature = "desktop") {
-        Some("mesh SSH is not available on this device")
-    } else if rootless {
-        Some("mesh SSH is unavailable in rootless mode")
-    } else {
+/// `desktop` (Android, iOS) has no embedded server.
+fn mesh_ssh_unavailable() -> Option<&'static str> {
+    if cfg!(feature = "desktop") {
         None
+    } else {
+        Some("mesh SSH is not available on this device")
     }
 }
 
@@ -1116,13 +1113,11 @@ mod ssh_user_tests {
     }
 
     /// `ssh on` must fail where there is no listener to start, so it never
-    /// seeds a passthrough for nothing. A rootless instance is one such node:
-    /// `start_ssh` returns early there.
+    /// seeds a passthrough for nothing.
     #[test]
     fn mesh_ssh_is_unavailable_where_no_listener_can_start() {
-        assert!(mesh_ssh_unavailable(true).is_some());
         let expected = !cfg!(feature = "desktop");
-        assert_eq!(mesh_ssh_unavailable(false).is_some(), expected);
+        assert_eq!(mesh_ssh_unavailable().is_some(), expected);
     }
 
     /// A name that merely contains an asterisk is not the wildcard.

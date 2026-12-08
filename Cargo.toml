@@ -44,11 +44,7 @@ desktop = [
     "dep:russh",
     "dep:pty-process",
     "dep:uzers",
-    "dep:smoltcp",
     "dep:base64",
-    "dep:hyper",
-    "dep:hyper-util",
-    "dep:http-body-util",
 ]
 tor = ["dep:iroh-tor-transport"]
 
@@ -130,10 +126,6 @@ proptest = "1"
 tun-rs = { version = "2.8.18", features = ["async", "async_framed"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-hyper = { version = "1", features = ["client", "server", "http1"], optional = true }
-hyper-util = { version = "0.1", features = ["tokio"], optional = true }
-http-body-util = { version = "0.1", optional = true }
-smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv6", "socket-tcp"], optional = true }
 rtnetlink = "0.24.0"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 # Watch /etc/resolv.conf for trampling (NetworkManager/dhclient) in direct mode

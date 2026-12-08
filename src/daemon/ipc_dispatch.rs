@@ -494,11 +494,6 @@ impl Daemon {
         peer: Option<PeerIdentity>,
         fds: Vec<IpcOwnedFd>,
     ) -> IpcMessage {
-        if crate::instance::is_rootless() && !rootless_request_supported(&req) {
-            return ipc_err(
-                "this operation is unavailable in rootless mode; use the SOCKS5 proxy or explicit port exposure",
-            );
-        }
         match req {
             IpcMessage::Create {
                 mode,
@@ -878,71 +873,9 @@ pub(super) fn save_global(key: GlobalKey, value: &str, replace: bool) -> OpResul
     saved.map_err(|e| OpError::msg(format!("failed to save config: {e}")))
 }
 
-/// Host listeners, exit routing and service updates belong to the system instance.
-/// `ssh` is not listed: its setter refuses `on` in rootless mode and lets `off`
-/// through, the same as on any node without mesh SSH.
-fn rootless_request_supported(req: &IpcMessage) -> bool {
-    match req {
-        IpcMessage::SetOperator { .. }
-        | IpcMessage::ExitNodeAllow { .. }
-        | IpcMessage::ExitNodeUse { .. }
-        | IpcMessage::FirewallSshAllow { .. } => false,
-        IpcMessage::ConfigSet { key, .. } | IpcMessage::ConfigUnset { key } => !matches!(
-            key,
-            NodeKey::Global(
-                GlobalKey::SshPort
-                    | GlobalKey::V4Bridge
-                    | GlobalKey::PfPassthrough
-                    | GlobalKey::DownloadUser
-                    | GlobalKey::Dns
-            )
-        ),
-        _ => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rootless_rejects_host_network_mutations() {
-        for key in [
-            GlobalKey::V4Bridge,
-            GlobalKey::PfPassthrough,
-            GlobalKey::Dns,
-            GlobalKey::DownloadUser,
-        ] {
-            assert!(!rootless_request_supported(&IpcMessage::ConfigSet {
-                key: NodeKey::Global(key),
-                value: "on".into(),
-                replace: false
-            }));
-        }
-        assert!(!rootless_request_supported(&IpcMessage::ExitNodeUse {
-            network: "mesh".into(),
-            peer: None
-        }));
-        assert!(rootless_request_supported(&IpcMessage::Status));
-        assert!(rootless_request_supported(&IpcMessage::Down));
-    }
-
-    /// `ssh off` and `config unset ssh` reach `ssh_config_set` in rootless mode,
-    /// which accepts them as a no-op and refuses `on` itself. The blanket
-    /// rootless rejection used to fail `off` too.
-    #[test]
-    fn rootless_passes_ssh_to_its_setter() {
-        for value in ["on", "off"] {
-            assert!(rootless_request_supported(&IpcMessage::ConfigSet {
-                key: NodeKey::Global(GlobalKey::Ssh),
-                value: value.into(),
-                replace: false
-            }));
-        }
-        assert!(rootless_request_supported(&IpcMessage::ConfigUnset {
-            key: NodeKey::Global(GlobalKey::Ssh)
-        }));
-    }
 
     #[test]
     fn invitation_listing_is_open_but_answers_need_authorization() {
@@ -973,7 +906,6 @@ mod tests {
     fn v4_bridge_show_is_an_open_read() {
         assert!(Daemon::is_open_read(&IpcMessage::V4BridgeShow));
         assert!(Daemon::check_authorized(&IpcMessage::V4BridgeShow, None).is_none());
-        assert!(rootless_request_supported(&IpcMessage::V4BridgeShow));
     }
 
     /// Like `ray firewall show`, a test only reads the rules, so any local user

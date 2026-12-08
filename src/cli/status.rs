@@ -268,7 +268,6 @@ struct StatusPending {
 
 #[derive(serde::Serialize)]
 struct StatusJson<'a> {
-    rootless: bool,
     endpoint: String,
     mdns: bool,
     lan_peers: Vec<StatusLanPeer<'a>>,
@@ -307,9 +306,6 @@ struct StatusOutput<'a> {
 impl DisplayOut for StatusOutput<'_> {
     fn print_human(&self) {
         let json = &self.json;
-        if json.rootless {
-            println!("Rootless userspace instance");
-        }
         let networks = json.networks;
         let with_ips = self.with_ips;
         // Header: rayfish ● up    mDNS on    endpoint k7f2…9qx4
@@ -540,7 +536,6 @@ pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()
             let (controllers, managed_machines) = ipc_management_overview(show_machines).await;
             let output = StatusOutput {
                 json: StatusJson {
-                    rootless: rayfish::instance::is_rootless(),
                     endpoint: endpoint_id.to_string(),
                     mdns: mdns_enabled,
                     lan_peers: lan_peers
@@ -1306,7 +1301,6 @@ mod grouping_tests {
     fn json_status_keeps_pending_joins_when_no_network_is_active() {
         let pending = vec!["test-network".to_string()];
         let output = StatusJson {
-            rootless: false,
             endpoint: String::new(),
             mdns: false,
             lan_peers: vec![],

@@ -31,7 +31,6 @@
 #   mixed-version 4-peer mesh of this build and an older release: joins, co-
 #                 coordinators, renewal, kicks, restarts, files (tests/e2e/mixed-version).
 #                 Needs OLD_RAY_BIN, so not part of `all`
-#   rootless      local ordinary-user mesh proxies, no TUN (tests/e2e/rootless)
 #   bench         throughput / latency benchmark        (rayfish/benchmarks)
 #   all           every scenario above except bench and mixed-version: provision,
 #                 run, then tear each fleet down before the next (one live at a time)
@@ -60,20 +59,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-
-# This scenario owns local temporary state and never provisions a backend.
-if [[ "${1:-}" == rootless ]]; then
-  case "${2:-run}" in
-    run)
-      if [[ "${E2E_BACKEND:-}" == docker ]]; then
-        exec bash "$ROOT/tests/e2e/rootless/docker.sh"
-      fi
-      exec python3 "$ROOT/tests/e2e/rootless/run.py"
-      ;;
-    provision|teardown) exit 0 ;;
-    *) echo "unknown rootless action: $2" >&2; exit 2 ;;
-  esac
-fi
 
 # Exported: the `all` path re-invokes this script per scenario, and a plain shell
 # variable would silently drop back to digitalocean halfway through.
@@ -178,7 +163,7 @@ case "$scenario" in -h|--help|help|"") usage 0 ;; esac
 # dispatcher per scenario (provision-if-needed + run, then teardown). Prints a
 # pass/fail summary and exits non-zero if any scenario failed.
 if [[ "$scenario" == all ]]; then
-  all_scenarios=(rootless device-cert connect firewall closed-net apply invites dns ssh operator v4bridge reliability restore-offline file-resume files-authz manage unpair coordinators churn exit-node)
+  all_scenarios=(device-cert connect firewall closed-net apply invites dns ssh operator v4bridge reliability restore-offline file-resume files-authz manage unpair coordinators churn exit-node)
   passed=(); failed=(); skipped=()
   hint="check 'doctl compute droplet list'"
   [[ "$E2E_BACKEND" == "docker" ]] && hint="check 'docker ps -a'"

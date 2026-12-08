@@ -24,14 +24,6 @@ pub(crate) const ALLOW_DENY: [&str; 2] = ["allow", "deny"];
     version = FULL_VERSION
 )]
 pub(crate) struct Cli {
-    /// Use your private rootless instance
-    #[cfg(target_os = "linux")]
-    #[arg(long, global = true)]
-    pub(crate) rootless: bool,
-    /// Use the system daemon
-    #[cfg(target_os = "linux")]
-    #[arg(long, global = true, conflicts_with = "rootless")]
-    pub(crate) system: bool,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -153,22 +145,6 @@ pub(crate) enum Command {
         /// Include IP addresses in the text output
         #[arg(long, visible_alias = "ips")]
         with_ips: bool,
-    },
-    /// Run a rootless mesh with authenticated SOCKS5 and HTTP proxies
-    #[cfg(target_os = "linux")]
-    Rootless {
-        /// SOCKS5 loopback address (default: an automatically assigned port)
-        #[arg(long, default_value = "127.0.0.1:0", value_parser = rayfish::rootless::loopback_listener)]
-        socks5: SocketAddr,
-        /// HTTP proxy loopback address, including HTTPS through CONNECT
-        #[arg(long, value_parser = rayfish::rootless::loopback_listener)]
-        http: Option<SocketAddr>,
-        /// Forward a local TCP port to PEER:PORT (other local users can connect)
-        #[arg(long, value_name = "LOCAL_PORT=PEER:PORT")]
-        forward: Vec<LocalForward>,
-        /// Expose a loopback service at a mesh port
-        #[arg(long, value_name = "MESH_PORT=LOOPBACK_ADDRESS:PORT")]
-        expose: Vec<Expose>,
     },
     /// Run the daemon in the foreground (invoked by the system service)
     #[command(hide = true)]

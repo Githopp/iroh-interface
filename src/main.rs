@@ -14,10 +14,6 @@ use anyhow::{Context, Result};
 use clap::{FromArgMatches, Parser, Subcommand};
 use iroh::EndpointId;
 use ray_proto::settings::node_key_help;
-#[cfg(target_os = "linux")]
-use rayfish::rootless::{Expose, LocalForward, Options as RootlessOptions};
-#[cfg(target_os = "linux")]
-use std::net::SocketAddr;
 
 use membership::GroupMode;
 
@@ -171,46 +167,10 @@ async fn run() -> Result<()> {
     // template that renders the grouping in place of clap's flat list.
     let cli =
         Cli::from_arg_matches(&cli::help::command().get_matches()).unwrap_or_else(|e| e.exit());
-    #[cfg(target_os = "linux")]
-    {
-        let system_operation = matches!(
-            cli.command,
-            Command::Daemon { .. }
-                | Command::Start
-                | Command::Restart
-                | Command::Install
-                | Command::Uninstall
-                | Command::SetOperator { .. }
-        );
-        let rootless_daemon = matches!(cli.command, Command::Rootless { .. });
-        anyhow::ensure!(
-            !cli.system || !rootless_daemon,
-            "ray rootless cannot use --system"
-        );
-        if cli.rootless || rootless_daemon {
-            anyhow::ensure!(
-                !system_operation,
-                "rootless instances run in the foreground with ray rootless; system service operations are unavailable"
-            );
-            rayfish::instance::select_rootless()?;
-        } else if !cli.system && !system_operation {
-            rayfish::instance::detect_rootless().await?;
-        }
-    }
     if json_requested(&cli.command) {
         JSON_FLAG.store(true, atomic::Ordering::Relaxed);
         // JSON output must never be colorized or interrupted by spinners.
         style::set_plain(true);
-    }
-    #[cfg(target_os = "linux")]
-    let rootless_daemon = matches!(cli.command, Command::Rootless { .. });
-    #[cfg(not(target_os = "linux"))]
-    let rootless_daemon = false;
-    #[cfg(target_os = "linux")]
-    if rootless_daemon && let Some(instance) = rayfish::instance::user_instance() {
-        for directory in [&instance.directory, &instance.runtime] {
-            rayfish::instance::ensure_private_dir(directory, instance.owner_uid)?;
-        }
     }
     init_tracing();
 
@@ -281,25 +241,6 @@ async fn run() -> Result<()> {
         Command::Status {
             machines, with_ips, ..
         } => ipc_status(machines, with_ips).await,
-        #[cfg(target_os = "linux")]
-        Command::Rootless {
-            socks5,
-            http,
-            forward,
-            expose,
-        } => {
-            install_panic_hook();
-            daemon::run_rootless(
-                RootlessOptions {
-                    socks5,
-                    http,
-                    forwards: forward,
-                    expose,
-                },
-                shutdown::token(),
-            )
-            .await
-        }
         Command::Daemon { cleanup: true } => {
             check_root();
             cmd_daemon_cleanup()

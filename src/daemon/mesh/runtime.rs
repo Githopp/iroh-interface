@@ -1160,9 +1160,6 @@ impl Daemon {
     /// `activate` when `ssh_enabled`, and from the `ssh on` IPC while active.
     #[cfg(feature = "desktop")]
     pub(crate) fn start_ssh(self: &Arc<Self>) {
-        if crate::instance::is_rootless() {
-            return;
-        }
         let mut guard = self.ssh_token.lock().unwrap();
         if guard.is_some() {
             return;
@@ -1199,9 +1196,6 @@ impl Daemon {
     /// binds this node's mesh address, which goes down with the TUN.
     #[cfg(feature = "desktop")]
     pub(crate) fn start_v4_bridge(self: &Arc<Self>) {
-        if crate::instance::is_rootless() {
-            return;
-        }
         let mut guard = self.v4_bridge.lock().unwrap();
         if guard.is_some() {
             return;
@@ -1300,12 +1294,6 @@ impl Daemon {
         // standby would otherwise route from whatever the roster looked like
         // when it went down.
         self.registry.poll_nudge.notify_waiters();
-
-        if crate::instance::is_rootless() {
-            return IpcMessage::Ok {
-                message: "rootless userspace networking up".into(),
-            };
-        }
 
         // Non-fatal problems hit while activating. The daemon stays up, but we
         // return these to the client so `ray up` can tell the user something is
@@ -1524,9 +1512,6 @@ impl Daemon {
     /// `activate` and by any `ray exit-node` change made while up. Returns a
     /// user-facing warning if either half could not be put in place.
     pub(crate) async fn apply_exit_node(&self) -> Option<String> {
-        if crate::instance::is_rootless() {
-            return None;
-        }
         // One reconcile at a time (see `Daemon::exit_reconcile`): the kernel
         // enable's snapshot-then-write is not safe to interleave.
         let started = tokio::time::Instant::now();
@@ -1753,9 +1738,6 @@ impl Daemon {
                     match check {
                         Check::Kernel => daemon.check_exit_kernel_state().await,
                         Check::TailscaleCgroup => {
-                            if crate::instance::is_rootless() {
-                                continue;
-                            }
                             // Only stat the cgroup on this faster tick. Invoke
                             // firewall tools when its kernel identity changes.
                             // A failed read leaves existing protection in place;
@@ -1790,9 +1772,6 @@ impl Daemon {
     /// guard after `ray down`. Firewall commands stay off runtime workers.
     #[cfg(target_os = "linux")]
     async fn reassert_tailscale_path_exclusion(&self) -> Option<String> {
-        if crate::instance::is_rootless() {
-            return None;
-        }
         let _guard = self.exit_reconcile.lock().await;
         if !self.active.load(Ordering::SeqCst) {
             return None;
@@ -2188,12 +2167,6 @@ impl Daemon {
     // Also called while activation is still inactive. Rollback must always
     // undo partial setup, without reacquiring the Windows lifecycle lock.
     async fn deactivate_data_plane(&self) -> IpcMessage {
-        if crate::instance::is_rootless() {
-            return IpcMessage::Ok {
-                message: "rootless userspace networking on standby".into(),
-            };
-        }
-
         // First, so the watcher does not undo the link-down below.
         #[cfg(target_os = "linux")]
         if let Some(token) = self
