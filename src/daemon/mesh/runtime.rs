@@ -1503,7 +1503,7 @@ impl Daemon {
         } else {
             // Logged as well as returned: at service start nobody is holding the
             // IPC socket to read the reply, and a node that came up half
-            // configured would otherwise leave no trace of it in `ray logs`.
+            // configured would otherwise leave no trace of it in the journal.
             tracing::warn!(
                 problems = %warnings.join("; "),
                 "data plane activated with problems"

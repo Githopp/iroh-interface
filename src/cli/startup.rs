@@ -1,5 +1,5 @@
-//! Process setup for the `ray` binary: the root check, tracing and log files,
-//! and the panic hook.
+//! Process setup for the `ray` binary: the root check, tracing, and the panic
+//! hook.
 
 use crate::*;
 
@@ -46,103 +46,38 @@ pub(crate) fn has_cap_net_admin() -> bool {
     false
 }
 
-/// Guards that must outlive the process: the file appender's `WorkerGuard`,
-/// which flushes buffered log lines on drop.
-#[derive(Default)]
-pub(crate) struct LogGuard {
-    _appender: Option<tracing_appender::non_blocking::WorkerGuard>,
-}
-
-/// Build the tracing subscriber. The console layer (stdout) is always present;
-/// the daemon additionally gets a rolling daily file layer under [`logdir::log_dir`]
-/// so that on-disk logs exist to read and rotate.
-/// The returned [`LogGuard`] must be kept alive for the lifetime of the process.
-pub(crate) fn init_tracing(to_file: bool) -> LogGuard {
+/// Build the tracing subscriber: one human-text console layer on stdout, and
+/// nothing else. The daemon runs under systemd, which captures stdout/stderr
+/// into the journal, so the process keeps no log files of its own.
+pub(crate) fn init_tracing() {
     use std::io::IsTerminal;
     use tracing_subscriber::prelude::*;
 
-    // The global gate must be permissive enough for the most verbose layer (the
-    // file), or events are dropped before any layer sees them. Default it to our
-    // crate at `debug` (dependencies stay at `info` so iroh/quinn don't flood the
-    // file), then keep the console quieter with a per-layer `info` filter below.
-    // `RUST_LOG` overrides both, so an operator can still dial either up or down.
-    let global_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(rayfish::DEFAULT_LOG_FILTER));
-    let console_filter =
-        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-            tracing_subscriber::EnvFilter::new(format!("info,{}", rayfish::QUIET_HOT_PATH_LOGS))
-        });
+    // `RUST_LOG` wins when set; otherwise the console default, which keeps the
+    // per-send iroh span quiet while leaving everything else at `info`.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new(format!("info,{}", rayfish::QUIET_HOT_PATH_LOGS))
+    });
 
-    // Console layer: human text on stdout, held at `info` so CLI output and the
-    // daemon console stay readable while the file keeps the `debug` detail.
     // Color only when stdout is a terminal: under systemd stdout is a pipe to
     // journald, and ANSI escapes would end up verbatim in syslog.
     let console_layer = tracing_subscriber::fmt::layer()
         .with_ansi(std::io::stdout().is_terminal())
-        .with_filter(console_filter);
+        .with_filter(filter);
 
-    // File layer: daemon only, human text with ANSI stripped, rotated daily.
-    let (file_layer, appender_guard) = if to_file {
-        match std::fs::create_dir_all(logdir::log_dir()) {
-            Ok(()) => {
-                // Daily rotation; retain the 7 most recent files so logs older
-                // than ~a week are pruned automatically (bounds disk usage).
-                match tracing_appender::rolling::Builder::new()
-                    .rotation(tracing_appender::rolling::Rotation::DAILY)
-                    .filename_prefix("rayfish.log")
-                    .max_log_files(7)
-                    .build(logdir::log_dir())
-                {
-                    Ok(appender) => {
-                        let (writer, guard) = tracing_appender::non_blocking(appender);
-                        let layer = tracing_subscriber::fmt::layer()
-                            .with_ansi(false)
-                            .with_writer(writer);
-                        (Some(layer), Some(guard))
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "warning: cannot build rolling log appender: {e} (file logging disabled)"
-                        );
-                        (None, None)
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!(
-                    "warning: cannot create log directory {}: {e} (file logging disabled)",
-                    logdir::log_dir().display()
-                );
-                (None, None)
-            }
-        }
-    } else {
-        (None, None)
-    };
-
-    let guard = LogGuard {
-        _appender: appender_guard,
-    };
-
-    tracing_subscriber::registry()
-        .with(global_filter)
-        .with(console_layer)
-        .with(file_layer)
-        .init();
-    guard
+    tracing_subscriber::registry().with(console_layer).init();
 }
 
 /// Install a fail-fast panic hook (daemon only). On any panic (including in a
 /// spawned tokio task, which the runtime would otherwise swallow) it records the
-/// crash (message, location, thread, backtrace) via `tracing::error!` (rolling file
-/// log) and synchronously appends it to `panic.log` in the log
-/// dir, then **aborts the process**.
+/// crash (message, location, thread, backtrace) via `tracing::error!` (the
+/// journal), then **aborts the process**.
 ///
 /// Rationale: a panic is an invariant violation. For a VPN daemon, limping on with
 /// a dead subsystem (e.g. a stalled forwarding loop) is worse than a clean restart,
 /// and a live-but-broken process won't trip the service manager's restart. Aborting
 /// lets systemd/launchd restart from known-good state; peers then reconnect. The
-/// crash is captured (durably in `panic.log`).
+/// crash is captured durably, since systemd flushes the journal.
 pub(crate) fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -165,12 +100,6 @@ pub(crate) fn install_panic_hook() {
             thread = %thread,
             "panic: {message}\n{backtrace}"
         );
-        // Durable, synchronous capture: survives even though abort() skips the
-        // async log appender's flush.
-        if let Err(e) = append_panic_log(&location, &thread, &message, &backtrace) {
-            eprintln!("failed to write panic log: {e}");
-        }
-
         // Hand DNS back to the OS and remove the exit-node kernel state before
         // we abort, so a crash leaves neither a dead resolver nor an open router.
         rayfish::daemon::restore_host_state();
@@ -196,33 +125,6 @@ pub(crate) fn cmd_daemon_cleanup() -> Result<()> {
     }
     #[cfg(not(unix))]
     anyhow::bail!("ray daemon --cleanup is not used on this platform")
-}
-
-/// Append a panic record to `<log_dir>/panic.log`. Best-effort durability in case
-/// the tracing pipeline itself is implicated in the crash.
-pub(crate) fn append_panic_log(
-    location: &str,
-    thread: &str,
-    message: &str,
-    backtrace: &std::backtrace::Backtrace,
-) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let dir = logdir::log_dir();
-    std::fs::create_dir_all(&dir)?;
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("panic.log"))?;
-    writeln!(f, "=== panic @ unix {ts} ===")?;
-    writeln!(f, "thread:   {thread}")?;
-    writeln!(f, "location: {location}")?;
-    writeln!(f, "message:  {message}")?;
-    writeln!(f, "backtrace:\n{backtrace}\n")?;
-    Ok(())
 }
 
 #[cfg(test)]

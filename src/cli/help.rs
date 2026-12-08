@@ -87,7 +87,7 @@ const ROOT: Groups = &[
             "set-operator",
         ],
     ),
-    ("Diagnostics", &["ping", "netcheck", "logs", "mdns"]),
+    ("Diagnostics", &["ping", "netcheck", "mdns"]),
     ("Setup", &["config", "update", "completions", "version"]),
 ];
 

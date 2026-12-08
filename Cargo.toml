@@ -87,10 +87,6 @@ iroh-blobs = { version = "0.105.0", default-features = false, features = ["fs-st
 iroh-mdns-address-lookup = "0.6.1"
 n0-mainline = "0.8"
 humansize = "2"
-# `ray logs`: parses `--since 2h30m`, and renders the cutoff in the exact
-# fixed-width RFC3339 the log appender writes, so a line can be compared
-# against it as a string.
-humantime = "2"
 unicode-width = "0.2"
 indicatif = "0.18"
 crossterm = "0.29"
@@ -102,7 +98,6 @@ tokio = { version = "1.54.1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec", "io", "rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "registry"] }
-tracing-appender = "0.2"
 serde = { version = "1", features = ["derive"] }
 strum = { version = "0.28", features = ["derive"] }
 serde_json = "1"

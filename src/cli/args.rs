@@ -154,20 +154,6 @@ pub(crate) enum Command {
         #[arg(long, visible_alias = "ips")]
         with_ips: bool,
     },
-    /// Show Rayfish logs
-    ///
-    /// Reads daemon log files over IPC, or unified app and core logs on macOS.
-    /// No root is needed. With no arguments, shows today's logs through
-    /// `$PAGER` (`less`) when the output is a terminal. The macOS app's bundled
-    /// CLI can read logs even while the VPN is disconnected.
-    Logs {
-        /// Only lines from the last <DUR> (e.g. 10m, 1h, 2h30m)
-        #[arg(long, value_name = "DUR")]
-        since: Option<String>,
-        /// Keep streaming new lines until Ctrl-C, like `tail -f`
-        #[arg(short, long)]
-        follow: bool,
-    },
     /// Run a rootless mesh with authenticated SOCKS5 and HTTP proxies
     #[cfg(target_os = "linux")]
     Rootless {

@@ -183,7 +183,7 @@ async fn independent_rootless_instances_have_private_state_and_safe_lifecycle() 
     let first = start(&first_path).await;
     let second = start(&second_path).await;
     for path in [&first_path, &second_path] {
-        for private in [path.to_path_buf(), path.join("run"), path.join("logs")] {
+        for private in [path.to_path_buf(), path.join("run")] {
             let metadata = std::fs::metadata(private).unwrap();
             assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
             assert_eq!(metadata.uid(), uzers::get_effective_uid());

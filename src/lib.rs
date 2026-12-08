@@ -111,9 +111,6 @@ mod listen_events;
 // that feature (Android) has no listener to bind.
 #[cfg(feature = "desktop")]
 mod listener;
-pub mod logdir;
-#[cfg(target_os = "macos")]
-pub mod macos_logs;
 pub mod management;
 pub mod membership;
 pub mod network_name;

@@ -3,8 +3,8 @@
 // client built on top.
 use rayfish::term::{layout, picker, progress, style};
 use rayfish::{
-    DNS_DOMAIN, apply, config, daemon, firewall, hostname, invite, ipc, logdir, membership,
-    onepassword, shutdown, stats,
+    DNS_DOMAIN, apply, config, daemon, firewall, hostname, invite, ipc, membership, onepassword,
+    shutdown, stats,
 };
 
 use std::collections::BTreeMap;
@@ -204,22 +204,17 @@ async fn run() -> Result<()> {
         // JSON output must never be colorized or interrupted by spinners.
         style::set_plain(true);
     }
-    // Keep the appender guard alive for the whole process so file logs flush.
     #[cfg(target_os = "linux")]
     let rootless_daemon = matches!(cli.command, Command::Rootless { .. });
     #[cfg(not(target_os = "linux"))]
     let rootless_daemon = false;
     #[cfg(target_os = "linux")]
     if rootless_daemon && let Some(instance) = rayfish::instance::user_instance() {
-        for directory in [
-            &instance.directory,
-            &instance.runtime,
-            &rayfish::logdir::log_dir(),
-        ] {
+        for directory in [&instance.directory, &instance.runtime] {
             rayfish::instance::ensure_private_dir(directory, instance.owner_uid)?;
         }
     }
-    let _log_guard = init_tracing(matches!(cli.command, Command::Daemon { .. }) || rootless_daemon);
+    init_tracing();
 
     match cli.command {
         Command::Leave { name, delegate } => match delegate {
@@ -288,7 +283,6 @@ async fn run() -> Result<()> {
         Command::Status {
             machines, with_ips, ..
         } => ipc_status(machines, with_ips).await,
-        Command::Logs { since, follow } => ipc_logs(since, follow).await,
         #[cfg(target_os = "linux")]
         Command::Rootless {
             socks5,

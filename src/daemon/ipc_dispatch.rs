@@ -16,7 +16,6 @@ impl Daemon {
         matches!(
             req,
             IpcMessage::Status
-                | IpcMessage::Logs { .. }
                 | IpcMessage::FirewallShow
                 | IpcMessage::FirewallTest { .. }
                 | IpcMessage::FirewallSuggestions { .. }
