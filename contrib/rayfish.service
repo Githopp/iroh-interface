@@ -1,3 +1,14 @@
+# Reference systemd unit for hosts that do not use the NixOS module.
+#
+# It is not installed by `ray`: nothing in this repository writes a unit file
+# any more. To use it, install the `ray` binary as /usr/local/bin/ray, then:
+#
+#   sudo cp contrib/rayfish.service /etc/systemd/system/rayfish.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now rayfish
+#
+# The NixOS module ships its own unit and is the supported path there.
+#
 [Unit]
 Description=rayfish P2P mesh VPN
 # Ordered after the network managers so that at shutdown rayfish stops, and

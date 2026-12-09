@@ -634,7 +634,7 @@ impl NetworkRegistry {
     /// rayfish `/etc/resolv.conf` points the process resolver at our own Magic
     /// DNS before it has upstreams. A one-shot restore turned that transient
     /// failure into a permanent one: the network never registered, `ray status`
-    /// showed it inactive, and only a manual `ray restart` brought it back. So
+    /// showed it inactive, and only restarting the daemon brought it back. So
     /// retry with backoff until the join lands, the network is gone from the
     /// config (leave/nuke), or the daemon shuts down.
     ///

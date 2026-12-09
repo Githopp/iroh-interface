@@ -139,7 +139,7 @@ pub(crate) enum Command {
         #[arg(long)]
         cleanup: bool,
     },
-    /// Install the system service if needed and start it
+    /// Activate the VPN (bring the TUN and Magic DNS up)
     Up {
         /// Set your default hostname for future networks (e.g. "laptop"). Used
         /// when create/join don't specify one; doesn't rename existing networks
@@ -164,21 +164,10 @@ pub(crate) enum Command {
     /// Drops the TUN link and Magic DNS. Peer connections stay up, so coming
     /// back with `ray up` does not have to redial anyone.
     Down,
-    /// Stop the system service (go fully offline). Requires root
-    Stop,
-    /// Start the installed system service. Requires root
-    Start,
-    /// Uninstall system service
-    Uninstall,
-    /// Install or refresh the system service (requires root)
-    ///
-    /// Starts it once installed.
-    Install,
-    /// Restart the system service (requires root)
-    Restart,
     /// Set up tab completion for your shell
     ///
-    /// `ray up` installs this for you; this command is for a binary-only install.
+    /// Prints the script, or with `--install` writes it where your shell looks
+    /// for completions.
     Completions {
         /// Shell to generate for. Guessed from $SHELL when left out; as root,
         /// left out means every shell

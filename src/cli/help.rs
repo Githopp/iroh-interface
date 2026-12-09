@@ -65,19 +65,7 @@ const ROOT: Groups = &[
     ),
     ("Devices & links", &["connect", "pair", "unpair"]),
     ("Policy", &["firewall", "exit-node", "v4-bridge"]),
-    (
-        "Service",
-        &[
-            "up",
-            "down",
-            "start",
-            "stop",
-            "restart",
-            "install",
-            "uninstall",
-            "set-operator",
-        ],
-    ),
+    ("Service", &["up", "down", "set-operator"]),
     ("Diagnostics", &["ping", "netcheck", "mdns"]),
     ("Setup", &["config", "completions", "version"]),
 ];

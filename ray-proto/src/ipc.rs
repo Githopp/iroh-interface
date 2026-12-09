@@ -1577,7 +1577,7 @@ fn connect_error_context(error: &std::io::Error) -> &'static str {
     if error.kind() == std::io::ErrorKind::PermissionDenied {
         "not authorized to connect to the rayfish daemon"
     } else {
-        "daemon not running; start it with: sudo ray up"
+        "daemon not running; start it with: systemctl start rayfish"
     }
 }
 
@@ -1863,7 +1863,7 @@ mod tests {
     fn connect_errors_name_the_ray_binary_and_tell_refusal_apart() {
         use std::io::{Error, ErrorKind};
         let missing = connect_error_context(&Error::from(ErrorKind::NotFound));
-        assert!(missing.contains("sudo ray up"), "{missing}");
+        assert!(missing.contains("systemctl start rayfish"), "{missing}");
         let refused = connect_error_context(&Error::from(ErrorKind::PermissionDenied));
         assert!(refused.contains("not authorized"), "{refused}");
     }

@@ -47,7 +47,6 @@ Benchmarks live in [rayfish/benchmarks](https://github.com/rayfish/benchmarks).
 ## Conventions
 
 - A bare `Mutex` means the std one; the `AsyncMutex` alias for tokio's is in `src/lib.rs`. Prefer channels, atomics, or `RwLock`/`ArcSwap` over either.
-- Service management goes through `init_system::InitSystem` (systemd / OpenRC / SysV), never `systemctl` directly. macOS launchd is a `#[cfg]` branch at the call site.
 - The daemon runs as root and does the privileged work; clients are unprivileged. Authority is a per-request `SO_PEERCRED` UID check (`Daemon::check_authorized`), not the `0666` socket's permissions. Reads are open to any local user; mutations need root or `operator_uid`.
 - IPC is one request, one response.
 - An iroh handler that owns a connection and sends a final response must finish the send stream, then keep the connection alive with a bounded wait on `connection.closed()`. Do not return immediately after sending: dropping the connection can reset the stream before the peer reads the response.

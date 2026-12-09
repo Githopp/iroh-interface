@@ -14,9 +14,9 @@
 //!   every round trip runs under [`BUDGET`]; a wedged daemon costs a pause, not
 //!   a hung terminal.
 //!
-//! The install side lives here too. `sudo ray up` writes these stubs into the
-//! directories the shells already search, so completion is simply there after an
-//! install, with nothing to source and no rc file to edit.
+//! The install side lives here too. `sudo ray completions --install` writes these
+//! stubs into the directories the shells already search, with nothing to source
+//! and no rc file to edit.
 //!
 //! One upstream behaviour worth knowing: a command's visible aliases share its
 //! completion id, and clap_complete shows only the first of a shared id after
@@ -516,7 +516,7 @@ const INSTALLABLE: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
 /// Windows does not. The three shells above are found through a package layout
 /// (`/usr/share/...`) it has no counterpart to, and PowerShell, the shell that
 /// is actually there, loads completions from a profile script rather than a
-/// directory. Left unchecked, an elevated `ray up` re-rooted those POSIX paths
+/// directory. Left unchecked, an elevated installer re-rooted those POSIX paths
 /// on the system drive: it created `\usr\share\bash-completion\completions` and
 /// two more like it, wrote stubs no shell would ever read, and reported tab
 /// completion as installed. So install nothing there, and let the per-user path
@@ -689,8 +689,8 @@ fn zsh_searches(dir: &Path) -> Option<bool> {
 ///
 /// An install that predates [`zsh_system_dir`] put the file somewhere zsh never
 /// reads, and on Ubuntu that is exactly the box where completion has been
-/// quietly dead. `sudo ray up` and a re-install both come through the install,
-/// so that is the moment to take the dead copy away.
+/// quietly dead. `ray completions --install` and a re-install both come through
+/// the install, so that is the moment to take the dead copy away.
 fn stale_zsh_paths(root: &Path) -> Vec<PathBuf> {
     let chosen = zsh_system_dir();
     [
@@ -740,8 +740,7 @@ fn user_path(shell: Shell) -> Option<PathBuf> {
 ///
 /// Only consulted where there are such directories, so the Windows arm is there
 /// to compile rather than to decide anything: [`HAS_SYSTEM_DIRS`] is false and
-/// short-circuits ahead of every call. It answers the same question `ray up`
-/// asks before touching the service, since an elevated Administrator is what
+/// short-circuits ahead of every call. An elevated Administrator is what
 /// corresponds to root on a platform with no euid.
 fn is_root() -> bool {
     #[cfg(unix)]
@@ -756,9 +755,9 @@ fn is_root() -> bool {
 
 /// Write one stub, or leave the file alone when it already says this.
 ///
-/// Idempotent on purpose: every `sudo ray up` and every re-install comes
-/// through here, and rewriting three identical files on each one would churn
-/// mtimes for nothing. Returns whether anything changed.
+/// Idempotent on purpose: every `ray completions --install` and every re-install
+/// comes through here, and rewriting three identical files on each one would
+/// churn mtimes for nothing. Returns whether anything changed.
 fn write_stub(shell: Shell, path: &Path) -> Result<bool> {
     let mut script = Vec::new();
     registration(shell, &mut script)?;
@@ -813,41 +812,6 @@ fn remove_our_stubs(shell: Shell, paths: &[PathBuf]) {
         if std::fs::read(path).is_ok_and(|existing| existing == ours) {
             let _ = std::fs::remove_file(path);
         }
-    }
-}
-
-/// Remove the stubs `install_system` wrote. Best-effort, like the install.
-pub(crate) fn uninstall_system() {
-    uninstall_system_under(&destdir());
-}
-
-fn uninstall_system_under(root: &Path) {
-    if !HAS_SYSTEM_DIRS {
-        return;
-    }
-    for shell in INSTALLABLE {
-        if let Some(path) = system_path_under(root, shell) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-    // An uninstall on a box whose install predates `zsh_system_dir` still has
-    // to take that copy with it.
-    remove_our_stubs(Shell::Zsh, &stale_zsh_paths(root));
-}
-
-/// Install completions as part of installing the service.
-///
-/// Best-effort and quiet, in the shape `grant_operator_to_invoking_user` already
-/// has in the same function: nobody ran `sudo ray up` to get tab completion, so
-/// a read-only `/usr` or a distro with no `bash-completion` must not turn a
-/// working service install into a failure.
-pub(crate) fn install_with_service() {
-    if !HAS_SYSTEM_DIRS || !is_root() {
-        return;
-    }
-    let written = install_system();
-    if !written.is_empty() {
-        println!("tab completion installed — open a new shell to pick it up");
     }
 }
 
@@ -1136,7 +1100,7 @@ mod system_install_tests {
     }
 
     #[test]
-    fn installing_creates_the_directories_and_uninstalling_takes_the_files_back_out() {
+    fn installing_creates_the_directories_and_is_idempotent() {
         let root = tempfile::tempdir().expect("tempdir");
         let written = install_system_under(root.path());
         assert_eq!(written.len(), INSTALLABLE.len(), "{written:?}");
@@ -1144,14 +1108,8 @@ mod system_install_tests {
             assert!(path.is_file(), "{}", path.display());
         }
 
-        // Second time round there is nothing to do: `sudo ray up` and every
-        // re-install come through here, and each one must not rewrite three
-        // identical files.
+        // Second time round there is nothing to do: every re-install comes
+        // through here, and each one must not rewrite three identical files.
         assert!(install_system_under(root.path()).is_empty());
-
-        uninstall_system_under(root.path());
-        for path in &written {
-            assert!(!path.exists(), "left behind: {}", path.display());
-        }
     }
 }

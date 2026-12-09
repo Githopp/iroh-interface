@@ -53,7 +53,9 @@ pub(crate) fn fail_unexpected(reply: &impl std::fmt::Debug) -> ! {
     print_error(
         "unexpected reply from the daemon",
         &unexpected_detail(reply),
-        Some("the CLI and the daemon are probably different versions: sudo ray restart"),
+        Some(
+            "the CLI and the daemon are probably different versions: restart the daemon (systemctl restart rayfish)",
+        ),
     );
     std::process::exit(1);
 }
@@ -118,7 +120,7 @@ pub(crate) fn unexpected_detail(reply: &impl std::fmt::Debug) -> String {
 pub(crate) fn infer_hint(message: &str) -> Option<String> {
     let m = message.to_lowercase();
     if m.contains("daemon") && (m.contains("not running") || m.contains("connect")) {
-        Some("start the service: sudo ray up".into())
+        Some("start the daemon: systemctl start rayfish".into())
     } else if m.contains("expired") || m.contains("invite") {
         Some("ask the coordinator for a fresh code: ray invite <net>".into())
     } else if m.contains("root") || m.contains("permission") || m.contains("operator") {
@@ -392,7 +394,7 @@ impl DisplayOut for StatusOutput<'_> {
             );
             println!(
                 "  {}",
-                style::faint("run `sudo ray restart` to run the new binary in the daemon"),
+                style::faint("run `systemctl restart rayfish` to run the new binary in the daemon"),
             );
         }
         println!();

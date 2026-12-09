@@ -92,7 +92,6 @@ pub mod identity;
 // Linux init-system abstraction (systemd / OpenRC / SysV) behind the service
 // management commands. Desktop-only: Android has no `ray` service to install.
 #[cfg(all(feature = "desktop", target_os = "linux"))]
-pub mod init_system;
 pub mod invite;
 pub mod ipc;
 // Kernel notification of listen()/close on the host's TCP sockets, which is

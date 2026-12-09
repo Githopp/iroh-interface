@@ -228,11 +228,6 @@ async fn run() -> Result<()> {
         }
         Command::Up { hostname, settings } => cmd_up(hostname, settings).await,
         Command::Down => ipc_down().await,
-        Command::Stop => cmd_stop().await,
-        Command::Start => cmd_start().await,
-        Command::Uninstall => cmd_uninstall_service(),
-        Command::Install => cmd_install().await,
-        Command::Restart => cmd_restart().await,
         Command::Completions { shell, install } => complete::cmd_completions(shell, install),
         Command::Invite {
             network,
@@ -575,28 +570,6 @@ mod tests {
             }
             assert!(Cli::try_parse_from(["ray", "up", flag]).is_err());
         }
-    }
-
-    #[test]
-    fn strip_deleted_suffix_sanitizes_replaced_binary_path() {
-        // Once the running binary's inode has been unlinked (a package upgrade
-        // replacing the file), Linux reports `/proc/self/exe` with a trailing
-        // " (deleted)". The service unit must not inherit it, or the daemon
-        // crash-loops on `ray (deleted) daemon`.
-        assert_eq!(
-            strip_deleted_suffix("/usr/local/bin/ray (deleted)"),
-            "/usr/local/bin/ray"
-        );
-        // A normal path is untouched.
-        assert_eq!(
-            strip_deleted_suffix("/usr/local/bin/ray"),
-            "/usr/local/bin/ray"
-        );
-        // Only an exact trailing marker is stripped, not the substring mid-path.
-        assert_eq!(
-            strip_deleted_suffix("/opt/ray (deleted)/ray"),
-            "/opt/ray (deleted)/ray"
-        );
     }
 
     #[test]
