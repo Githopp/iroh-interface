@@ -62,6 +62,7 @@ CLIENT_ADDR=10.64.0.2       # exit_node::ipv4::LOCAL_CLIENT_ADDR (on the TUN)
 WIRE_ADDR=192.0.0.2         # exit_node::ipv4::WIRE_CLIENT_ADDR (on the mesh only)
 POOL=10.65.0.0/16           # exit_node::ipv4::SERVER_PREFIX
 FLOW_PORT=9099              # the pre-existing outbound flow in step 4
+DEFAULT_TUN=rayfish0        # config::DEFAULT_INTERFACE
 
 # pub4 <host> [curl args...] : the host's public IPv4 as an external service sees
 # it (i.e. which uplink its traffic actually left by). Empty on failure/timeout.
@@ -93,8 +94,15 @@ pub6_once(){
 # exit_json <host> : `ray exit-node status --json` from a host.
 exit_json(){ on "$1" "ray exit-node status --json" 2>/dev/null; }
 
-# tun_name <host> : the host's rayfish TUN interface.
-tun_name(){ on "$1" "ip -o link show | awk -F': ' '\$2 ~ /^rayfish/ {print \$2; exit}'" 2>/dev/null | cut -d@ -f1; }
+# tun_name <host> : the host's rayfish TUN interface, as the daemon names it
+# (the `interface` setting, `rayfish0` unless it was changed). The name is fixed
+# per host, so read it instead of matching a `rayfish` prefix. Falls back to the
+# default when no daemon answers, as in `clean_kernel` after a state reset.
+tun_name(){
+  local name
+  name="$(on "$1" 'ray config get interface' 2>/dev/null | awk '$1=="interface"{print $3; exit}')"
+  echo "${name:-$DEFAULT_TUN}"
+}
 
 # uplink <host> : the interface holding main's IPv4 default route.
 uplink(){ on "$1" "ip -4 route show default | awk '{for(i=1;i<NF;i++) if(\$i==\"dev\"){print \$(i+1); exit}}'" 2>/dev/null; }
@@ -156,7 +164,7 @@ for f in -4 -6; do
   done
   ip \$f route flush table $TABLE
 done
-dev=\$(ip -o link show | awk -F': ' '\$2 ~ /^rayfish/ {print \$2; exit}' | cut -d@ -f1)
+dev=\$(ip -o link show | awk -F': ' '\$2 == \"$DEFAULT_TUN\" {print \$2; exit}' | cut -d@ -f1)
 [ -n \"\$dev\" ] && { ip -4 addr del $CLIENT_ADDR/32 dev \$dev; ip -4 addr del $WIRE_ADDR/32 dev \$dev; ip -4 route del $POOL dev \$dev; }
 $FIXTURE_CLEANUP
 sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0
@@ -285,7 +293,7 @@ fi
   && pass "srv-a: IPv4 forwarding enabled" || fail "srv-a: IPv4 forwarding not enabled"
 grep -q "ip saddr $POOL" <<<"$A_NFT" \
   && pass "srv-a: the IPv4 lease pool is masqueraded" || fail "srv-a: no IPv4 masquerade for $POOL"
-on "$A" "ip -4 route show $POOL" 2>/dev/null | grep -q "dev ${A_TUN:-rayfish}" \
+on "$A" "ip -4 route show $POOL" 2>/dev/null | grep -q "dev ${A_TUN:-$DEFAULT_TUN}" \
   && pass "srv-a: the IPv4 lease pool routes into the TUN" \
   || fail "srv-a: no $POOL route into ${A_TUN:-the TUN} (replies would never reach the forwarder)"
 
@@ -488,14 +496,14 @@ for f in -4 -6; do
   grep -qE "^102:.*lookup $TABLE" <<<"$k" \
     && pass "srv-b ($f): catch-all rule into the tunnel table" \
     || fail "srv-b ($f): no catch-all rule into table $TABLE"
-  grep -q "^default dev ${B_TUN:-rayfish}" <<<"$k" \
+  grep -q "^default dev ${B_TUN:-$DEFAULT_TUN}" <<<"$k" \
     && pass "srv-b ($f): tunnel default route (table $TABLE)" \
     || fail "srv-b ($f): no default route into the TUN in table $TABLE"
   grep -q "^unreachable default" <<<"$k" \
     && pass "srv-b ($f): unreachable fallback behind the tunnel default" \
     || fail "srv-b ($f): no unreachable fallback: losing the tunnel route would leak"
 done
-on "$B" "ip -4 addr show dev ${B_TUN:-rayfish}" 2>/dev/null | grep -q "inet $CLIENT_ADDR/32" \
+on "$B" "ip -4 addr show dev ${B_TUN:-$DEFAULT_TUN}" 2>/dev/null | grep -q "inet $CLIENT_ADDR/32" \
   && pass "srv-b holds the IPv4 client address $CLIENT_ADDR on its TUN" \
   || fail "srv-b has no $CLIENT_ADDR on its TUN: IPv4 has no source"
 on "$B" "ip -4 addr show" 2>/dev/null | grep -q "inet $WIRE_ADDR/" \
@@ -537,7 +545,7 @@ fi
 if [[ -n "$A_PRIV" ]]; then
   ROUTE_PRIV="$(on "$B" "ip -4 route get $A_PRIV" 2>/dev/null | head -1)"
   echo "   srv-b route to srv-a's private address: $ROUTE_PRIV"
-  [[ -n "$ROUTE_PRIV" && "$ROUTE_PRIV" != *"dev ${B_TUN:-rayfish}"* ]] \
+  [[ -n "$ROUTE_PRIV" && "$ROUTE_PRIV" != *"dev ${B_TUN:-$DEFAULT_TUN}"* ]] \
     && pass "the LAN route stays off the tunnel" \
     || fail "srv-b routes its LAN peer ($A_PRIV) into the tunnel"
   png "$B" "$A_PRIV" "from srv-b to srv-a's private address (the LAN survives the tunnel)"
@@ -596,13 +604,13 @@ on "$B" "ray status" | strip | grep -q 'srv-a.*in use' \
 # Route loss fails closed: with the tunnel default gone, the unreachable fallback
 # answers, and nothing falls through to `main`'s default. The daemon's kernel
 # check may already have put the route back, which is also not a leak.
-on "$B" "ip -4 route del default dev ${B_TUN:-rayfish} table $TABLE" >/dev/null 2>&1
+on "$B" "ip -4 route del default dev ${B_TUN:-$DEFAULT_TUN} table $TABLE" >/dev/null 2>&1
 LOST_VIA="$(pub4_once "$B")"
 echo "   srv-b public IPv4 with the tunnel default removed: '${LOST_VIA:-<none>}'"
 [[ "$LOST_VIA" != "$B_PUB" ]] \
   && pass "losing the tunnel default does not leak IPv4 out the uplink" \
   || fail "LEAK: with the tunnel default gone, IPv4 left by srv-b's own uplink"
-on "$B" "ip -4 route replace default dev ${B_TUN:-rayfish} table $TABLE src $CLIENT_ADDR" >/dev/null 2>&1
+on "$B" "ip -4 route replace default dev ${B_TUN:-$DEFAULT_TUN} table $TABLE src $CLIENT_ADDR" >/dev/null 2>&1
 retry_until 30 "[[ \"\$(pub4 '$B')\" == '$A_PUB' ]]" \
   && pass "IPv4 exits through srv-a again once the tunnel default is back" \
   || fail "IPv4 did not recover after restoring the tunnel default"
@@ -706,7 +714,7 @@ step "8. the overlay survives the down/up cycle"
 # cycle used to leave the node with no mesh address at all: it still routed
 # 200::/7 into the TUN but owned nothing in it, and every peer silently got no
 # answer.
-A_V6=$(on "$A" "ip -o -6 addr show scope global | awk '\$2 ~ /^rayfish/ {print \$4}' | cut -d/ -f1")
+A_V6=$(on "$A" "ip -o -6 addr show dev ${A_TUN:-$DEFAULT_TUN} scope global | awk '{print \$4}'" | cut -d/ -f1)
 [[ -n "$A_V6" ]] \
   && pass "srv-a kept its overlay IPv6 address across 'ray down' + 'ray up' ($A_V6)" \
   || fail "srv-a lost its overlay IPv6 address on the down/up cycle"

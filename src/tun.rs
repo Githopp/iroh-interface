@@ -225,15 +225,23 @@ enum MacTunWriter {
 ///
 /// No IPv4 is assigned at all. `100.64.0.0/10` belongs to whatever other VPN
 /// shares the host, and the overlay carries no IPv4 to put there.
+///
+/// Linux names the device `name` (the `interface` setting, `rayfish0` by
+/// default) rather than asking the kernel for the lowest free `rayfish%d`
+/// index: a name that changes from run to run cannot be written into an
+/// nftables rule. The cost is that a second daemon on the host fails with
+/// `EBUSY` instead of quietly taking `rayfish1`. macOS numbers its own `utunN`
+/// and will not take another name, so `name` is Linux-only.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn create(v6: Ipv6Addr) -> Result<(TunReader, TunWriter, String)> {
-    create_with_offload(v6, true).await
+    create_with_offload(v6, true, crate::config::DEFAULT_INTERFACE).await
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn create_with_offload(
     v6: Ipv6Addr,
     _linux_offload: bool,
+    _name: &str,
 ) -> Result<(TunReader, TunWriter, String)> {
     // `ipv6(v6, 128)` assigns just our own address (a /128, no connected route).
     // `enable(true)` brings the link up at creation (as the old `.up()` did);
@@ -254,7 +262,7 @@ pub(crate) async fn create_with_offload(
     // datagrams. Keep it paired with mesh QUIC segmentation offload: without
     // GSO, cheap TUN reads outrun one-datagram sends and the standalone
     // engine's datagram queue becomes a standing delay.
-    let builder = builder.name(LINUX_TUN_NAME).offload(_linux_offload);
+    let builder = builder.name(_name).offload(_linux_offload);
     #[cfg(target_os = "windows")]
     let builder = builder
         .mtu_v6(MIN_TUN_MTU)
@@ -262,7 +270,9 @@ pub(crate) async fn create_with_offload(
         .description("Rayfish")
         .wintun_file(wintun_library_path().to_string_lossy().into_owned());
     #[cfg(target_os = "linux")]
-    let device = builder.build_async().map_err(linux_create_error)?;
+    let device = builder
+        .build_async()
+        .map_err(|error| linux_create_error(error, _name))?;
     #[cfg(not(target_os = "linux"))]
     let device = builder.build_async().context("create tun-rs device")?;
     #[cfg(target_os = "linux")]
@@ -455,24 +465,19 @@ fn packet_tunnel_fd() -> Result<OwnedFd> {
     Err(anyhow!("packet tunnel utun fd was not found"))
 }
 
-/// Interface name pattern on Linux. The kernel's default `tun0` says nothing
-/// about who owns the device, and on a host with more than one tunnel it is
-/// whoever started first. `%d` is `TUNSETIFF`'s own placeholder: the kernel
-/// substitutes the lowest free index, so this comes out `rayfish0` and a second
-/// device gets `rayfish1` rather than `EBUSY`. `device.name()` reads the
-/// resolved name back off the fd, so the rest of the daemon sees the real one.
-///
-/// Linux only. macOS numbers its own `utunN` and will not take another name,
-/// and FreeBSD's `tun` cloner insists on a `tun` prefix.
-#[cfg(target_os = "linux")]
-const LINUX_TUN_NAME: &str = "rayfish%d";
-
 /// Explains a failed Linux TUN creation. Opening `/dev/net/tun` and claiming an
 /// interface are the steps that fail in a container or under a service unit
-/// without the capability, and the bare errno says neither.
+/// without the capability, and the bare errno says neither. `EBUSY` means the
+/// configured name is taken: with a fixed name that is another rayfish daemon
+/// rather than the kernel handing out the next index.
 #[cfg(target_os = "linux")]
-fn linux_create_error(error: IoError) -> anyhow::Error {
+fn linux_create_error(error: IoError, name: &str) -> anyhow::Error {
+    let in_use = format!(
+        "interface {name} is already in use (another rayfish daemon, or set a different \
+         `interface`)"
+    );
     let hint = match error.raw_os_error() {
+        Some(libc::EBUSY) => Some(in_use.as_str()),
         Some(libc::ENOENT) | Some(libc::ENODEV) | Some(libc::ENXIO) => Some(
             "/dev/net/tun is missing: load the tun module (modprobe tun), or in a \
              container pass the device in (--device /dev/net/tun)",
@@ -484,7 +489,7 @@ fn linux_create_error(error: IoError) -> anyhow::Error {
         _ => None,
     };
     match hint {
-        Some(hint) => anyhow::Error::new(error).context(hint),
+        Some(hint) => anyhow::Error::new(error).context(hint.to_string()),
         None => anyhow::Error::new(error).context("create tun-rs device"),
     }
 }
@@ -1332,11 +1337,22 @@ mod tests {
     fn a_failed_tun_open_names_the_device_or_the_capability() {
         use super::IoError;
 
-        let missing = super::linux_create_error(IoError::from_raw_os_error(libc::ENOENT));
+        let missing = super::linux_create_error(IoError::from_raw_os_error(libc::ENOENT), "x0");
         assert!(format!("{missing:#}").contains("/dev/net/tun is missing"));
-        let denied = super::linux_create_error(IoError::from_raw_os_error(libc::EPERM));
+        let denied = super::linux_create_error(IoError::from_raw_os_error(libc::EPERM), "x0");
         assert!(format!("{denied:#}").contains("CAP_NET_ADMIN"));
-        let other = super::linux_create_error(IoError::from_raw_os_error(libc::EBUSY));
+        // The fixed name turns a taken name into EBUSY instead of letting the
+        // kernel hand out the next index, so the hint has to say which name and
+        // that the setting is where another one comes from.
+        let busy = super::linux_create_error(IoError::from_raw_os_error(libc::EBUSY), "rayfish0");
+        let busy = format!("{busy:#}");
+        assert!(
+            busy.contains("interface rayfish0 is already in use"),
+            "{busy}"
+        );
+        assert!(busy.contains("`interface`"), "{busy}");
+        // Any other errno keeps the plain context.
+        let other = super::linux_create_error(IoError::from_raw_os_error(libc::EIO), "x0");
         assert!(format!("{other:#}").starts_with("create tun-rs device"));
     }
 

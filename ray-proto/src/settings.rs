@@ -87,6 +87,7 @@ setting_keys! {
         DnsUpstreams = "dns-upstreams", "Magic DNS upstream forwarders, including mesh peer IPv6 addresses (comma-separated)";
         OnDemand = "on-demand", "dial peers lazily on first packet (on|off)";
         V4Bridge = "v4-bridge", "reach this host's IPv4-only listeners over the mesh (on|off)";
+        Interface = "interface", "mesh network interface name, applies on restart (default rayfish0)";
         FileAutoAcceptPeers = "file-auto-accept-peers", "trusted file senders (peer identities, comma-separated; -identity to remove)";
         Inbound = "inbound", "who may send connect requests and invitations (anyone|known|none)";
         Blocked = "blocked", "identities refused on the connect channel (comma-separated; -identity to remove)";

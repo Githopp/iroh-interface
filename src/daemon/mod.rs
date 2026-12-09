@@ -1292,6 +1292,11 @@ fn global_set_message(cfg: &AppConfig, key: GlobalKey, reset: bool) -> String {
             "QUIC congestion-window ceiling set to {} MiB. {restart}",
             cfg.quic_window_mib
         ),
+        // The effective name, so an unset key reports the default it will take
+        // on the next start rather than an empty value.
+        GlobalKey::Interface => {
+            format!("Mesh interface set to {}. {restart}", cfg.interface_name())
+        }
         // "cleared" vs "set" keys off the resulting value, not off `reset`, so
         // `config set download-dir ""` reads the same as `--clear`.
         GlobalKey::DownloadDir if cfg.download_dir.is_none() => {

@@ -95,8 +95,16 @@ pub async fn run_daemon(
     #[cfg(not(embedded_tun))]
     {
         let my_ipv6 = derive_ipv6(&daemon.transport.identity.local_identity());
+        // Linux only takes the name when the device is created, so it comes
+        // from the config that `build_daemon` just read; a change applies on
+        // the next restart.
         #[cfg(target_os = "linux")]
-        let device = tun::create_with_offload(my_ipv6, daemon.linux_mesh_offload);
+        let interface = config::load()
+            .context("load config for the mesh interface name")?
+            .interface_name()
+            .to_string();
+        #[cfg(target_os = "linux")]
+        let device = tun::create_with_offload(my_ipv6, daemon.linux_mesh_offload, &interface);
         #[cfg(not(target_os = "linux"))]
         let device = tun::create(my_ipv6);
         let (tun_reader, tun_writer, tun_name) =
@@ -1874,7 +1882,7 @@ mod tests {
         let msg = format!(
             "decode IPC message: {}",
             "unknown config key: bogus (mdns, relay, discovery-dns, dns-upstreams, \
-             on-demand, download-dir, download-user, firewall.enabled, \
+             interface, on-demand, download-dir, download-user, firewall.enabled, \
              firewall.reject, firewall.default-in, net.auto-accept-firewall, \
              net.auto-accept-files, net.ephemeral-ttl)"
         );

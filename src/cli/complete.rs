@@ -944,6 +944,8 @@ mod tests {
         assert!(domain("download-dir").is_empty());
         assert!(domain("download-user").is_empty());
         assert!(domain("blocked").is_empty());
+        // `(default rayfish0)` names the fallback, so no value is suggested.
+        assert!(domain("interface").is_empty());
 
         // Nothing to read at all.
         assert!(domain_of("no parenthesis here").is_empty());

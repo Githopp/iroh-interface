@@ -462,6 +462,10 @@ pub const DISCOVERY_PRESET_RAYFISH: &str = "http://dns.iroh.rayfish.xyz:8080";
 /// this long closes a peer connection so the node returns to zero connections.
 pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 120;
 
+/// Default name of the mesh TUN interface. Fixed rather than kernel-assigned so
+/// that nftables rules, which match on the interface name, can name the device.
+pub const DEFAULT_INTERFACE: &str = "rayfish0";
+
 pub(super) fn validate_http_url(s: &str) -> Result<()> {
     let u = url::Url::parse(s).with_context(|| format!("invalid URL: {s}"))?;
     anyhow::ensure!(
@@ -751,6 +755,12 @@ pub struct AppConfig {
     /// `crate::v4bridge`.
     #[serde(default = "default_true")]
     pub v4_bridge: bool,
+    /// Name of the mesh TUN interface (`ray config set interface`), which Linux
+    /// only takes at creation, so a change applies on restart. `None` uses
+    /// [`DEFAULT_INTERFACE`]. Fixed rather than kernel-picked so nftables rules
+    /// can name the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
     /// On-demand connection mode (battery-minimizing, Tailscale-style). When on,
     /// the node does not eagerly dial peers at startup: it restores memberships and
     /// the roster locally, dials a peer lazily on the first outgoing packet that
@@ -852,6 +862,7 @@ impl Default for AppConfig {
             quic_window_mib: QuicWindowMiB::default(),
             endpoint_hints: Vec::new(),
             v4_bridge: true,
+            interface: None,
             on_demand: true,
             idle_timeout_secs: None,
             file_auto_accept_peers: Vec::new(),
@@ -880,6 +891,12 @@ impl AppConfig {
     /// [`DEFAULT_IDLE_TIMEOUT_SECS`] when unset.
     pub fn idle_timeout(&self) -> Duration {
         Duration::from_secs(self.idle_timeout_secs.unwrap_or(DEFAULT_IDLE_TIMEOUT_SECS))
+    }
+
+    /// The interface name to create, falling back to [`DEFAULT_INTERFACE`] when
+    /// the setting is unset.
+    pub fn interface_name(&self) -> &str {
+        self.interface.as_deref().unwrap_or(DEFAULT_INTERFACE)
     }
 }
 

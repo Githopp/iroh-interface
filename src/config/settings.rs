@@ -49,6 +49,39 @@ pub fn peer_list_edit(peer: &str, remove: bool) -> Result<String> {
     })
 }
 
+/// Linux's `IFNAMSIZ` is 16 bytes including the trailing NUL, so a name is at
+/// most 15.
+const MAX_INTERFACE_LEN: usize = 15;
+
+/// Validate a configured mesh interface name.
+///
+/// A name that the kernel or a firewall would read differently is rejected
+/// rather than silently stored. `%` is `TUNSETIFF`'s index placeholder: with it
+/// the kernel picks the number, which is exactly what a fixed name exists to
+/// prevent.
+fn parse_interface_name(name: &str) -> Result<String> {
+    anyhow::ensure!(!name.is_empty(), "interface name must not be empty");
+    anyhow::ensure!(
+        name.len() <= MAX_INTERFACE_LEN,
+        "interface name must be at most {MAX_INTERFACE_LEN} bytes: {name}"
+    );
+    anyhow::ensure!(
+        name != "." && name != "..",
+        "'{name}' is not a usable interface name"
+    );
+    anyhow::ensure!(
+        !name.contains('%'),
+        "interface name must not contain '%': that is the kernel's index placeholder, \
+         and the name has to stay fixed for firewall rules to name it"
+    );
+    anyhow::ensure!(
+        name.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+        "interface name may only contain ASCII letters, digits, '-', '_' and '.': {name}"
+    );
+    Ok(name.to_string())
+}
+
 pub fn apply_global(cfg: &mut AppConfig, key: GlobalKey, value: &str, replace: bool) -> Result<()> {
     let entries = super::parse_entries(value);
     let reset = entries.is_empty() || entries == ["n0"];
@@ -89,6 +122,18 @@ pub fn apply_global(cfg: &mut AppConfig, key: GlobalKey, value: &str, replace: b
         // Only half the work: the live bridge has to start or stop with it
         // (see `Daemon::v4_bridge_config_set`).
         GlobalKey::V4Bridge => cfg.v4_bridge = parse_bool(value, true)?,
+        // Linux only takes the name when the device is created, so a change
+        // appears on the next restart. Validated here, not in the CLI arm, so
+        // every caller is bound by it: the value ends up in nftables rules,
+        // where a character the kernel would rewrite is a rule matching nothing.
+        GlobalKey::Interface => {
+            let v = value.trim();
+            cfg.interface = if v.is_empty() {
+                None
+            } else {
+                Some(parse_interface_name(v)?)
+            };
+        }
         // Validated here, not in the CLI arm, so every caller is bound by it: a
         // relative download dir would resolve against the daemon's cwd, not the
         // user's.
@@ -207,6 +252,9 @@ pub fn render_global(cfg: &AppConfig, key: GlobalKey) -> String {
         GlobalKey::QuicWindowMib => cfg.quic_window_mib.to_string(),
         GlobalKey::OnDemand => on_off(cfg.on_demand),
         GlobalKey::V4Bridge => on_off(cfg.v4_bridge),
+        // The effective name, so `ray config get` shows what the daemon
+        // actually creates rather than an empty row.
+        GlobalKey::Interface => cfg.interface_name().to_string(),
         // Empty renders as unset, matching the `net.ephemeral-ttl` convention.
         GlobalKey::DownloadDir => cfg.download_dir.clone().unwrap_or_default(),
         GlobalKey::DownloadUser => cfg.download_user.map(|u| u.to_string()).unwrap_or_default(),
@@ -320,7 +368,7 @@ fn parse_action(value: &str, default: Action) -> Result<Action> {
 #[cfg(test)]
 mod tests {
     use super::super::empty_network_config as empty_network;
-    use super::super::{DnsMode, InboundPolicy, QuicEngine, TcpCongestion};
+    use super::super::{DEFAULT_INTERFACE, DnsMode, InboundPolicy, QuicEngine, TcpCongestion};
     use super::*;
 
     #[test]
@@ -502,6 +550,60 @@ mod tests {
         // whether a bridged port answers, and it denies inbound by default.
         apply_global(&mut cfg, GlobalKey::V4Bridge, "", false).unwrap();
         assert!(cfg.v4_bridge);
+    }
+
+    #[test]
+    fn the_interface_name_is_set_rendered_and_reset_to_the_default() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.interface, None, "unset means the default");
+        assert_eq!(cfg.interface_name(), DEFAULT_INTERFACE);
+        assert_eq!(render_global(&cfg, GlobalKey::Interface), "rayfish0");
+
+        apply_global(&mut cfg, GlobalKey::Interface, "mesh-0", false).unwrap();
+        assert_eq!(cfg.interface.as_deref(), Some("mesh-0"));
+        assert_eq!(render_global(&cfg, GlobalKey::Interface), "mesh-0");
+        assert_eq!(cfg.interface_name(), "mesh-0");
+        // Persisted, so the daemon creates the same name after a restart.
+        let restored: AppConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(restored.interface_name(), "mesh-0");
+
+        // Whitespace-only is what `ConfigUnset` effectively sends: back to the
+        // default rather than a name the kernel would reject.
+        apply_global(&mut cfg, GlobalKey::Interface, "   ", false).unwrap();
+        assert_eq!(cfg.interface, None);
+        assert_eq!(render_global(&cfg, GlobalKey::Interface), DEFAULT_INTERFACE);
+    }
+
+    #[test]
+    fn the_interface_name_rejects_what_the_kernel_or_a_rule_would_read_differently() {
+        let mut cfg = AppConfig::default();
+        // A slash is not a legal interface name; 16 bytes is one over IFNAMSIZ;
+        // `%` is the kernel's index placeholder, which must never reach a rule.
+        let too_long = "abcdefghijklmnop";
+        assert_eq!(too_long.len(), 16);
+        for invalid in ["a/b", "rayfish%d", too_long, ".", "..", "ray fish"] {
+            let err = apply_global(&mut cfg, GlobalKey::Interface, invalid, false).unwrap_err();
+            assert!(
+                !err.to_string().is_empty(),
+                "{invalid:?} must say why it was rejected"
+            );
+            assert_eq!(cfg.interface, None, "{invalid:?} was stored anyway");
+        }
+        let err = apply_global(&mut cfg, GlobalKey::Interface, "rayfish%d", false).unwrap_err();
+        assert!(
+            err.to_string().contains("%") && err.to_string().contains("fixed"),
+            "the error must name the placeholder and why it is refused: {err}"
+        );
+        let err = apply_global(&mut cfg, GlobalKey::Interface, too_long, false).unwrap_err();
+        assert!(
+            err.to_string().contains("15"),
+            "the error must name the byte limit: {err}"
+        );
+        let err = apply_global(&mut cfg, GlobalKey::Interface, "a/b", false).unwrap_err();
+        assert!(
+            err.to_string().contains("letters"),
+            "the error must name the allowed characters: {err}"
+        );
     }
 
     #[test]

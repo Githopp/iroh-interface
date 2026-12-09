@@ -308,6 +308,7 @@ impl Daemon {
                 | GlobalKey::MeshOffload
                 | GlobalKey::TcpCongestion
                 | GlobalKey::QuicWindowMib
+                | GlobalKey::Interface
                 | GlobalKey::DownloadDir
                 | GlobalKey::DownloadUser
                 | GlobalKey::FileAutoAcceptPeers

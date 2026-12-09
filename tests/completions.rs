@@ -161,8 +161,14 @@ fn a_settings_value_completes_when_the_key_has_a_fixed_domain() {
         ["allow".to_string(), "deny".to_string()]
     );
 
-    // A path, a URL list and a uid are nobody's fixed set.
-    for key in ["relay", "dns-upstreams", "download-dir", "download-user"] {
+    // A path, a URL list, a uid and an interface name are nobody's fixed set.
+    for key in [
+        "relay",
+        "dns-upstreams",
+        "download-dir",
+        "download-user",
+        "interface",
+    ] {
         let found = complete(&["config", "set", key, ""]);
         assert!(
             found.iter().all(|c| c.starts_with('-')),
