@@ -131,6 +131,7 @@ fn handler_parts(h: &AcceptHandler) -> (&SharedNetworkState, &Arc<NetworkRegistr
     match h {
         AcceptHandler::Coordinator(s) => (&s.state, &s.registry),
         AcceptHandler::Member(s) => (&s.state, &s.registry),
+        AcceptHandler::Static(s) => (&s.state, &s.registry),
     }
 }
 
@@ -2137,6 +2138,9 @@ async fn exit_offer_is_recorded_by_every_handler_role() {
         let (registry, state) = match &handler {
             AcceptHandler::Coordinator(s) => (Arc::clone(&s.registry), Arc::clone(&s.state)),
             AcceptHandler::Member(s) => (Arc::clone(&s.registry), Arc::clone(&s.state)),
+            // Never yielded by the loop above: a static mesh has no signed
+            // roster, so it has nowhere to record an exit offer.
+            AcceptHandler::Static(_) => unreachable!("no static handler in this loop"),
         };
         // Hold the network key (recording needs it) and list the sender.
         let sender = SecretKey::from_bytes(&[9u8; 32]).public();
@@ -3036,4 +3040,115 @@ fn promote_is_idempotent_decision() {
     // Re-registering an already-coordinator network is a no-op decision.
     assert!(should_promote(NetworkRole::Member));
     assert!(!should_promote(NetworkRole::Coordinator));
+}
+
+/// A static handler over a throwaway registry, with `peers` as the roster the
+/// declarative file would have produced (this node included, as the file lists
+/// it).
+async fn sample_static_handler(peers: &[(&str, EndpointId)]) -> AcceptHandler {
+    let tmp = tempfile::tempdir().unwrap();
+    let blob_store = FsStore::load(tmp.path()).await.unwrap();
+    let my_key = SecretKey::from_bytes(&[4u8; 32]);
+    let my_id = my_key.public();
+    let endpoint = sample_test_endpoint().await;
+    let registry = sample_registry(
+        endpoint.clone(),
+        IrohIdentityProvider::new(my_id),
+        blob_store.clone(),
+    );
+    // A key nobody holds the secret for: on a static mesh the id names the
+    // mesh, it does not sign anything.
+    let net_pubkey = SecretKey::from_bytes(&[5u8; 32]).public();
+    let members = MemberList::from(
+        peers
+            .iter()
+            .map(|(name, id)| Member {
+                hostname: Some((*name).to_string()),
+                ..seated(*id)
+            })
+            .collect::<Vec<_>>(),
+    );
+    let state = Arc::new(RwLock::new(NetworkState::for_test(
+        GroupBlob {
+            name: Some("static-net".to_string()),
+            members,
+            ..Default::default()
+        },
+        net_pubkey,
+        "static-net",
+    )));
+    endpoint.close().await;
+    AcceptHandler::Static(Arc::new(StaticAcceptState {
+        network_name: "static-net".to_string(),
+        state,
+        net_pubkey,
+        registry,
+    }))
+}
+
+/// The file is the only membership authority on a static mesh: a peer it lists
+/// may speak, one it does not is a stranger, and there is no approved-but-not-
+/// yet-seated state in between.
+#[tokio::test]
+async fn static_mesh_knows_only_the_peers_in_the_file() {
+    let listed = SecretKey::from_bytes(&[7u8; 32]).public();
+    let unlisted = SecretKey::from_bytes(&[8u8; 32]).public();
+    let handler = sample_static_handler(&[("node-a", listed)]).await;
+    assert!(
+        handler.knows_sender(listed),
+        "a peer the file lists may speak"
+    );
+    assert!(
+        !handler.knows_sender(unlisted),
+        "a peer the file does not list is a stranger"
+    );
+}
+
+/// Nothing a peer sends can move a static roster: the role-independent signed
+/// record / exit offer dispatch is inert, and an `AdminGrant` or `SignedRecord`
+/// frame leaves the roster byte-identical. The frame arms themselves are not
+/// driven here (that would need a live `Connection` and `SendStream`); what is
+/// asserted is the gate they sit behind and the state they guard.
+#[tokio::test]
+async fn static_mesh_ignores_the_signed_record_messages() {
+    use crate::membership::ExitFamilies;
+
+    let listed = SecretKey::from_bytes(&[9u8; 32]).public();
+    // The network's own "secret" key: on a static mesh nobody has it, so no
+    // peer can hand us a record that verifies.
+    let holder = SecretKey::from_bytes(&[5u8; 32]);
+    let handler = sample_static_handler(&[("node-a", listed)]).await;
+    let (state, _) = handler_parts(&handler);
+    assert_eq!(state.read().unwrap().group.members.len(), 1);
+
+    for msg in [
+        ControlMsg::SignedRecord {
+            packet: vec![0u8; 64],
+        },
+        ControlMsg::AdminGrant {
+            network_pubkey: holder.public(),
+            secret_key: holder.to_bytes(),
+        },
+        ControlMsg::ExitNodeOffer {
+            enabled: true,
+            exit_families: ExitFamilies::Dual,
+        },
+        ControlMsg::KickedFromNetwork,
+    ] {
+        assert!(
+            !handler.handle_common(listed, &msg),
+            "a static mesh must not run the signed-record dispatch: {msg:?}"
+        );
+    }
+
+    let s = state.read().unwrap();
+    assert_eq!(s.group.members.len(), 1, "the roster did not move");
+    assert_eq!(
+        s.group.members.get(&listed).unwrap().hostname.as_deref(),
+        Some("node-a")
+    );
+    assert!(s.group.approved.is_empty(), "nothing was approved");
+    assert!(s.network_secret_key.is_none(), "no authority was taken");
+    assert!(!s.destroyed, "a peer cannot destroy a static network");
+    assert_eq!(s.last_record_timestamp, None, "no record floor to raise");
 }

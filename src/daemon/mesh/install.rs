@@ -41,6 +41,11 @@ pub(crate) struct NetworkInstall<'a> {
     /// This path's hold on `network_key`, so no other path installs the key
     /// under another name meanwhile.
     pub(crate) key_claim: &'a RegistrationClaim<EndpointId>,
+    /// The roster is fixed by the declarative file: no DHT record to poll, no
+    /// reconverge worker (nothing can change the roster), and the static accept
+    /// handler instead of the member one. Implies no authority: a static
+    /// network has no record to sign.
+    pub(crate) static_roster: bool,
 }
 
 pub(crate) struct MemberDial {
@@ -70,7 +75,12 @@ impl NetworkRegistry {
             my_hostname,
             dial,
             key_claim,
+            static_roster,
         } = install;
+        debug_assert!(
+            !static_roster || authority.is_none(),
+            "a static roster has no record authority"
+        );
         // Claim the name before spawning anything. A task started for an
         // install that then loses runs on a state no network owns: the poller's
         // first tick is an immediate apply, and an apply can persist its hash
@@ -115,14 +125,16 @@ impl NetworkRegistry {
                 // records do not undo themselves: publishing raises its replay
                 // floor, and an unconfirmed authored snapshot is kept until its
                 // record lands.
-                tasks.push(spawn_group_poller(
-                    network_key,
-                    Arc::clone(&state),
-                    self.transport.endpoint.clone(),
-                    Arc::clone(self),
-                    name.to_string(),
-                    cancel.clone(),
-                ));
+                if !static_roster {
+                    tasks.push(spawn_group_poller(
+                        network_key,
+                        Arc::clone(&state),
+                        self.transport.endpoint.clone(),
+                        Arc::clone(self),
+                        name.to_string(),
+                        cancel.clone(),
+                    ));
+                }
                 // A member registered without a handshake (warm resume, or a
                 // restore whose coordinator did not answer) has no worker or
                 // accept handler yet.
@@ -131,7 +143,7 @@ impl NetworkRegistry {
                         tasks.push(task);
                         None
                     }
-                    None if authority.is_none() => {
+                    None if authority.is_none() && !static_roster => {
                         let notify = Arc::new(Notify::new());
                         tasks.push(spawn_reconverge_worker(
                             Arc::clone(&notify),
@@ -168,6 +180,16 @@ impl NetworkRegistry {
                 Arc::clone(&invite_lock),
                 dht_notify,
                 network_key,
+            );
+        } else if static_roster {
+            self.conn.register(
+                network_key,
+                AcceptHandler::Static(Arc::new(StaticAcceptState {
+                    network_name: name.to_string(),
+                    state: Arc::clone(&state),
+                    net_pubkey: network_key,
+                    registry: Arc::clone(self),
+                })),
             );
         } else if let Some(reconverge_notify) = fresh_member_notify {
             self.conn.register(

@@ -358,6 +358,7 @@ impl NetworkRegistry {
                     my_hostname: persisted_hostname,
                 }),
                 key_claim: &key_claim,
+                static_roster: false,
             })
             .await;
         anyhow::ensure!(installed, "network '{name}' already active");
@@ -1050,10 +1051,16 @@ impl NetworkRegistry {
         let mut coordinator_restores = Vec::new();
         for net in &app_config.networks {
             if !net.static_peers.is_empty() {
-                // A static network has no coordinator and no DHT record to look
-                // up; it is started from its peer list (next task). Starting it
-                // here would have it mistaken for a member network.
-                tracing::info!(network = %net.name, "static network: not started yet");
+                // A static network has no coordinator and no DHT record: it is
+                // started straight from its peer list. Local and fast, so it is
+                // awaited inline and `ray status` is right after startup.
+                if let Err(e) = self.restore_static_network(net).await {
+                    tracing::error!(
+                        network = %net.name,
+                        error = %format!("{e:#}"),
+                        "could not start static mesh"
+                    );
+                }
                 continue;
             }
             if net.network_secret_key.is_some() {

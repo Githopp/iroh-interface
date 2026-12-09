@@ -1835,10 +1835,92 @@ impl MemberAcceptState {
     }
 }
 
+/// A network whose roster is a declarative file, not a signed record.
+///
+/// Members are configured, so this handler answers the member handshake and
+/// nothing else: a static roster cannot be edited by a peer, so no frame here
+/// has authority to change it.
+pub(crate) struct StaticAcceptState {
+    pub(crate) network_name: String,
+    pub(crate) state: SharedNetworkState,
+    /// The network's public key (the mesh id in the file). Nobody holds the
+    /// secret on a static mesh: it is a name, not an authority.
+    pub(crate) net_pubkey: EndpointId,
+    pub(crate) registry: Arc<NetworkRegistry>,
+}
+
+impl StaticAcceptState {
+    /// Dispatch one control frame arriving on a mesh connection to this static
+    /// network. Returns the peer's mesh IPv6 when the frame registered it.
+    pub(crate) async fn handle_frame(
+        &self,
+        conn: &Connection,
+        mut send: iroh::endpoint::SendStream,
+        peer_id: EndpointId,
+        msg: ControlMsg,
+    ) -> Option<Ipv6Addr> {
+        match msg {
+            // The only frame that seats a peer. A static network has no device
+            // certificates, and names come from the file, so the hostname and
+            // cert fields are informational: the roster alone decides.
+            ControlMsg::MeshHello { identity, .. } => {
+                let accepted = identity == peer_id
+                    && self.state.read().unwrap().group.members.is_member(&peer_id);
+                if !accepted {
+                    tracing::debug!(
+                        network = %self.network_name,
+                        peer = %peer_id.fmt_short(),
+                        "refusing a mesh hello on a static mesh: peer is not in the file"
+                    );
+                    refuse_hello(
+                        &mut send,
+                        self.net_pubkey,
+                        "peer is not in this static mesh",
+                    )
+                    .await;
+                    return None;
+                }
+                self.registry
+                    .register_peer_conn(conn, peer_id, &self.network_name);
+                Some(derive_ipv6(&peer_id))
+            }
+            ControlMsg::JoinRequest { .. } => {
+                if let Err(error) = control::send_msg(
+                    &mut send,
+                    Some(self.net_pubkey),
+                    &ControlMsg::JoinUnavailable {
+                        reason: "this is a static mesh: peers are configured, not joined"
+                            .to_string(),
+                    },
+                )
+                .await
+                {
+                    tracing::debug!(%error, "could not reply to a join sent to a static mesh");
+                }
+                None
+            }
+            // Everything else (`SignedRecord`, `AdminGrant`, `MemberApproved`,
+            // `KickedFromNetwork`, the reconverge triggers, exit offers, the
+            // invite gossip) exists to carry a signed roster or its side
+            // effects. A static roster only changes with the file, so these are
+            // inert here rather than merely gated.
+            other => {
+                tracing::debug!(
+                    network = %self.network_name,
+                    peer = %peer_id.fmt_short(),
+                    "ignoring a control frame that a static mesh does not carry: {other:?}"
+                );
+                None
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum AcceptHandler {
     Coordinator(Arc<CoordinatorAcceptState>),
     Member(Arc<MemberAcceptState>),
+    Static(Arc<StaticAcceptState>),
 }
 
 impl AcceptHandler {
@@ -1856,6 +1938,11 @@ impl AcceptHandler {
     /// roster shapes that do key a member by user identity, and it costs one map
     /// read.
     pub(crate) fn knows_sender(&self, peer_id: EndpointId) -> bool {
+        // A static mesh has no approved-but-unseated phase and no device
+        // certificates: the file lists exactly the peers that may speak.
+        if let AcceptHandler::Static(s) = self {
+            return s.state.read().unwrap().group.members.is_member(&peer_id);
+        }
         let (state, registry) = self.parts();
         let user_id = registry.device_user_map.resolve(&peer_id);
         let s = state.read().unwrap();
@@ -1870,6 +1957,7 @@ impl AcceptHandler {
         match self {
             AcceptHandler::Coordinator(s) => &s.network_name,
             AcceptHandler::Member(s) => &s.network_name,
+            AcceptHandler::Static(s) => &s.network_name,
         }
     }
 
@@ -1877,6 +1965,7 @@ impl AcceptHandler {
         match self {
             Self::Coordinator(state) => state.net_pubkey(),
             Self::Member(state) => state.net_pubkey,
+            Self::Static(state) => state.net_pubkey,
         }
     }
 
@@ -1884,6 +1973,7 @@ impl AcceptHandler {
         match self {
             AcceptHandler::Coordinator(s) => (&s.state, &s.registry),
             AcceptHandler::Member(s) => (&s.state, &s.registry),
+            AcceptHandler::Static(s) => (&s.state, &s.registry),
         }
     }
 
@@ -1897,11 +1987,17 @@ impl AcceptHandler {
     /// so a plain coordinator, the one node that records the offer on the signed
     /// roster, dropped it). Returns true if the message was consumed.
     pub(crate) fn handle_common(&self, peer_id: EndpointId, msg: &ControlMsg) -> bool {
+        // Both messages below carry (or act on) the signed roster: a static
+        // mesh has none, and its dispatch never reaches here.
+        if matches!(self, Self::Static(_)) {
+            return false;
+        }
         match *msg {
             ControlMsg::SignedRecord { ref packet } => {
                 let (state, network) = match self {
                     Self::Coordinator(s) => (&s.state, &s.network_name),
                     Self::Member(s) => (&s.state, &s.network_name),
+                    Self::Static(_) => return false,
                 };
                 let Ok(key) = state.read().map(|s| s.network_public_key) else {
                     return true;
@@ -1946,6 +2042,12 @@ impl AcceptHandler {
         peer_id: EndpointId,
         msg: ControlMsg,
     ) -> Option<Ipv6Addr> {
+        // A static roster changes only with the file, so nothing here is
+        // allowed near `handle_common` (signed records, destruction) or the
+        // destroyed check, which exists to gate a signed record's peers.
+        if let AcceptHandler::Static(s) = self {
+            return s.handle_frame(conn, send, peer_id, msg).await;
+        }
         if self.handle_common(peer_id, &msg) {
             return None;
         }
@@ -1974,6 +2076,8 @@ impl AcceptHandler {
         match self {
             AcceptHandler::Coordinator(s) => s.handle_frame(conn, send, peer_id, msg).await,
             AcceptHandler::Member(s) => s.handle_frame(conn, send, peer_id, msg).await,
+            // Dispatched above, before any signed-record machinery.
+            AcceptHandler::Static(_) => None,
         }
     }
 }

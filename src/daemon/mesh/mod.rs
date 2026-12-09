@@ -29,6 +29,7 @@ mod reconverge;
 mod rename;
 mod runtime;
 mod select;
+mod static_mesh;
 mod unpair;
 
 // The join handshake (`join`) and the background-task / reconvergence modules

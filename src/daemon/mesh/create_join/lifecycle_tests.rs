@@ -637,6 +637,7 @@ fn member_install<'a>(
         my_hostname: None,
         dial: None,
         key_claim,
+        static_roster: false,
     }
 }
 

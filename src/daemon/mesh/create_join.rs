@@ -1029,7 +1029,7 @@ impl NetworkRegistry {
     /// `NetworkHandle` is inserted by `finalize_join` after this returns, so the
     /// dial's per-network target lookup must tolerate a brief absence — the
     /// supervisor re-checks `self.networks` at dial time, by when it's present.
-    fn seed_absent_members(self: &Arc<Self>, network: &str, members: &MemberList) {
+    pub(crate) fn seed_absent_members(self: &Arc<Self>, network: &str, members: &MemberList) {
         let me = self.transport.identity.local_identity();
         let net = SmolStr::new(network);
         for m in members {
@@ -1166,7 +1166,7 @@ impl NetworkRegistry {
 
     /// Refuse a join whose name is taken, or whose network is live under
     /// another name.
-    fn ensure_not_live(&self, display_name: &str, net_pubkey: EndpointId) -> Result<()> {
+    pub(crate) fn ensure_not_live(&self, display_name: &str, net_pubkey: EndpointId) -> Result<()> {
         if self.networks.contains_key(display_name) {
             anyhow::bail!("already in network '{display_name}'");
         }
@@ -1307,6 +1307,7 @@ impl NetworkRegistry {
                 my_hostname: Some(my_hostname),
                 dial,
                 key_claim,
+                static_roster: false,
             })
             .await;
         if !installed {

@@ -1471,6 +1471,7 @@ impl NetworkRegistry {
                 my_hostname: None,
                 dial: None,
                 key_claim: &key_claim,
+                static_roster: false,
             })
             .await;
         anyhow::ensure!(installed, "network '{name}' is already active");
