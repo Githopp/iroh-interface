@@ -31,6 +31,9 @@ pub struct DeclarativeConfig {
     /// "firewall.enabled" = "off").
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    /// Which peer this node's internet traffic leaves through (`[exit]`).
+    #[serde(default)]
+    pub exit: Option<ExitSection>,
 }
 
 /// The mesh this node belongs to.
@@ -49,6 +52,31 @@ pub struct PeerSection {
     pub name: String,
     /// `ssh-ed25519 AAAA... [comment]`
     pub key: String,
+    /// This peer offers internet access to the rest of the mesh: any peer may
+    /// name it in `[exit] use` and route its traffic through it.
+    ///
+    /// The file is the trust boundary for a static mesh — there is no
+    /// coordinator to record an offer and no signed roster to carry one — so
+    /// this flag alone decides who exits. Setting it also asserts that the
+    /// gateway has **both** an IPv4 and an IPv6 uplink: the roster entry it
+    /// produces claims [`crate::membership::ExitFamilies::Dual`], since nothing
+    /// on a static mesh ever probes the gateway's uplinks.
+    #[serde(default)]
+    pub exit_node: bool,
+}
+
+/// Where this node's internet traffic leaves the mesh (`[exit]`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExitSection {
+    /// The peer to route every non-mesh packet through. It must be named in the
+    /// peer list with `exit_node = true`, and cannot be this node.
+    ///
+    /// The choice is written into the network config on every daemon start, so
+    /// a runtime `ray exit-node use` lasts only until the next start: the file
+    /// then wins again.
+    #[serde(rename = "use", default)]
+    pub use_peer: Option<String>,
 }
 
 /// A static mesh that passed validation: what the daemon can actually use.
@@ -58,6 +86,9 @@ pub struct ValidatedMesh {
     pub peers: Vec<StaticPeer>,
     pub my_name: String,
     pub network_id: EndpointId,
+    /// The exit peer this node routes its internet traffic through, from
+    /// `[exit] use`. `None` = direct egress.
+    pub exit_use: Option<EndpointId>,
 }
 
 /// Parse the file's contents. I/O is [`load`]'s job.
@@ -115,6 +146,7 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
         peers.push(StaticPeer {
             name: peer.name.clone(),
             identity,
+            exit_node: peer.exit_node,
         });
     }
 
@@ -128,6 +160,34 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
                 ssh_key::openssh_public_key(&my_id)
             )
         })?;
+
+    // `[exit] use` names a gateway by its peer-list name. All three refusals are
+    // about what the file itself says, so none of them can heal at runtime: a
+    // name that is not a peer will never be one, and a peer without
+    // `exit_node = true` never offers anything to route through.
+    let exit_use = match cfg.exit.as_ref().and_then(|exit| exit.use_peer.as_deref()) {
+        None => None,
+        Some(want) => {
+            let Some(peer) = peers.iter().find(|peer| peer.name == want) else {
+                anyhow::bail!(
+                    "exit use = {want:?} in mesh {name} names no peer; the peer list has: {}",
+                    peer_names(&peers)
+                );
+            };
+            anyhow::ensure!(
+                peer.exit_node,
+                "exit use = {want:?} in mesh {name}: that peer does not offer an exit node; \
+                 set exit_node = true on its [[mesh.peers]] entry to let this node route \
+                 through it"
+            );
+            anyhow::ensure!(
+                want != my_name,
+                "exit use = {want:?} in mesh {name} names this node; a node cannot route its \
+                 internet traffic through itself"
+            );
+            Some(peer.identity)
+        }
+    };
 
     for key in cfg.settings.keys() {
         if GlobalKey::parse(key).is_some() || FirewallKey::parse(key).is_some() {
@@ -150,7 +210,20 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
         peers,
         my_name,
         network_id: static_network_id(name),
+        exit_use,
     })
+}
+
+/// The peer names of a validated list, comma-joined, for an error message.
+fn peer_names(peers: &[StaticPeer]) -> String {
+    if peers.is_empty() {
+        return "none".to_string();
+    }
+    peers
+        .iter()
+        .map(|peer| peer.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Write the file's state into the daemon's own config store, so the rest of
@@ -160,6 +233,14 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
 /// setting the file omits is applied with an empty value, which is exactly what
 /// `ray config unset` does, and networks the file does not name are deleted.
 /// Firewall *rules* are not settings and are left alone.
+///
+/// Exit nodes are part of the same rule. A node whose own peer entry says
+/// `exit_node = true` offers itself to every peer in the file
+/// (`exit_allow = ["*"]`): the file is the trust boundary, so the allow-list
+/// does not need to enumerate anyone. `[exit] use` becomes `exit_node_use`. Both
+/// are rewritten here on every daemon start, which is what makes a runtime
+/// `ray exit-node use` last only until the next start — the file wins again
+/// then.
 pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
     // The value the file gives the setting, or "" to reset it. The settings
     // registry reads "" as "go back to the default" for every key.
@@ -189,12 +270,25 @@ pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
     }
 
     // Replace whatever was saved under the mesh name: the file, not the store,
-    // is the source of truth for this network.
+    // is the source of truth for this network. `["*"]` rather than the peer
+    // identities: every peer in the file may use this node as its exit.
+    let i_offer_exit = mesh
+        .peers
+        .iter()
+        .any(|peer| peer.name == mesh.my_name && peer.exit_node);
     config::save_network(&NetworkConfig {
         name: mesh.name.clone(),
         my_hostname: Some(mesh.my_name.clone()),
         network_public_key: Some(mesh.network_id),
         static_peers: mesh.peers.clone(),
+        exit_allow: if i_offer_exit {
+            vec!["*".to_string()]
+        } else {
+            Vec::new()
+        },
+        // The same string form `ray exit-node use` stores, so the data plane
+        // resolves it through the roster identically.
+        exit_node_use: mesh.exit_use.map(|id| id.to_string()),
         ..NetworkConfig::default()
     })?;
     Ok(())
@@ -314,10 +408,12 @@ mdns = "off"
                 StaticPeer {
                     name: "vec1".to_string(),
                     identity: id_a(),
+                    exit_node: false,
                 },
                 StaticPeer {
                     name: "vec2".to_string(),
                     identity: id_b(),
+                    exit_node: false,
                 },
             ]
         );
@@ -412,6 +508,100 @@ mdns = "off"
         assert!(err.contains("per-network"), "{err}");
     }
 
+    /// A file whose `vec2` entry offers an exit node, without any `[exit]`
+    /// section.
+    fn exit_mesh() -> String {
+        format!(
+            r#"
+[mesh]
+name = "home"
+
+[[mesh.peers]]
+name = "vec1"
+key = "{KEY_A}"
+
+[[mesh.peers]]
+name = "vec2"
+key = "{KEY_B}"
+exit_node = true
+"#
+        )
+    }
+
+    /// [`exit_mesh`] plus `[exit] use = <name>`.
+    fn exit_mesh_using(name: &str) -> String {
+        format!("{}\n[exit]\nuse = {name:?}\n", exit_mesh())
+    }
+
+    #[test]
+    fn exit_node_and_exit_use_parse() {
+        let cfg = parse(&exit_mesh_using("vec2")).expect("the exit file parses");
+        assert!(!cfg.mesh.peers[0].exit_node, "exit_node defaults to false");
+        assert!(cfg.mesh.peers[1].exit_node);
+        assert_eq!(
+            cfg.exit,
+            Some(ExitSection {
+                use_peer: Some("vec2".to_string()),
+            })
+        );
+        // No [exit] at all, and a [exit] without `use`, are both "direct
+        // egress": the section is optional and so is the key in it.
+        assert_eq!(parse(&exit_mesh()).expect("parses").exit, None);
+        assert_eq!(
+            parse(&format!("{}\n[exit]\n", exit_mesh()))
+                .expect("an empty [exit] parses")
+                .exit,
+            Some(ExitSection::default())
+        );
+    }
+
+    #[test]
+    fn exit_flags_survive_validation() {
+        let cfg = parse(&exit_mesh_using("vec2")).expect("the file parses");
+        let mesh = validate(&cfg, id_a()).expect("the file validates");
+        assert_eq!(mesh.exit_use, Some(id_b()));
+        assert!(mesh.peers[1].exit_node);
+        assert!(!mesh.peers[0].exit_node);
+        // Without the section nothing is selected.
+        let cfg = parse(&exit_mesh()).expect("the file parses");
+        assert_eq!(validate(&cfg, id_a()).expect("validates").exit_use, None);
+    }
+
+    #[test]
+    fn exit_use_of_an_unknown_peer_lists_the_peers() {
+        let err = validate_error(&exit_mesh_using("ghost"), id_a());
+        assert!(err.contains("ghost"), "{err}");
+        assert!(err.contains("names no peer"), "{err}");
+        assert!(err.contains("vec1, vec2"), "{err}");
+    }
+
+    #[test]
+    fn exit_use_of_a_peer_that_is_not_an_exit_node_is_rejected() {
+        // vec1 does not offer an exit node, and `id_b` is not it, so the
+        // refusal is about the flag and not about this node.
+        let err = validate_error(&exit_mesh_using("vec1"), id_b());
+        assert!(err.contains("vec1"), "{err}");
+        assert!(err.contains("does not offer an exit node"), "{err}");
+        assert!(err.contains("exit_node = true"), "{err}");
+    }
+
+    #[test]
+    fn exit_use_of_this_node_is_rejected() {
+        // vec2 is the exit node here and also this node: routing through
+        // itself would be a loop, so it is refused even though the flag is set.
+        let err = validate_error(&exit_mesh_using("vec2"), id_b());
+        assert!(err.contains("vec2"), "{err}");
+        assert!(err.contains("names this node"), "{err}");
+    }
+
+    #[test]
+    fn unknown_exit_field_is_rejected() {
+        let text = format!("{}\n[exit]\nroute = \"vec2\"\n", exit_mesh());
+        let err = format!("{:#}", parse(&text).expect_err("unknown fields are errors"));
+        assert!(err.contains("unknown field"), "{err}");
+        assert!(err.contains("route"), "{err}");
+    }
+
     /// A file with only the given settings (the mesh and peer list of
     /// [`example`] unchanged), validated for `id_a`.
     fn mesh_without(settings: &str) -> (DeclarativeConfig, ValidatedMesh) {
@@ -474,6 +664,63 @@ key = "{KEY_B}"
         let (cfg, mesh) = mesh_without("mdns = \"off\"");
         apply(&cfg, &mesh).expect("apply succeeds");
         assert!(!config::load().expect("load").mdns_enabled);
+    }
+
+    #[test]
+    fn apply_offers_exit_only_on_the_node_whose_entry_says_so() {
+        let _dir = crate::config::TestConfigDir::new();
+
+        // The gateway: its own peer entry carries the flag, and it has no
+        // `[exit]`, so it offers to every peer in the file and routes nothing.
+        let cfg = parse(&exit_mesh()).expect("the file parses");
+        let mesh = validate(&cfg, id_b()).expect("the gateway's file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert_eq!(net.name, "home");
+        assert_eq!(net.exit_allow, vec!["*"], "the file is the trust boundary");
+        assert_eq!(net.exit_node_use, None);
+
+        // A client: no offer of its own, routed through vec2's identity.
+        let cfg = parse(&exit_mesh_using("vec2")).expect("the file parses");
+        let mesh = validate(&cfg, id_a()).expect("the client's file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert!(
+            net.exit_allow.is_empty(),
+            "a node that is not an exit node offers nothing"
+        );
+        assert_eq!(net.exit_node_use, Some(id_b().to_string()));
+    }
+
+    #[test]
+    fn apply_without_exit_fields_leaves_exit_state_unset() {
+        let _dir = crate::config::TestConfigDir::new();
+        let cfg = parse(&example()).expect("the example file parses");
+        let mesh = validate(&cfg, id_a()).expect("the example file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert!(net.exit_allow.is_empty());
+        assert_eq!(net.exit_node_use, None);
+    }
+
+    /// A runtime `ray exit-node use` is overwritten on the next start: the file
+    /// is the source of truth, and a file with no `[exit]` says "direct".
+    #[test]
+    fn apply_clears_a_runtime_exit_selection_the_file_does_not_name() {
+        let _dir = crate::config::TestConfigDir::new();
+        let cfg = parse(&example()).expect("the example file parses");
+        let mesh = validate(&cfg, id_a()).expect("the example file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        crate::config::update_network("home", |net| {
+            net.exit_node_use = Some(id_b().to_string());
+            Ok(())
+        })
+        .expect("save a runtime choice")
+        .expect("the network exists");
+
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert_eq!(net.exit_node_use, None);
     }
 
     #[test]

@@ -266,6 +266,13 @@ pub struct ApprovedConfigEntry {
 pub struct StaticPeer {
     pub name: String,
     pub identity: EndpointId,
+    /// The peer offers internet access to the mesh (`exit_node = true` in the
+    /// declarative file). The file is the only authority for this on a static
+    /// mesh, which is why the flag is stored here rather than on a signed
+    /// roster, and why skipping it when false is safe: this struct is only ever
+    /// read from and written to the local config tree, never the wire.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exit_node: bool,
 }
 
 /// A single saved network membership.

@@ -31,6 +31,7 @@ fn hold_live(registry: &NetworkRegistry, name: &str, net_pubkey: EndpointId) -> 
             tasks: vec![],
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
+            static_roster: false,
         },
     );
     cancel

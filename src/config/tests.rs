@@ -399,15 +399,20 @@ fn static_peers_roundtrip_and_default_empty() {
         StaticPeer {
             name: "vec1".to_string(),
             identity: test_id(1),
+            exit_node: false,
         },
         StaticPeer {
             name: "vec2".to_string(),
             identity: test_id(2),
+            exit_node: true,
         },
     ];
     let text = toml::to_string(&n).unwrap();
     let back: NetworkConfig = toml::from_str(&text).unwrap();
     assert_eq!(back.static_peers, n.static_peers);
+    // The flag rides the stored config but is left out when false, so a peer
+    // that does not exit does not grow a line in every saved network.
+    assert_eq!(text.matches("exit_node").count(), 1, "{text}");
 
     // A coordinator network predates the field and omits it entirely.
     let minimal: NetworkConfig = toml::from_str("name = \"x\"").unwrap();

@@ -148,6 +148,30 @@ fn offer_disagrees(
     !advertised_families.is_unknown() && advertised_families != claimed
 }
 
+/// The whole decision behind
+/// [`NetworkRegistry::exit_offer_out_of_sync`], pure so each case is pinned
+/// without a live registry.
+///
+/// Two gates before the comparison. A data plane that is down has no offer to
+/// advertise yet, and a static network has nowhere to advertise one at all:
+/// there is no coordinator to record it and no signed record to publish it
+/// into, because the declarative file *is* the roster and the only statement of
+/// who exits. Comparing there would compare a gateway the file named against a
+/// roster the file also named, and a node that turned its offer on with
+/// `ray exit-node allow` would republish it on every backstop tick forever.
+fn offer_out_of_sync(
+    sync_enabled: bool,
+    static_roster: bool,
+    advertised: (bool, ExitFamilies),
+    offering: bool,
+    claimed: ExitFamilies,
+) -> bool {
+    if !sync_enabled || static_roster {
+        return false;
+    }
+    offer_disagrees(advertised, offering, claimed)
+}
+
 /// Whether a reconverge should ask the daemon to re-run the exit reconcile.
 /// Split out from [`NetworkRegistry::nudge_exit_reapply`] for the same reason as
 /// [`offer_disagrees`]: it is the whole decision, and reaching the method needs a
@@ -443,7 +467,15 @@ impl NetworkRegistry {
             let server = self.exit_server.clone();
             let _ = tokio::task::spawn_blocking(move || server.refresh_uplinks()).await;
         }
-        let names: Vec<String> = self.networks.iter().map(|e| e.key().clone()).collect();
+        // Static networks are skipped here rather than in the loop body: their
+        // roster is the declarative file, so an offer made at runtime has
+        // nowhere to go and nothing to disagree with.
+        let names: Vec<String> = self
+            .networks
+            .iter()
+            .filter(|entry| !entry.value().has_static_roster())
+            .map(|entry| entry.key().clone())
+            .collect();
         for name in names {
             if self.exit_offer_out_of_sync(&name) {
                 let offering = self.exit_server.is_offering(&name);
@@ -474,10 +506,15 @@ impl NetworkRegistry {
     /// equal to whatever we would have claimed: the offer itself is still synced
     /// on `exit_node`, which that coordinator does understand, and the capability
     /// lands on its own once the coordinator upgrades.
+    ///
+    /// Always false on a static network: its roster is the declarative file, so
+    /// there is no coordinator to record an offer and no record to republish
+    /// into. See [`offer_out_of_sync`].
     pub(crate) fn exit_offer_out_of_sync(&self, network: &str) -> bool {
-        if !self.exit_sync_enabled.load(Ordering::Relaxed) {
-            return false;
-        }
+        let static_roster = self
+            .networks
+            .get(network)
+            .is_some_and(|handle| handle.has_static_roster());
         let self_id = self.transport.endpoint.id();
         let user_id = self.device_user_map.resolve(&self_id);
         let advertised = [self_id, user_id]
@@ -486,7 +523,13 @@ impl NetworkRegistry {
             .map(|m| (m.exit_node, m.exit_families))
             .unwrap_or((false, ExitFamilies::Unknown));
         let offering = self.exit_server.is_offering(network);
-        offer_disagrees(advertised, offering, self.claimed_exit_families(offering))
+        offer_out_of_sync(
+            self.exit_sync_enabled.load(Ordering::Relaxed),
+            static_roster,
+            advertised,
+            offering,
+            self.claimed_exit_families(offering),
+        )
     }
 
     /// The `exit_families` value this node would publish right now.
@@ -899,6 +942,52 @@ mod tests {
         // Not on the roster at all while offering is a real disagreement: the
         // delivery missed every coordinator and the backstop is what retries it.
         assert!(super::offer_disagrees((false, Unknown), true, V4));
+    }
+
+    /// A static network must never publish an exit offer.
+    ///
+    /// There is no coordinator to record it and no signed record to carry it:
+    /// the declarative file is the roster. A node that serves as an exit node
+    /// there has `exit_allow` set by the file, and the roster entry that says so
+    /// is written by the same file, so a comparison against it either balances
+    /// or (if the file and the runtime allow-list disagree) republishes into
+    /// nothing on every backstop tick.
+    #[test]
+    fn a_static_network_never_publishes_an_offer() {
+        use ExitFamilies::{Dual, Unknown};
+
+        // We offer, and the roster the file built shows no offer: on a
+        // coordinated network that is exactly the mismatch that republishes.
+        assert!(super::offer_out_of_sync(
+            true,
+            false,
+            (false, Unknown),
+            true,
+            Dual
+        ));
+        assert!(!super::offer_out_of_sync(
+            true,
+            true,
+            (false, Unknown),
+            true,
+            Dual
+        ));
+        // Even the balanced case, so the answer does not depend on the roster.
+        assert!(!super::offer_out_of_sync(
+            true,
+            true,
+            (true, Dual),
+            true,
+            Dual
+        ));
+        // And with the data plane down, as before.
+        assert!(!super::offer_out_of_sync(
+            false,
+            false,
+            (false, Unknown),
+            true,
+            Dual
+        ));
     }
 
     /// A withdrawn offer preserves the selection; lost uplinks block traffic.

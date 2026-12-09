@@ -617,6 +617,20 @@ pub struct NetworkHandle {
     /// network as healthy. Cleared by construction: the restore loop replaces
     /// the whole handle once the coordinator republishes at a version we speak.
     incompatible: Option<MeshVersionMismatch>,
+    /// The roster is a declarative file rather than a signed record
+    /// ([`NetworkInstall::static_roster`]): there is no record to poll, nothing
+    /// to reconverge on, and no coordinator to carry a self-claimed flag such
+    /// as an exit-node offer. Kept on the handle so callers that decide whether
+    /// to publish can ask without touching the disk.
+    static_roster: bool,
+}
+
+impl NetworkHandle {
+    /// Whether this network's roster is the declarative file rather than a
+    /// signed record.
+    pub(crate) fn has_static_roster(&self) -> bool {
+        self.static_roster
+    }
 }
 
 /// Shared, always-on daemon state. Cloned (via `Arc`) into every IPC handler

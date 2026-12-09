@@ -168,6 +168,7 @@ impl NetworkRegistry {
                     tasks,
                     invite_lock: Arc::clone(&invite_lock),
                     incompatible,
+                    static_roster,
                 });
                 (dht_notify, fresh_member_notify)
             }
