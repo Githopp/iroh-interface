@@ -220,6 +220,25 @@ impl Nat {
         Ok(addr)
     }
 
+    /// The client's lease address, allocating it exactly as [`Nat::allocate`]
+    /// would when it has none, and stamping it as used now either way.
+    ///
+    /// Blocking, like `allocate`: callers run it on the blocking pool. This is the
+    /// allocation for a client that is not sending yet but needs a fixed address —
+    /// a Tor client, whose nft rules name its lease address in a set, re-announces
+    /// every 30 seconds. Allocating without the stamp would leave `last_used` at the
+    /// previous allocation, and an address idle for [`LEASE_IDLE_EXPIRY`] is handed
+    /// to the next new owner, which would silently move a client out of its own
+    /// ruleset.
+    #[allow(dead_code)] // the gateway wiring is the next change
+    pub fn reserve(&self, lease: Lease) -> Result<Ipv4Addr, Error> {
+        let addr = self.allocate(lease.clone())?;
+        if let Some(leased) = self.outbound.get(&lease) {
+            leased.last_used.store(now_secs(), Ordering::Relaxed);
+        }
+        Ok(addr)
+    }
+
     pub fn return_lease(&self, addr: Ipv4Addr) -> Option<Lease> {
         self.inbound.get(&addr).map(|entry| entry.clone())
     }
@@ -614,6 +633,56 @@ mod tests {
         let restarted = Nat::default();
         restarted.initialize(path).unwrap();
         assert_eq!(restarted.return_lease(address(0)).unwrap(), lease("200::4"));
+    }
+
+    /// A client that needs an address without sending needs the same one every
+    /// time, and a fresh stamp so it never looks idle. That is
+    /// [`Nat::reserve`]: the nft rules of a Tor client name its address, and the
+    /// client re-announces every 30 seconds.
+    #[test]
+    fn reserving_a_lease_keeps_its_address_and_refreshes_its_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("leases.json");
+        let nat = Nat::default();
+        nat.initialize(path.clone()).unwrap();
+        let lease = |peer: &str| Lease {
+            peer: peer.parse().unwrap(),
+            network: "example".into(),
+        };
+        let stamp = |lease: &Lease| {
+            nat.outbound
+                .get(lease)
+                .unwrap()
+                .last_used
+                .load(Ordering::Relaxed)
+        };
+        let set_stamp = |lease: &Lease, value: u64| {
+            nat.outbound
+                .get(lease)
+                .unwrap()
+                .last_used
+                .store(value, Ordering::Relaxed)
+        };
+        let first = nat.reserve(lease("200::1")).unwrap();
+        assert_eq!(first, address(0));
+        let second = nat.reserve(lease("200::2")).unwrap();
+        assert_ne!(second, first, "another client gets another address");
+        assert_eq!(nat.reserve(lease("200::1")).unwrap(), first);
+
+        let long_ago = now_secs() - LEASE_IDLE_EXPIRY.as_secs() - 60;
+        set_stamp(&lease("200::1"), long_ago);
+        assert_eq!(nat.reserve(lease("200::1")).unwrap(), first);
+        assert!(
+            stamp(&lease("200::1")) > long_ago,
+            "reserving an address stamps it as used, so it cannot age out"
+        );
+        // The refreshed stamp is what a restart reads back: the next allocation
+        // records it in the lease file, and the client keeps its address.
+        assert_eq!(nat.reserve(lease("200::3")).unwrap(), address(2));
+        assert_eq!(nat.return_lease(first).unwrap(), lease("200::1"));
+        let restarted = Nat::default();
+        restarted.initialize(path).unwrap();
+        assert_eq!(restarted.return_lease(first).unwrap(), lease("200::1"));
     }
 
     #[test]

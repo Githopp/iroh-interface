@@ -31,6 +31,7 @@ pub(super) use names::*;
 pub(super) use crate::sysctl::{ipv6_conf, read_sysctl, write_sysctl};
 
 use super::host_cmd;
+use super::tor;
 
 /// Turn this host into an exit node: enable IPv4/IPv6 forwarding and install an
 /// nftables table that masquerades overlay-sourced traffic that arrived on the
@@ -416,7 +417,29 @@ pub(super) fn server_nft_ruleset(tun_name: &str) -> String {
     )
 }
 
-/// Remove the exit-node gateway state: drop our nftables table and restore the
+/// Let packets that arrive on `tun` be routed to a loopback address, which is
+/// what the Tor redirect in [`tor::tor_nft_ruleset`] DNATs them to.
+///
+/// The kernel treats a route to `127.0.0.0/8` from a non-loopback interface as a
+/// martian and drops the packet, so the redirect would black-hole every flow it
+/// matched. The setting is per interface and off by default; the gateway turns it
+/// on while a Tor client exists and puts it back on teardown.
+#[allow(dead_code)] // the gateway wiring is the next change
+pub(super) fn set_route_localnet(tun: &str, on: bool) -> Result<()> {
+    write_sysctl(
+        &format!("net/ipv4/conf/{tun}/route_localnet"),
+        if on { "1" } else { "0" },
+    )
+}
+
+/// Install the Tor egress table ([`tor::tor_nft_ruleset`]): the gateway's way in,
+/// so the rules loader stays private to this module.
+#[allow(dead_code)] // the gateway wiring is the next change
+pub(super) fn load_tor_table(script: &str) -> Result<()> {
+    nft_load(script)
+}
+
+/// Remove the exit-node gateway state: drop our nftables tables and restore the
 /// forwarding sysctls to the values captured by [`enable`]. Reads the on-disk
 /// snapshot rather than in-memory state, so the same call works from the panic hook
 /// (which `abort()`s, and must not leave the host an open router/NAT). Best-effort
@@ -428,6 +451,9 @@ pub fn disable() {
         return;
     }
     let _ = nft_load(&drop_table(SERVER_TABLE));
+    // Tor egress is a client set, not a snapshot: dropping the table is the whole
+    // teardown, and the file stays for the next start to re-apply.
+    let _ = nft_load(&drop_table(tor::TOR_TABLE));
     let snap = Snapshot::load(&path);
     if let Some(tun) = &snap.tun_name {
         let _ = run_ip(&["-4", "route", "del", ipv4::SERVER_PREFIX, "dev", tun]);

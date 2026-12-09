@@ -1015,6 +1015,8 @@ const SERVER_TABLE: &str = "rayfish_exit";
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod tor;
+#[cfg(target_os = "linux")]
 use linux::*;
 #[cfg(target_os = "linux")]
 pub use linux::{
