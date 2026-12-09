@@ -1,12 +1,26 @@
 # rayfish flake.
 #
-# Today this flake provides exactly one thing: a development shell, entered with
-# `nix develop` (or `nix develop -c <cmd>`), that pins the Rust toolchain and the
-# helpers the build/test commands need. It supports x86_64-linux and
-# aarch64-linux only.
+# What this flake provides:
 #
-# A package build (`packages.<system>.default`) and a NixOS module for running
-# the daemon are deliberately absent; later changes add them here.
+#   devShells.<system>.default   the development shell, entered with
+#                                `nix develop` (or `nix develop -c <cmd>`),
+#                                pinning the Rust toolchain and the helpers the
+#                                build/test commands need.
+#   formatter.<system>           nixfmt, so `nix fmt` formats the Nix sources.
+#   packages.<system>.rayfish    the `ray` daemon/CLI binary, also exposed as
+#                                `packages.<system>.default`.
+#   overlays.default             the same package as an overlay, for a consumer
+#                                that wants it in its own package set.
+#   lib                          pure-Nix mesh address helpers
+#                                (`lib.meshAddress`, `lib.meshAddressFull`), so
+#                                a declarative peer list can name a peer's
+#                                address at evaluation time, without a daemon.
+#   checks.<system>.mesh-address pins those helpers to the vectors the Rust
+#                                derivation is tested against.
+#
+# Supports x86_64-linux and aarch64-linux only. A NixOS module that runs the
+# daemon with its peers declared in `configuration.nix` follows in a later
+# change.
 {
   description = "rayfish: declarative peer-to-peer mesh VPN over iroh";
 
@@ -15,14 +29,101 @@
   outputs =
     { nixpkgs, ... }:
     let
+      inherit (nixpkgs) lib;
+
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
 
-      forAllSystems = nixpkgs.lib.genAttrs systems;
+      forAllSystems = lib.genAttrs systems;
+
+      # One instance, shared by the `lib` output and the checks, so both read
+      # the same derivation of an address.
+      meshLib = import ./nix/lib.nix { inherit lib; };
     in
     {
+      # `lib`: the mesh address helpers, usable from any flake without a
+      # system, e.g. when a peer list is built once per deploy.
+      lib = meshLib;
+
+      # `overlays.default`: `rayfish` in the consumer's package set, so
+      # `pkgs.rayfish` works after importing the overlay.
+      overlays.default = final: prev: {
+        rayfish = final.callPackage ./nix/package.nix { };
+      };
+
+      # `packages.<system>`: the built binary. `default` is the same derivation
+      # under the name `nix build .` looks for.
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          rayfish = pkgs.callPackage ./nix/package.nix { };
+        in
+        {
+          inherit rayfish;
+          default = rayfish;
+        }
+      );
+
+      # `checks.<system>`: what `nix flake check` runs. `mesh-address` pins the
+      # pure-Nix derivation to the vectors `derive_ipv6_is_pinned` in
+      # `src/membership.rs` asserts on, plus synthetic group lists for the cases
+      # a real key cannot produce (a leading, trailing or tied zero run). A
+      # mismatch fails the build with both sides printed.
+      checks = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+
+          # The two keys of the Rust test `derive_ipv6_is_pinned` in
+          # `src/membership.rs`: one as the full public key line (comment
+          # included) and one as the bare base64 blob, so both spellings the
+          # helper accepts are covered.
+          vec1 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C vec1";
+          vec2 = "AAAAC3NzaC1lZDI1NTE5AAAAIEsv+J9Sz0JY7rPvOSJsepnSW8eT147To1llBu95lha4";
+
+          # Zero runs a real key cannot be relied on to produce, written as the
+          # eight groups in order: the longest run wins, a single `0` group
+          # stays `0`, the first of two equal runs is the one elided, and a run
+          # can end the address.
+          compress = groups: meshLib.compressZeroRuns (lib.splitString " " groups);
+        in
+        {
+          mesh-address = pkgs.runCommand "mesh-address-check" { } ''
+            check() {
+              if [ "$2" != "$3" ]; then
+                echo "mesh-address: $1: expected '$2', got '$3'" >&2
+                exit 1
+              fi
+              echo "ok: $1"
+            }
+
+            # The pinned vectors. The uncompressed form is what nftables would
+            # be handed, so it is pinned too.
+            check "vector 1" \
+              "2d4:5111:8b9b:5e30:3557:2cd0:7825:67b" \
+              "${meshLib.meshAddress vec1}"
+            check "vector 1, uncompressed" \
+              "02d4:5111:8b9b:5e30:3557:2cd0:7825:067b" \
+              "${meshLib.meshAddressFull vec1}"
+            check "vector 2" \
+              "227:bcb7:9657:d7d6:8c0c:4550:8d9:74e3" \
+              "${meshLib.meshAddress vec2}"
+
+            # The compression on its own, without a key or a hash in the way.
+            check "longest run" "2:0:0:1::3" "${compress "2 0 0 1 0 0 0 3"}"
+            check "single zero group" "2:0:1:2:3:4:5:6" "${compress "2 0 1 2 3 4 5 6"}"
+            check "first of two equal runs" "2::1:0:0:3:4" "${compress "2 0 0 1 0 0 3 4"}"
+            check "trailing run" "2:1:1:1:1:1::" "${compress "2 1 1 1 1 1 0 0"}"
+
+            touch $out
+          '';
+        }
+      );
+
+      # `devShells.<system>.default`: the development shell. Unchanged.
       devShells = forAllSystems (
         system:
         let
