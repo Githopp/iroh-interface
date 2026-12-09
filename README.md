@@ -250,6 +250,10 @@ in
       "firewall.reject" = "off";
     };
 
+    # Let the mesh's own traffic past Mullvad's firewall by marking it with
+    # Mullvad's split-tunnel conntrack mark; turns networking.nftables on.
+    mullvad.enable = false;
+
     tor = {
       # The gateway half: run a Tor client with a TransPort on 127.0.0.1:9040
       # and a DNSPort on 127.0.0.1:9053 for the peers that ask this exit node
@@ -324,7 +328,18 @@ cover the interface. Setting it back to `"on"` adds rule-by-rule filtering with
 
 **Important:** these per-interface rules are part of `networking.firewall`. With
 `networking.firewall.enable = false` they do nothing, and rayfish's own firewall
-is off as well, so the mesh is unfiltered.
+is off as well, so the mesh is unfiltered. The module warns when any of these
+options is set in that configuration.
+
+**Mullvad.** Mullvad's firewall drops every packet that does not go through its
+tunnel, and its local network sharing allows private ranges only, so the mesh
+(`200::/7`) and its `.ray` names are unreachable while Mullvad is connected.
+`services.rayfish.mullvad.enable` marks everything entering or leaving the mesh
+interface with the conntrack mark `0x00000f41` that Mullvad's split tunnelling
+lets past, in an nftables table of its own (it turns on `networking.nftables`).
+Traffic routed through a rayfish exit node is marked along with the rest, so it
+bypasses Mullvad too — which is what makes an exit node usable with Mullvad
+connected. The module warns when `services.mullvad-vpn.enable` is set without it.
 
 ### Magic DNS
 
@@ -525,7 +540,8 @@ list, and nothing in a running mesh can change it. They are hidden from
   rather than half-decoding frames.
 - **The firewall rules need the NixOS firewall.** With
   `networking.firewall.enable = false`, the per-interface rules do nothing and
-  the mesh interface is unfiltered.
+  the mesh interface is unfiltered. The module warns when the options that would
+  have written those rules are set anyway.
 
 ## Development
 

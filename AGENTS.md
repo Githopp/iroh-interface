@@ -1,6 +1,6 @@
 # Rayfish
 
-This branch (static-mesh) is a Linux-only fork being reduced to a declarative mesh with a static peer list. Android, Apple and Windows support has been removed.
+This branch (static-mesh) is a Linux/NixOS-only fork reduced to a static, declarative mesh: the peer list is a file, generated from NixOS options. Android, Apple and Windows support has been removed. The dynamic membership code (coordinator, invites, pairing) is still in the tree, but it is hidden from the CLI and unused by a static network.
 
 P2P mesh VPN over [iroh](https://iroh.computer). Peers are addressed by cryptographic identity, not IP; the overlay is IPv6-only (`200::/7`, derived from the identity).
 
@@ -8,6 +8,15 @@ P2P mesh VPN over [iroh](https://iroh.computer). Peers are addressed by cryptogr
 
 - `src/`: the `rayfish` core library and original Rust `ray` CLI.
 - `ray-proto/`: shared protocol types, settings, and IPC encoding.
+- `ray-cache/`: the substituter router.
+- `nix/`: the NixOS side.
+  - `module.nix`: `services.rayfish`.
+  - `cache-module.nix`: `services.ray-cache`.
+  - `lib.nix`: the pure-Nix mesh address (`lib.meshAddress`, `lib.meshAddressFull`).
+  - `package.nix`: the `ray`/`ray-cache` package, and the `withTor` build.
+  - `tests/`: the NixOS VM tests (`mesh.nix`, `cache.nix`, `exit.nix`).
+- `examples/flake.nix`: a commented consumer flake.
+- The static-mesh core: `src/config/declarative.rs` (the `ray daemon --config` file), `src/daemon/mesh/static_mesh.rs` (installing a static network), `StaticAcceptState` in `src/daemon/mesh/accept.rs` (the accept handler that seats a peer from the file and refuses the rest), `src/exit_node/tor.rs` (Tor egress rules).
 
 Design reasoning lives in module docs, next to the code it constrains. Read those, not a copy here.
 
@@ -16,9 +25,12 @@ Design reasoning lives in module docs, next to the code it constrains. Read thos
 ```bash
 cargo -q build          # --features tor
 cargo -q check --workspace --all-targets
+cargo -q check --features tor
 cargo -q clippy --workspace --all-targets -- -D warnings
 cargo -q test --workspace
 tests/e2e.sh <scenario> # shell, not cargo; see tests/e2e/README.md
+nix fmt -- --check flake.nix nix/*.nix nix/tests/*.nix examples/flake.nix
+nix build .#checks.x86_64-linux.vm-mesh  # also vm-cache, vm-exit
 ```
 
 Benchmarks live in [rayfish/benchmarks](https://github.com/rayfish/benchmarks).
@@ -26,6 +38,7 @@ Benchmarks live in [rayfish/benchmarks](https://github.com/rayfish/benchmarks).
 - For Rust changes, run `cargo fmt --all -- --check`, workspace Clippy with `--all-targets`, and tests for the affected crates before committing. Test the whole workspace when shared types or core behavior change.
 - Always use `--workspace --all-targets` for `cargo check` and Clippy. A root-only check misses platform bridges and their tests.
 - Use `cargo -q`. Keep build, clippy and test green at every step.
+- The VM checks build the release package with fat LTO, out of the flake's git tree: they see what is committed, not the working directory. Commit first, or build `git+file:///abs/path/to/checkout?rev=<rev>`. They run on x86_64-linux only, with a hypervisor.
 
 ## Never
 
@@ -38,6 +51,7 @@ Benchmarks live in [rayfish/benchmarks](https://github.com/rayfish/benchmarks).
 ## Wire protocol
 
 - ALPN negotiation is the compatibility gate for `rayfish/{mesh,files,pair,connect,invite}/<v>`; there is no in-band version handshake.
+- The mesh ALPN is `rayfish/mesh/8` and `MESH_BACKWARDS_COMPAT` (`src/transport.rs`) is empty: a static mesh runs one build everywhere, so there is no rollout left to straddle and no older version is spoken. An incompatible change still bumps the version in the same commit, but keeps nothing of the previous one.
 - Network messages and `canonical_group_bytes` use msgpack arrays (`rmp_serde::to_vec`). Adding, removing, retyping, or reordering fields requires the corresponding ALPN bump in the same commit. `#[serde(default)]` only lets a new reader accept an older, shorter array; old readers reject longer arrays.
 - Never use `skip_serializing_if` on array-encoded wire structs: it shifts later fields. Reordering fields of the same type can silently swap their meaning.
 - Changing `Member` also requires a mesh ALPN bump. Its array-encoded roster travels over the shared, unversioned `iroh_blobs` ALPN.
