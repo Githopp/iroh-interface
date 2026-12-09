@@ -55,9 +55,10 @@ pub struct Upstream {
 
 /// Where the live upstreams come from.
 ///
-/// The source is consulted per request rather than cached, so a peer that drops
-/// off the mesh stops being asked without a restart. Tests and the no-daemon
-/// fallback use [`StaticPeers`]; the daemon-backed source is a separate task.
+/// Consulted per request, so a peer that drops off the mesh stops being asked
+/// without a restart. A source may cache its own answer briefly when fetching it
+/// is expensive: [`crate::daemon::DaemonPeers`] asks the rayfish daemon, and
+/// keeps the answer for a couple of seconds. [`StaticPeers`] is the fixed list.
 pub trait PeerSource: Send + Sync + 'static {
     fn live_peers(&self) -> impl Future<Output = Vec<Upstream>> + Send;
 }

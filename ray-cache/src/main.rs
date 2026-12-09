@@ -2,8 +2,8 @@
 //!
 //! One process, one listener, no state: it answers `/nix-cache-info` itself and
 //! forwards everything else to the caches of the peers that are online right
-//! now. Which peers those are comes from the configuration's `[[static_peers]]`
-//! for now; a later task asks the rayfish daemon instead.
+//! now. Which peers those are comes from the rayfish daemon, or from a fixed
+//! `[[static_peers]]` list when the configuration has one.
 
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
@@ -13,7 +13,9 @@ use anyhow::Context as _;
 use clap::Parser;
 use http::Uri;
 use ray_cache::config::Config;
-use ray_cache::router::{Router, StaticPeers, Upstream};
+use ray_cache::daemon::DaemonPeers;
+use ray_cache::router::{PeerSource, Router, StaticPeers, Upstream};
+use ray_proto::ipc;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -48,20 +50,47 @@ async fn main() -> anyhow::Result<()> {
         config.listen = listen;
     }
 
-    // Built before the config moves into the router; the source is static until
-    // the daemon-backed one lands.
-    let peers = static_peers(&config)?;
+    // The IPC path is process-global and can be set only once, so it is chosen
+    // here, before anything tries to connect.
+    if let Some(socket) = &config.socket {
+        ipc::set_socket_path(socket.clone())
+            .with_context(|| format!("selecting the socket {}", socket.display()))?;
+    }
+
+    // A fixed peer list wins over the daemon: it is what a host without a
+    // running daemon, or a test, configures.
+    if config.static_peers.is_empty() {
+        let peers_from = match &config.mesh {
+            Some(mesh) => format!("the rayfish daemon on mesh `{mesh}`"),
+            None => "the rayfish daemon on every mesh".to_owned(),
+        };
+        let source = DaemonPeers::new(config.mesh.clone(), config.upstream_port);
+        serve(config, source, &peers_from).await
+    } else {
+        let peers = static_peers(&config)?;
+        let peers_from = format!("{} peers from [[static_peers]]", peers.len());
+        serve(config, StaticPeers(peers), &peers_from).await
+    }
+}
+
+/// Bind [`Config::listen`] and serve until the listener fails or a signal
+/// arrives.
+///
+/// Generic over the peer source so the daemon-backed and the static one share
+/// the startup and shutdown path; `peers_from` is what the startup line reports
+/// they came from.
+async fn serve<S: PeerSource>(config: Config, source: S, peers_from: &str) -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("binding {}", config.listen))?;
     tracing::info!(
         listen = %config.listen,
         priority = config.priority,
-        peers = peers.len(),
+        peers_from,
         "ray-cache listening"
     );
 
-    let router = Router::new(config, StaticPeers(peers));
+    let router = Router::new(config, source);
     tokio::select! {
         result = router.serve(listener) => result,
         () = shutdown() => {

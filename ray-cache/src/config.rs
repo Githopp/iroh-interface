@@ -6,7 +6,7 @@
 //! silently fall back to a default.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -36,13 +36,23 @@ pub struct Config {
     /// untrusted peer from being asked, or to pin a fixed set.
     #[serde(default)]
     pub peers: Vec<String>,
+    /// The mesh to take peers from, by the name `ray status` shows. `None` (the
+    /// default) asks every network the daemon is in; set it to keep a build on
+    /// one team's machines when this host is in several.
+    #[serde(default)]
+    pub mesh: Option<String>,
+    /// Path to the rayfish daemon's IPC socket. `None` (the default) uses the
+    /// daemon's own default, `/var/run/rayfish/rayfish.sock`. Set it to read the
+    /// peers of a daemon started on another socket.
+    #[serde(default)]
+    pub socket: Option<PathBuf>,
     /// Per-peer budget for one narinfo lookup, in milliseconds. It bounds the
     /// whole exchange, connection included, so one hung peer costs the build at
     /// most this much before the cache answers `404`.
     #[serde(default = "default_narinfo_timeout_ms")]
     pub narinfo_timeout_ms: u64,
-    /// Fixed peer list, for running without the daemon. The daemon-backed peer
-    /// source replaces this.
+    /// Fixed peer list, used instead of asking the daemon whenever it is
+    /// non-empty. Empty (the default) means the peers come from the daemon.
     #[serde(default)]
     pub static_peers: Vec<StaticPeer>,
 }
@@ -86,6 +96,8 @@ impl Default for Config {
             priority: default_priority(),
             upstream_port: default_upstream_port(),
             peers: Vec::new(),
+            mesh: None,
+            socket: None,
             narinfo_timeout_ms: default_narinfo_timeout_ms(),
             static_peers: Vec::new(),
         }
@@ -119,6 +131,8 @@ mod tests {
         assert_eq!(config.priority, 30);
         assert_eq!(config.upstream_port, 5000);
         assert!(config.peers.is_empty());
+        assert_eq!(config.mesh, None, "every mesh by default");
+        assert_eq!(config.socket, None, "the daemon's default socket");
         assert_eq!(config.narinfo_timeout_ms, 2000);
         assert_eq!(config.narinfo_timeout(), Duration::from_millis(2000));
         assert!(config.static_peers.is_empty());
@@ -150,6 +164,8 @@ listen = "0.0.0.0:9000"
 priority = 10
 upstream_port = 5001
 peers = ["b"]
+mesh = "work"
+socket = "/run/rayfish/other.sock"
 narinfo_timeout_ms = 250
 
 [[static_peers]]
@@ -162,6 +178,11 @@ url = "http://[2d4::2]:5001"
         assert_eq!(config.priority, 10);
         assert_eq!(config.upstream_port, 5001);
         assert_eq!(config.peers, ["b"]);
+        assert_eq!(config.mesh.as_deref(), Some("work"));
+        assert_eq!(
+            config.socket.as_deref(),
+            Some(Path::new("/run/rayfish/other.sock"))
+        );
         assert_eq!(config.narinfo_timeout(), Duration::from_millis(250));
         assert_eq!(config.static_peers.len(), 1);
         assert_eq!(config.static_peers[0].name, "b");
