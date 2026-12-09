@@ -16,8 +16,7 @@ pub(crate) mod send_limit;
 use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -84,142 +83,15 @@ pub(crate) fn untag_datagram(datagram: &[u8]) -> Option<(u16, &[u8])> {
 /// when a local app floods the resolver address.
 const DNS_QUERIES_MAX_IN_FLIGHT: usize = 64;
 
-/// The default port a stock `ssh` client targets (`ssh user@host.ray`). Defined here in
-/// the always-compiled forward core because the userspace SSH NAT below rewrites
-/// it on every platform, including Android, where the desktop-only `crate::ssh`
-/// module (which re-exports this) is gated out.
-pub(crate) const SSH_PORT: u16 = 22;
-
-/// Internal port the embedded SSH server binds. The configured mesh port is translated
-/// to/from this port by the userspace NAT below. Chosen below the ephemeral
-/// source-port ranges so the outbound NAT (which matches `src_port == this`)
-/// can't collide with a kernel-assigned ephemeral port. See `crate::ssh`.
-pub(crate) const SSH_LISTEN_PORT: u16 = 30022;
-
-/// Userspace NAT that maps this node's configured mesh SSH port to/from the embedded SSH
-/// server's internal listen port ([`SSH_LISTEN_PORT`]). The kernel
-/// won't let us bind `<mesh-ip>:22` alongside a host sshd on `0.0.0.0:22`, so
-/// instead of an OS-firewall redirect (which would be Linux-only) we translate
-/// the port inside our own forwarding path, portable across every platform the
-/// TUN runs on. Inbound (peer -> us) rewrites dest `22 -> listen`; outbound
-/// (us -> peer) rewrites source `listen -> 22`. Active only while `ray firewall
-/// ssh` is on.
-struct SshNat {
-    active: AtomicBool,
-    v6: Ipv6Addr,
-    listen_port: u16,
-    mesh_port: AtomicU16,
-}
-
-static SSH_NAT: OnceLock<SshNat> = OnceLock::new();
-
-/// Register this node's mesh addresses + SSH listen port. Called once at daemon
-/// start; the NAT stays inactive until [`set_ssh_nat_active`].
-pub fn init_ssh_nat(v6: Ipv6Addr, listen_port: u16) {
-    let _ = SSH_NAT.set(SshNat {
-        active: AtomicBool::new(false),
-        v6,
-        listen_port,
-        mesh_port: AtomicU16::new(SSH_PORT),
-    });
-}
-
-/// Toggle the SSH port NAT (on when the mesh SSH server is running).
-pub fn set_ssh_nat_active(on: bool) {
-    if let Some(nat) = SSH_NAT.get() {
-        nat.active.store(on, Ordering::Relaxed);
-    }
-}
-
-pub fn set_ssh_nat_port(port: u16) {
-    if let Some(nat) = SSH_NAT.get() {
-        nat.mesh_port.store(port, Ordering::Relaxed);
-    }
-}
-
-pub fn ssh_port() -> u16 {
-    SSH_NAT
-        .get()
-        .map_or(SSH_PORT, |nat| nat.mesh_port.load(Ordering::Relaxed))
-}
-
-/// The NAT config, or `None` when unset or inactive.
-fn ssh_nat() -> Option<&'static SshNat> {
-    SSH_NAT.get().filter(|n| n.active.load(Ordering::Relaxed))
-}
-
-impl SshNat {
-    fn is_ours(&self, ip: IpAddr) -> bool {
-        matches!(ip, IpAddr::V6(v) if v == self.v6)
-    }
-}
-
 /// RFC 1624 incremental checksum update for a single changed 16-bit word:
-/// `HC' = ~(~HC + ~m + m')`. Used so a port rewrite doesn't require recomputing
-/// the whole TCP checksum.
+/// `HC' = ~(~HC + ~m + m')`. Used so swapping one address in an IPv4 header
+/// doesn't require recomputing the whole transport checksum.
 pub(crate) fn csum_replace2(check: u16, old: u16, new: u16) -> u16 {
     let mut sum = (!check as u32) + (!old as u32 & 0xffff) + new as u32;
     while (sum >> 16) != 0 {
         sum = (sum & 0xffff) + (sum >> 16);
     }
     !(sum as u16)
-}
-
-/// What [`rewrite_ssh_port`] did with a packet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SshRewrite {
-    /// Not an SSH NAT packet (or the NAT is off): forward it as it is.
-    Untouched,
-    Rewritten,
-    /// An SSH NAT packet too short to hold the TCP checksum. It must be
-    /// dropped: forwarded unrewritten, an inbound one would reach whatever
-    /// listens on the mesh port on the host itself, such as its own sshd.
-    Truncated,
-}
-
-/// Rewrite a TCP port in place for the SSH NAT, fixing the TCP checksum. When
-/// `inbound`, maps the configured mesh port to `listen_port`;
-/// otherwise maps source `listen_port` to the mesh port. `info` is the
-/// already-parsed header, so the common case (no match) costs nothing.
-fn rewrite_ssh_port(pkt: &mut [u8], info: &firewall::PacketInfo, inbound: bool) -> SshRewrite {
-    let Some(nat) = ssh_nat() else {
-        return SshRewrite::Untouched;
-    };
-    if info.protocol != 6 {
-        return SshRewrite::Untouched; // TCP only
-    }
-    // The parser already walked any IPv6 extension headers, so this is where
-    // the TCP header really starts.
-    let ihl = info.transport_offset;
-    let mesh_port = nat.mesh_port.load(Ordering::Relaxed);
-    let (port_off, old, new) = if inbound {
-        if !nat.is_ours(info.dst_ip) || info.dst_port != mesh_port {
-            return SshRewrite::Untouched;
-        }
-        (ihl + 2, mesh_port, nat.listen_port)
-    } else {
-        if !nat.is_ours(info.src_ip) || info.src_port != nat.listen_port {
-            return SshRewrite::Untouched;
-        }
-        (ihl, nat.listen_port, mesh_port)
-    };
-    if pkt.len() < ihl + 18 {
-        return SshRewrite::Truncated;
-    }
-    pkt[port_off..port_off + 2].copy_from_slice(&new.to_be_bytes());
-    let ck_off = ihl + 16;
-    let old_ck = u16::from_be_bytes([pkt[ck_off], pkt[ck_off + 1]]);
-    let new_ck = csum_replace2(old_ck, old, new);
-    pkt[ck_off..ck_off + 2].copy_from_slice(&new_ck.to_be_bytes());
-    SshRewrite::Rewritten
-}
-
-/// Whether a first IPv6 fragment is TCP to the mesh SSH port. Such fragments
-/// are refused, and with them the rest of their packet: SSH segments are sized
-/// to the path and never fragmented in practice, and a fragmented one is the
-/// shape an attempt to slip past the port rewrite would take.
-fn is_ssh_fragment(info: &firewall::PacketInfo, mesh_port: u16) -> bool {
-    info.protocol == 6 && info.dst_port == mesh_port
 }
 
 /// Decision returned by [`evaluate_inbound`] for a datagram received from a peer.
@@ -288,8 +160,8 @@ fn evaluate_inbound(
     };
     // Ingress anti-spoofing: a peer may only inject packets sourced from its own
     // assigned mesh address. Anything else (e.g. one peer forging another's mesh
-    // IP) is dropped before the firewall or any in-daemon listener sees it, so
-    // identity-from-source-IP (used by mesh SSH) stays trustworthy.
+    // IP) is dropped before the firewall or a local listener sees it, so
+    // identity-from-source-IP stays trustworthy.
     //
     // IPv4 clients use the shared wire address only for exit transit. Gateway
     // translation assigns a lease to the authenticated peer and network.
@@ -375,7 +247,6 @@ fn evaluate_inbound(
                 InboundDecision::DropFragment
             }
         }
-        Some(f) if is_ssh_fragment(&f.info, ssh_port()) => InboundDecision::DropFragment,
         whole_or_first => {
             let admitted = if returning {
                 // Our outbound flow was tracked before its source became the
@@ -682,8 +553,8 @@ impl<R: crate::tun::TunRead> MeshForwarder<R> {
                 continue;
             };
             // OS-owned tunnels can route self-traffic through their packet flow.
-            // Deliver it unchanged so the local SSH listener can identify the
-            // client socket. It has no remote peer or mesh SSH port translation.
+            // Deliver it unchanged: it has no remote peer, and a local service
+            // sees the connection from this node's own mesh address.
             if info.src_ip == IpAddr::V6(local_ipv6) && info.dst_ip == IpAddr::V6(local_ipv6) {
                 tokio::select! {
                     _ = token.cancelled() => return Ok(()),
@@ -971,7 +842,7 @@ pub(crate) struct SendCtx<'a> {
 /// Firewall-check an outbound packet routed to `route` and turn it into tagged
 /// datagrams to put on the wire, or `None` if it must not be sent (the reason is
 /// counted, and any reject or PMTU reply already injected). Applies reject
-/// injection and SSH source-port NAT.
+/// injection.
 async fn prepare_datagrams(
     ctx: &SendCtx<'_>,
     route: &PeerRoute,
@@ -999,10 +870,9 @@ async fn prepare_datagrams(
     {
         tracing::debug!(dst = %info.dst_ip, port = info.dst_port, "firewall denied outbound");
         ctx.stats.record_drop(DropReason::Firewall);
-        // Denied SSH always fails fast; other traffic follows REJECT mode.
-        // Inject a RST / ICMP-unreachable back into our own TUN
+        // In REJECT mode, inject a RST / ICMP-unreachable back into our own TUN
         // so the local app's socket fails immediately instead of hanging.
-        if ctx.firewall.rejects_denied(info)
+        if ctx.firewall.reject_enabled()
             && let Some(reply) = crate::reject::build_reject(&pkt, info)
         {
             ctx.stats.record_reject();
@@ -1038,20 +908,6 @@ async fn prepare_datagrams(
         ctx.stats.record_drop(DropReason::PacketTooBig);
         return None;
     }
-    // SSH NAT: rewrite our reply's source port to the configured mesh port.
-    // The cheap pre-check (TCP + source port == listen port)
-    // gates the copy; `rewrite_ssh_port` still confirms the source IP is ours and
-    // no-ops otherwise, so ordinary traffic is untouched.
-    let pkt = if ssh_nat().is_some_and(|s| info.protocol == 6 && info.src_port == s.listen_port) {
-        let mut v = pkt.to_vec();
-        if rewrite_ssh_port(&mut v, info, false) == SshRewrite::Truncated {
-            ctx.stats.record_drop(DropReason::Malformed);
-            return None;
-        }
-        Bytes::from(v)
-    } else {
-        pkt
-    };
     // An IPv4 exit packet leaves with the wire client address every gateway
     // expects. Done last, so the firewall, its conntrack and any reject or PMTU
     // reply above all saw the address our TUN holds.
@@ -1274,7 +1130,7 @@ pub fn spawn_peer_reader(
                     continue;
                 };
                 // Reassemble only after validating membership, then run the same
-                // source-IP, firewall and SSH NAT checks as for whole packets.
+                // source-IP and firewall checks as for whole packets.
                 let datagram = match reassembly.accept(datagram, tokio::time::Instant::now()) {
                     Ok(Some(packet)) => packet,
                     Ok(None) => continue,
@@ -1343,25 +1199,6 @@ pub fn spawn_peer_reader(
                             datagram
                         };
                         stats.record_rx(datagram.len());
-                        // SSH NAT: a packet to our configured mesh SSH port is rewritten to the
-                        // SSH server's internal listen port before injection. The
-                        // anti-spoof + firewall checks above already ran on the
-                        // original packet. Cheap pre-check avoids a copy on
-                        // ordinary traffic.
-                        let datagram = match ssh_nat() {
-                            Some(s)
-                                if info.protocol == 6
-                                    && info.dst_port == s.mesh_port.load(Ordering::Relaxed) =>
-                            {
-                                let mut v = datagram.to_vec();
-                                if rewrite_ssh_port(&mut v, &info, true) == SshRewrite::Truncated {
-                                    stats.record_drop(DropReason::Malformed);
-                                    continue;
-                                }
-                                Bytes::from(v)
-                            }
-                            _ => datagram,
-                        };
                         // Resolve the live writer for each packet: the sender is
                         // swapped on every TUN re-attach (VPN toggle). A send error
                         // means the writer is currently down (standby between a
@@ -1371,13 +1208,12 @@ pub fn spawn_peer_reader(
                     }
                     InboundDecision::DropFirewall(info) => {
                         stats.record_drop(DropReason::Firewall);
-                        // Denied SSH always fails fast; other traffic follows REJECT mode.
-                        // Send a RST / ICMP-unreachable back over
+                        // In REJECT mode, send a RST / ICMP-unreachable back over
                         // this connection so the initiator on the other host fails
                         // immediately. Its conntrack admits the reply (a RST matches
                         // its outbound flow; the seeded `allow in icmp` rule admits an
                         // ICMP error), so the initiator's app sees "connection refused".
-                        if firewall.rejects_denied(&info)
+                        if firewall.reject_enabled()
                             && let Some(reply) = crate::reject::build_reject(&datagram, &info)
                         {
                             stats.record_reject();

@@ -6,7 +6,6 @@ use crate::membership::ExitFamilies;
 use iroh::SecretKey;
 use smol_str::SmolStr;
 use std::net::Ipv4Addr;
-use std::sync::Mutex;
 
 #[tokio::test]
 async fn standalone_datagram_burst_reaches_peer() {
@@ -55,7 +54,7 @@ async fn standalone_datagram_burst_reaches_peer() {
 }
 
 #[tokio::test]
-async fn self_packets_return_to_tun_without_ssh_translation_or_a_peer() {
+async fn self_packets_return_to_tun_without_a_peer() {
     use std::time::Duration;
     use tokio::time::timeout;
 
@@ -70,8 +69,8 @@ async fn self_packets_return_to_tun_without_ssh_translation_or_a_peer() {
     }
     let local_ipv6 = "200::1".parse().expect("local mesh address");
     let other = "200::2".parse().expect("other mesh address");
-    let packet = Bytes::from(make_tcp_packet_between(local_ipv6, local_ipv6, SSH_PORT));
-    let remote = Bytes::from(make_tcp_packet_between(local_ipv6, other, SSH_PORT));
+    let packet = Bytes::from(make_tcp_packet_between(local_ipv6, local_ipv6, 2222));
+    let remote = Bytes::from(make_tcp_packet_between(local_ipv6, other, 2222));
     let (input, reader) = mpsc::channel(4);
     let (tun_tx, mut output) = mpsc::channel(4);
     let token = CancellationToken::new();
@@ -338,7 +337,12 @@ async fn check_fragmented_tcp(packet_len: usize, cc: QuicEngine) {
         network: Some("z-allowed".to_string()),
         origin: firewall::RuleOrigin::Local,
     };
-    let firewall = inbound_fw(Action::Deny, vec![rule.clone()]);
+    let mut inbound_rules =
+        crate::firewall::testing::config(Action::Deny, Action::Allow, vec![rule.clone()]);
+    // REJECT mode, so a denied packet is answered here instead of dropped
+    // silently: this test checks the replies travel the right way.
+    inbound_rules.reject = true;
+    let firewall = SharedFirewall::new(inbound_rules);
     let token = CancellationToken::new();
     let reader = spawn_peer_reader(
         recv.clone(),
@@ -356,6 +360,7 @@ async fn check_fragmented_tcp(packet_len: usize, cc: QuicEngine) {
     let sender_fw = SharedFirewall::new(firewall::FirewallConfig {
         default_inbound: Action::Deny,
         default_outbound: Action::Deny,
+        reject: true,
         rules: vec![firewall::FirewallRule {
             direction: Direction::Out,
             peer: firewall::PeerFilter::Identity(b.id()),
@@ -431,8 +436,8 @@ async fn check_fragmented_tcp(packet_len: usize, cc: QuicEngine) {
             .await
             .is_none()
     );
-    let reset = crate::reject::build_reject(&packet, &info).expect("denied SSH has a reset");
-    assert_eq!(feedback_rx.try_recv().expect("local SSH reset"), reset);
+    let reset = crate::reject::build_reject(&packet, &info).expect("a denied packet has a reset");
+    assert_eq!(feedback_rx.try_recv().expect("local reset"), reset);
     sender_peers.add(b_ip, send.clone(), b.id(), "z-allowed");
     receiver_peers.remove_peer_from_network(&a_ip, "z-allowed");
     send_over_route(&ctx, &route, &info, packet.clone()).await;
@@ -446,9 +451,9 @@ async fn check_fragmented_tcp(packet_len: usize, cc: QuicEngine) {
     assert!(tun_rx.try_recv().is_err());
     let wire = timeout(Duration::from_secs(5), send.read_datagram())
         .await
-        .expect("remote SSH reset arrives")
-        .expect("read remote SSH reset");
-    assert_eq!(untag_datagram(&wire).expect("tagged SSH reset").1, reset);
+        .expect("remote reset arrives")
+        .expect("read remote reset");
+    assert_eq!(untag_datagram(&wire).expect("tagged reset").1, reset);
     receiver_peers.add(a_ip, recv.clone(), a.id(), "z-allowed");
 
     if packet_len > usize::from(crate::tun::MIN_TUN_MTU) {
@@ -891,139 +896,6 @@ fn tcp_csum_v6_at(pkt: &[u8], tcp_off: usize) -> u16 {
     !(sum as u16)
 }
 
-/// Held by tests that change or depend on the process-global SSH NAT port.
-static SSH_NAT_PORT_TEST: Mutex<()> = Mutex::new(());
-
-#[test]
-fn ssh_nat_rewrites_port_and_keeps_checksum_valid() {
-    let _port = SSH_NAT_PORT_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    // `SSH_NAT` is a process-global `OnceLock`, so another test in this binary
-    // (e.g. the headless daemon build) may seed it first, making our
-    // `init_ssh_nat` a no-op. Read the addresses the NAT actually holds and
-    // build the packet from those, so the test is independent of run order.
-    init_ssh_nat(Ipv6Addr::LOCALHOST, 41384);
-    set_ssh_nat_port(2222);
-    set_ssh_nat_active(true);
-    let (our_v6, listen_port) = {
-        let nat = ssh_nat().expect("nat active");
-        (nat.v6, nat.listen_port)
-    };
-
-    // IPv6 TCP packet from a peer to our configured mesh port.
-    let mut pkt = vec![0u8; 60];
-    pkt[0] = 0x60;
-    pkt[4..6].copy_from_slice(&20u16.to_be_bytes()); // payload = TCP header
-    pkt[6] = 6; // next header = TCP
-    pkt[7] = 64;
-    pkt[8..24].copy_from_slice(&Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, 9).octets());
-    pkt[24..40].copy_from_slice(&our_v6.octets()); // dst (us)
-    pkt[40..42].copy_from_slice(&5000u16.to_be_bytes()); // src port
-    pkt[42..44].copy_from_slice(&2222u16.to_be_bytes());
-    pkt[52] = 0x50; // data offset = 5 (20-byte TCP header)
-    let ck = tcp_csum_v6(&pkt);
-    pkt[56..58].copy_from_slice(&ck.to_be_bytes());
-
-    let info = firewall::parse_packet_info(&pkt).unwrap();
-    assert_eq!(
-        rewrite_ssh_port(&mut pkt, &info, true),
-        SshRewrite::Rewritten
-    );
-    let info2 = firewall::parse_packet_info(&pkt).unwrap();
-    assert_eq!(
-        info2.dst_port, listen_port,
-        "dest port rewritten from the configured port to listen"
-    );
-    // The incrementally-updated checksum must equal a freshly computed one.
-    let field = u16::from_be_bytes([pkt[56], pkt[57]]);
-    assert_eq!(
-        field,
-        tcp_csum_v6(&pkt),
-        "checksum stays valid after rewrite"
-    );
-
-    pkt[8..24].copy_from_slice(&our_v6.octets());
-    pkt[24..40].copy_from_slice(&Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, 9).octets());
-    pkt[40..42].copy_from_slice(&listen_port.to_be_bytes());
-    pkt[42..44].copy_from_slice(&5000u16.to_be_bytes());
-    let reply_ck = tcp_csum_v6(&pkt);
-    pkt[56..58].copy_from_slice(&reply_ck.to_be_bytes());
-    let reply = firewall::parse_packet_info(&pkt).unwrap();
-    assert_eq!(
-        rewrite_ssh_port(&mut pkt, &reply, false),
-        SshRewrite::Rewritten
-    );
-    assert_eq!(firewall::parse_packet_info(&pkt).unwrap().src_port, 2222);
-    assert_eq!(u16::from_be_bytes([pkt[56], pkt[57]]), tcp_csum_v6(&pkt));
-
-    // A hop-by-hop header before TCP: the port and checksum live past it, at
-    // the offset the parser found, and the extension header is left alone.
-    // Kept in this test because the NAT config is process-global.
-    let mut ext = vec![0u8; 68];
-    ext[0] = 0x60;
-    ext[4..6].copy_from_slice(&28u16.to_be_bytes()); // 8 hop-by-hop + 20 TCP
-    ext[6] = 0; // next header = hop-by-hop
-    ext[7] = 64;
-    ext[8..24].copy_from_slice(&Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, 9).octets());
-    ext[24..40].copy_from_slice(&our_v6.octets());
-    ext[40] = 6; // hop-by-hop next header = TCP
-    ext[41] = 0; // 8 octets
-    ext[42] = 1; // PadN option filling the rest
-    ext[43] = 4;
-    ext[48..50].copy_from_slice(&5000u16.to_be_bytes());
-    ext[50..52].copy_from_slice(&2222u16.to_be_bytes());
-    ext[60] = 0x50;
-    let ck = tcp_csum_v6_at(&ext, 48);
-    ext[64..66].copy_from_slice(&ck.to_be_bytes());
-    let hop_by_hop: [u8; 8] = ext[40..48].try_into().expect("8-byte slice");
-
-    let info = firewall::parse_packet_info(&ext).unwrap();
-    assert_eq!(info.transport_offset, 48);
-    assert_eq!(
-        rewrite_ssh_port(&mut ext, &info, true),
-        SshRewrite::Rewritten
-    );
-    assert_eq!(ext[40..48], hop_by_hop, "extension header untouched");
-    assert_eq!(
-        firewall::parse_packet_info(&ext).unwrap().dst_port,
-        listen_port
-    );
-    assert_eq!(
-        u16::from_be_bytes([ext[64], ext[65]]),
-        tcp_csum_v6_at(&ext, 48),
-        "checksum stays valid behind an extension header"
-    );
-
-    // A packet to the mesh port too short to hold the checksum cannot be
-    // rewritten, and says so, so the caller drops it rather than handing
-    // it to the host on the mesh port.
-    let mut short = pkt[..40 + 16].to_vec();
-    short[8..24].copy_from_slice(&Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, 9).octets());
-    short[24..40].copy_from_slice(&our_v6.octets());
-    short[42..44].copy_from_slice(&2222u16.to_be_bytes());
-    let short_info = firewall::parse_packet_info(&short).unwrap();
-    assert_eq!(
-        rewrite_ssh_port(&mut short, &short_info, true),
-        SshRewrite::Truncated
-    );
-    // Another port is left alone, however short.
-    short[42..44].copy_from_slice(&80u16.to_be_bytes());
-    let short_info = firewall::parse_packet_info(&short).unwrap();
-    assert_eq!(
-        rewrite_ssh_port(&mut short, &short_info, true),
-        SshRewrite::Untouched
-    );
-
-    // Inactive -> no rewrite.
-    set_ssh_nat_active(false);
-    let mut pkt2 = pkt.clone();
-    let info3 = firewall::parse_packet_info(&pkt2).unwrap();
-    assert_eq!(
-        rewrite_ssh_port(&mut pkt2, &info3, true),
-        SshRewrite::Untouched
-    );
-    set_ssh_nat_port(SSH_PORT);
-}
-
 #[test]
 fn csum_replace2_round_trips() {
     // Swapping a field value and swapping it back restores the checksum.
@@ -1463,9 +1335,9 @@ fn exit_peer_cannot_inject_unsolicited_traffic() {
 
 #[test]
 fn an_inbound_allow_does_not_admit_unsolicited_exit_traffic() {
-    // An allow-inbound default (or a rule such as mesh SSH's) speaks for mesh
-    // peers. A flow started from the gateway's side of the exit must still
-    // answer one of ours, or anyone routing to the gateway reaches our ports.
+    // An allow-inbound default speaks for mesh peers. A flow started from the
+    // gateway's side of the exit must still answer one of ours, or anyone
+    // routing to the gateway reaches our ports.
     let peer = fresh_peer();
     let fw = SharedFirewall::new(firewall::FirewallConfig {
         default_inbound: firewall::Action::Allow,
@@ -1689,48 +1561,6 @@ fn inbound_fragments_follow_their_first_fragments_verdict() {
     // The source check runs on every fragment, not just the first.
     let other = Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, 9);
     assert_decision!(eval(&udp_fragment(other, 0, 1, 185)), DropSpoof);
-}
-
-/// TCP fragments to the mesh SSH port are refused before the firewall, so
-/// their later fragments find no verdict to follow either.
-#[test]
-fn ssh_port_fragments_are_refused() {
-    let mut first = udp_fragment(TEST_V6, 2222, 7, 0);
-    first[40] = 6;
-    first.resize(48 + 20, 0);
-    first[48 + 12] = 5 << 4;
-    let f = firewall::parse_ipv6_fragment(&first).expect("a first fragment");
-    assert!(is_ssh_fragment(&f.info, 2222));
-    assert!(!is_ssh_fragment(&f.info, 22));
-    let udp = firewall::parse_ipv6_fragment(&udp_fragment(TEST_V6, 2222, 7, 0))
-        .expect("a first fragment");
-    assert!(!is_ssh_fragment(&udp.info, 2222), "UDP is not SSH");
-
-    // Through the inbound path, with the port the NAT holds right now.
-    let _port = SSH_NAT_PORT_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let peer = fresh_peer();
-    let fw = inbound_fw(Action::Allow, vec![]);
-    let mut verdicts = FragmentVerdicts::default();
-    let mut eval = |pkt: &[u8]| {
-        super::evaluate_inbound(
-            pkt,
-            &fw,
-            &no_exit(),
-            InboundPeer {
-                identity: &peer,
-                ipv6: TEST_V6,
-                network: "test-net",
-                shares_network: &|name| name == "test-net",
-            },
-            &mut verdicts,
-        )
-    };
-    let mut to_ssh = first.clone();
-    to_ssh[50..52].copy_from_slice(&ssh_port().to_be_bytes());
-    assert_decision!(eval(&to_ssh), DropFragment);
-    let mut later = udp_fragment(TEST_V6, 0, 7, 185);
-    later[40] = 6;
-    assert_decision!(eval(&later), DropFragment);
 }
 
 #[test]

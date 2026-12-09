@@ -764,24 +764,9 @@ pub struct Daemon {
     /// Windows Up/Down must not race route setup against standby cleanup.
     #[cfg(windows)]
     data_plane_lifecycle: AsyncMutex<()>,
-    /// Live per-network SSH allow lists for the embedded mesh SSH server. Swapped
-    /// atomically on `ray firewall ssh allow/deny`, so a running listener picks up
-    /// changes without restart. See [`crate::ssh`]. Desktop-only: the embedded
-    /// mesh SSH server isn't part of the Android build.
-    #[cfg(feature = "desktop")]
-    ssh_authz: crate::ssh::SshAuthz,
-    /// Cancellation token for the running SSH listeners (`None` when off / on
-    /// standby). Set by [`Daemon::start_ssh`], cleared by `stop_ssh`, and read
-    /// by the periodic host-firewall check, all desktop-only, so the field does
-    /// not exist on an Android build at all.
-    #[cfg(feature = "desktop")]
-    ssh_token: Mutex<Option<CancellationToken>>,
-    /// Only an OS-owned macOS tunnel delegates SSH to the app's launchd helper.
-    #[cfg(all(target_os = "macos", feature = "desktop"))]
-    app_ssh_helper: AtomicBool,
-    /// The running IPv4 listener bridge (`None` when off / on standby). Same
-    /// shape and same reason as `ssh_token`: it binds the mesh address, so it
-    /// lives and dies with the data plane. See [`crate::v4bridge`].
+    /// The running IPv4 listener bridge (`None` when off / on standby). It binds
+    /// the mesh address, so it lives and dies with the data plane. See
+    /// [`crate::v4bridge`].
     #[cfg(feature = "desktop")]
     v4_bridge: Mutex<Option<RunningV4Bridge>>,
     /// Stops the watcher that restores the TUN's link, address and route while
@@ -1060,15 +1045,10 @@ impl Daemon {
         reader: R,
         writer: W,
     ) {
-        #[cfg(all(target_os = "macos", feature = "desktop"))]
-        self.app_ssh_helper.store(true, Ordering::SeqCst);
         self.attach_tun(reader, writer).await;
         self.active.store(true, Ordering::SeqCst);
         #[cfg(feature = "desktop")]
         {
-            if config::load().is_ok_and(|settings| settings.ssh_enabled) {
-                self.start_ssh();
-            }
             if config::load()
                 .map(|settings| settings.v4_bridge)
                 .unwrap_or(true)
@@ -1090,7 +1070,6 @@ impl Daemon {
     pub fn detach_tun(&self) {
         #[cfg(feature = "desktop")]
         {
-            self.stop_ssh();
             self.stop_v4_bridge();
         }
         self.active
@@ -1329,15 +1308,13 @@ fn global_set_message(cfg: &AppConfig, key: GlobalKey, reset: bool) -> String {
         GlobalKey::DownloadUser => format!("download-user set. {restart}"),
         // Spelled out rather than caught by `_`, so a new global key cannot
         // inherit this generic wording (and its "Restart the daemon" claim) by
-        // default. `Ssh` and `V4Bridge` never reach here (`config_apply` routes
-        // them to their own setters, as does `PfPassthrough`); they are listed
-        // only to keep the match exhaustive.
+        // default. `V4Bridge` never reaches here (`config_apply` routes it to its
+        // own setter, as does `PfPassthrough`); they are listed only to keep the
+        // match exhaustive.
         k @ (GlobalKey::Relay
         | GlobalKey::DiscoveryDns
         | GlobalKey::DnsUpstreams
         | GlobalKey::OnDemand
-        | GlobalKey::Ssh
-        | GlobalKey::SshPort
         | GlobalKey::V4Bridge
         | GlobalKey::PfPassthrough) => {
             if reset {

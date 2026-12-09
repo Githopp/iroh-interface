@@ -364,11 +364,6 @@ pub struct NetworkConfig {
     /// `admit_peer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_peer: Option<EndpointId>,
-    /// Peers authorized to SSH into this node over this network's mesh link
-    /// (`ray firewall ssh allow <net> <peer>`). Only consulted when the global
-    /// `ssh_enabled` toggle is on. Empty = no peer may SSH in.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ssh_allow: Vec<SshRule>,
     /// Node-local, per-network aliases (`alias name -> identity string`), set via
     /// `ray alias`. Display-only convenience: shown inline in `ray status` and
     /// used to render route labels. Never published in the
@@ -417,26 +412,8 @@ impl NetworkConfig {
     }
 }
 
-/// One mesh-SSH authorization entry: a peer and the local unix users it may log
-/// in as. `peer` is a peer's user-identity (hex [`EndpointId`]) or `"*"` (any
-/// peer on the network). `users` lists the permitted login accounts; an **empty
-/// list means any non-root user** (the secure default), and `"*"` in the list
-/// means any user including root. Setting a peer's rule replaces its `users`
-/// (last write wins); the SSH server folds rules across shared networks at
-/// login (see [`crate::ssh`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SshRule {
-    pub peer: String,
-    #[serde(default)]
-    pub users: Vec<String>,
-}
-
 pub(super) fn default_true() -> bool {
     true
-}
-
-pub(crate) const fn default_ssh_port() -> u16 {
-    22
 }
 
 /// In-memory aggregate of the on-disk config. Reads assemble this from
@@ -594,7 +571,6 @@ pub(crate) fn empty_network_config(name: &str) -> NetworkConfig {
         pending_admins: vec![],
         direct: false,
         direct_peer: None,
-        ssh_allow: vec![],
         aliases: BTreeMap::new(),
         ephemeral_ttl_secs: None,
         exit_allow: vec![],
@@ -753,19 +729,6 @@ pub struct AppConfig {
         deserialize_with = "endpoint_hints::deserialize"
     )]
     pub endpoint_hints: Vec<EndpointHint>,
-    /// Global toggle for the embedded mesh SSH server (`ray firewall ssh on`).
-    /// When on, the daemon listens on each mesh IP's configured SSH port and admits peers
-    /// authorized in `ssh_allow` or a network's local or managed SSH allow list. Off by default.
-    #[serde(default)]
-    pub ssh_enabled: bool,
-    /// Peers authorized to SSH into this node across all shared networks
-    /// (`ray ssh allow '*' <peer>`). A peer must still share at least one
-    /// verified network with this node.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ssh_allow: Vec<SshRule>,
-    /// Port peers use to reach the embedded SSH server over the mesh.
-    #[serde(default = "default_ssh_port")]
-    pub ssh_port: u16,
     /// Global toggle for bridging this host's IPv4-only listeners onto the mesh
     /// address (`ray config set v4-bridge off`). On by default: the mesh
     /// firewall still denies inbound by default, so the only ports it changes
@@ -880,9 +843,6 @@ impl Default for AppConfig {
             tcp_congestion: TcpCongestion::default(),
             quic_window_mib: QuicWindowMiB::default(),
             endpoint_hints: Vec::new(),
-            ssh_enabled: false,
-            ssh_allow: Vec::new(),
-            ssh_port: default_ssh_port(),
             v4_bridge: true,
             pf_passthrough: true,
             on_demand: true,

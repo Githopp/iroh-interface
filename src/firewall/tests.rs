@@ -1690,42 +1690,6 @@ fn edit_hands_off_the_async_worker_while_it_saves() {
     assert!(saw_queued_task);
 }
 
-#[test]
-fn ssh_passthrough_toggles_a_single_managed_rule() {
-    let fw = SharedFirewall::new(FirewallConfig::default());
-    // A hand-added tcp:22 deny that ssh on/off must never touch.
-    let local_22 = rule(In, Deny, Tcp, Some((22, 22)), PeerFilter::Any);
-    let mut cfg = (*fw.get_config()).clone();
-    cfg.rules.push(local_22.clone());
-    fw.update(cfg);
-
-    // Changing ports replaces the old managed rule without touching local rules.
-    fw.set_ssh_passthrough(true, 22, |_| {});
-    let cfg = fw.set_ssh_passthrough(true, 2222, |_| {});
-    let ssh_rules: Vec<_> = cfg
-        .rules
-        .iter()
-        .filter(|r| r.origin == RuleOrigin::Ssh)
-        .collect();
-    assert_eq!(ssh_rules.len(), 1);
-    assert_eq!(ssh_rules[0].action, Action::Allow);
-    assert_eq!(
-        ssh_rules[0].port,
-        Some(PortRange {
-            start: 2222,
-            end: 2222
-        })
-    );
-    // The managed rule wins (front-inserted) and the Local rule survives.
-    assert_eq!(cfg.rules[0].origin, RuleOrigin::Ssh);
-    assert!(cfg.rules.contains(&local_22));
-
-    // Disabling removes the managed rule but keeps the Local one.
-    let cfg = fw.set_ssh_passthrough(false, 2222, |_| {});
-    assert!(!cfg.rules.iter().any(|r| r.origin == RuleOrigin::Ssh));
-    assert!(cfg.rules.contains(&local_22));
-}
-
 // -- `ray firewall test` -------------------------------------------------
 
 const LOCAL_V6: Ipv6Addr = Ipv6Addr::new(0x200, 0, 0, 0, 0, 0, 0, 1);
@@ -1757,13 +1721,14 @@ fn explain_names_the_rule_or_default_that_decides() {
     );
 
     // Inbound TCP falls to the deny default, which still lets replies to
-    // this device's own connections in.
-    let ssh = probe(Direction::In, Protocol::Tcp, Some(22));
-    let verdict = fw.explain(Direction::In, &ssh, &peer, |_| false);
+    // this device's own connections in. Without REJECT mode it is dropped
+    // silently.
+    let tcp = probe(Direction::In, Protocol::Tcp, Some(22));
+    let verdict = fw.explain(Direction::In, &tcp, &peer, |_| false);
     assert_eq!(verdict.action, Action::Deny);
     assert_eq!(verdict.decided_by, DecidedBy::Default);
     assert!(verdict.return_traffic);
-    assert!(verdict.reject);
+    assert!(!verdict.reject);
 
     let web = probe(Direction::Out, Protocol::Tcp, Some(443));
     let verdict = fw.explain(Direction::Out, &web, &peer, |_| false);
@@ -1823,26 +1788,14 @@ fn explain_matches_a_network_scoped_rule_only_on_a_shared_network() {
 }
 
 #[test]
-fn explain_reports_ssh_reject_without_general_reject() {
-    let peer = test_id(1);
-    let fw = SharedFirewall::new(FirewallConfig::default());
-    let ssh = probe(Direction::In, Protocol::Tcp, Some(22));
-    assert!(fw.explain(Direction::In, &ssh, &peer, |_| false).reject);
-    let https = probe(Direction::In, Protocol::Tcp, Some(443));
-    assert!(!fw.explain(Direction::In, &https, &peer, |_| false).reject);
-    let udp = probe(Direction::In, Protocol::Udp, Some(22));
-    assert!(!fw.explain(Direction::In, &udp, &peer, |_| false).reject);
-}
-
-#[test]
 fn explain_reports_reject_for_denials_only_and_nothing_when_off() {
     let peer = test_id(1);
-    let ssh = probe(Direction::In, Protocol::Tcp, Some(22));
+    let tcp = probe(Direction::In, Protocol::Tcp, Some(22));
     let fw = SharedFirewall::new(FirewallConfig {
         reject: true,
         ..FirewallConfig::default()
     });
-    assert!(fw.explain(Direction::In, &ssh, &peer, |_| false).reject);
+    assert!(fw.explain(Direction::In, &tcp, &peer, |_| false).reject);
     let ping = probe(Direction::In, Protocol::Icmp, None);
     assert!(!fw.explain(Direction::In, &ping, &peer, |_| false).reject);
 
@@ -1851,7 +1804,7 @@ fn explain_reports_reject_for_denials_only_and_nothing_when_off() {
         disabled: true,
         ..FirewallConfig::default()
     });
-    let off = fw.explain(Direction::In, &ssh, &peer, |_| false);
+    let off = fw.explain(Direction::In, &tcp, &peer, |_| false);
     assert_eq!(off.action, Action::Allow);
     assert_eq!(off.decided_by, DecidedBy::Disabled);
     assert!(!off.reject && !off.return_traffic);

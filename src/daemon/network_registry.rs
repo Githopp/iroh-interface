@@ -1065,8 +1065,7 @@ impl NetworkRegistry {
     /// the idle code: a peer lets an idle link go without reconnecting, and a
     /// coordinator does not take it for a departure the way it takes the leave
     /// code, so nobody prunes us. What the restart does not rebuild is moved to
-    /// the new name instead ([`Self::follow_rename`]); the daemon rebuilds its
-    /// SSH allow-lists itself.
+    /// the new name instead ([`Self::follow_rename`]).
     ///
     /// The config and the invite ledger move under a saved intent
     /// ([`config::rename_network`]), which is cleared only once the firewall
@@ -1439,7 +1438,6 @@ impl NetworkRegistry {
             // key grant in `admit_peer` to that one peer instead of to whoever
             // happens to be approved on the network later.
             direct_peer: direct.then_some(pre_approved_peer).flatten(),
-            ssh_allow: vec![],
             aliases: BTreeMap::new(),
             ephemeral_ttl_secs: None,
             exit_allow: vec![],
@@ -1815,29 +1813,6 @@ impl NetworkRegistry {
             }
         }
         found
-    }
-
-    /// Verified memberships for authorization, independent of transport handles.
-    #[cfg(any(test, feature = "desktop"))]
-    pub(crate) fn authorization_networks(&self, peer: EndpointId) -> Vec<SmolStr> {
-        let user = self.device_user_map.resolve(&peer);
-        self.networks
-            .iter()
-            .filter_map(|entry| {
-                if self.pruned_peers.contains(&(entry.key().clone(), peer)) {
-                    return None;
-                }
-                let state = entry.state.read().unwrap();
-                let independent_member = state.group.members.get(&peer).is_some_and(|member| {
-                    member.user_identity.is_none() && member.device_cert.is_none()
-                });
-                if state.group.nullifiers.contains(&peer) && !independent_member {
-                    return None;
-                }
-                (state.group.members.is_member(&peer) || state.group.members.is_member(&user))
-                    .then(|| SmolStr::new(entry.key()))
-            })
-            .collect()
     }
 
     /// Whether `identity` is a current member of at least one network that has

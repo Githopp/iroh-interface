@@ -64,7 +64,7 @@ const ROOT: Groups = &[
         ],
     ),
     ("Devices & links", &["connect", "pair", "unpair"]),
-    ("Policy", &["firewall", "ssh", "exit-node", "v4-bridge"]),
+    ("Policy", &["firewall", "exit-node", "v4-bridge"]),
     (
         "Service",
         &[
@@ -83,8 +83,8 @@ const ROOT: Groups = &[
 ];
 
 /// `ray firewall`, the one page with enough actions to need headings: rules to
-/// edit, switches that change how they are enforced, the coordinator-suggestion
-/// queue, and the SSH server that rides the same policy.
+/// edit, switches that change how they are enforced, and the
+/// coordinator-suggestion queue.
 const FIREWALL: Groups = &[
     ("Rules", &["show", "add", "remove", "test"]),
     ("Mode", &["on", "off", "default", "reject"]),
@@ -92,7 +92,6 @@ const FIREWALL: Groups = &[
         "Coordinator suggestions",
         &["suggest", "pending", "accept", "deny", "auto-accept"],
     ),
-    ("Mesh SSH", &["ssh"]),
 ];
 
 /// Every grouped help page: the command path it sits at (empty = the root) and

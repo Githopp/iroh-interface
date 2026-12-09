@@ -1367,7 +1367,8 @@ mod grouping_tests {
 
     /// The address column has to be one this node can send to, and the mesh
     /// IPv6 is the only one there is. It is also the column people copy into
-    /// `ssh`, so a stale IPv4 here would be worse than a wide row.
+    /// `ssh user@<address>`, so a stale IPv4 here would be worse than a wide
+    /// row.
     #[test]
     fn peer_rows_carry_the_reachable_address() {
         let mut p = peer("dev", None, false, true, false);

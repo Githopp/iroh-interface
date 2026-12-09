@@ -19,7 +19,6 @@ DigitalOcean droplets (the default) and local Docker containers
 | [`closed-net/`](closed-net) | 3 | Closed-net admission + lifecycle commands: live approval (`requests`/`accept`/`deny`), co-coordinator (`admin add`) gatekeeper resilience with a reusable key, `ray hostname` + magic-DNS, `ray leave`/`nuke`, and a data-plane smoke. |
 | [`invites/`](invites) | 3 | Private invites and the inbound gate between real hosts: `inbound none`/`known`, `ray block`, `ray connect deny`, offline delivery by the retry sweep, decline blocking the sender, an older release told to take the code by hand, and blocking a paired user's other device. |
 | [`dns/`](dns) | 2 | Magic DNS resolution over a real TUN: `<host>.<net>.ray` resolves via the system resolver, drives reachability, no host `:53` bind, non-`.ray` passthrough, and `ray down` revert. |
-| [`ssh/`](ssh) | 2 | Mesh SSH (`ray firewall ssh`): the allow/deny matrix over the TUN, so an SSH grant is a firewall rule and not a separate door. |
 | [`operator/`](operator) | 2 | Unprivileged-client authority (`ray set-operator`): reads open to any local user, mutations denied with the fix named, the grant root-only, one UID, non-transferable, and live on the packet path once given. |
 | [`v4bridge/`](v4bridge) | 2 | A service listening on `0.0.0.0` answers over the IPv6-only mesh: the payload path by IP and by `.ray` name, the firewall still upstream of the bridge, loopback-only services declined, no bind/unbind flap across rescans, the setting + data-plane lifetime, and a new listener picked up from a kernel event rather than a timer (droplets only, see the scenario README). |
 | [`reliability/`](reliability) | 4 | Full-mesh packet-loss test: every pair probed both ways with `ping -c 1000 -i 0.01`, ICMP flood, and iperf3 UDP, over the rayfish tunnel vs the direct public-IP baseline. Fails when rayfish adds loss over the raw link. |
@@ -39,7 +38,7 @@ tests/e2e.sh <scenario> teardown    # destroy the instances (manual)
 ```
 
 where `<scenario>` is `device-cert`, `connect`, `firewall`, `closed-net`,
-`invites`, `dns`, `ssh`, `operator`, `v4bridge`, `reliability`, `restore-offline`,
+`invites`, `dns`, `operator`, `v4bridge`, `reliability`, `restore-offline`,
 `unpair`, `coordinators`, `churn`, `exit-node`, `mixed-version`, `all`, or `bench` (run `tests/e2e.sh` with no scenario for usage). The per-scenario run steps live in `<dir>/run.sh`
 (still runnable directly once `.servers` exists); the fleet definitions and the
 provision/teardown/assert bodies are shared in [`../lib/`](../lib).

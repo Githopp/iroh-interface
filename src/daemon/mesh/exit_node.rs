@@ -209,7 +209,7 @@ impl NetworkRegistry {
     ///
     /// Nullifier sets are per-network, but the thing they gate here is not: a
     /// verified cert writes into `device_user_map`, which is one map for the whole
-    /// daemon and is what the inbound firewall, mesh SSH and own-device
+    /// daemon and is what the inbound firewall and own-device
     /// auto-accept resolve through. Checking only the network a `MeshHello`
     /// happened to arrive on let a device revoked on network A re-establish that
     /// daemon-wide binding by saying hello on network B. The check has to be as
@@ -236,7 +236,7 @@ impl NetworkRegistry {
     ) -> IpcMessage {
         // Resolve to a stored allow-entry: `*` stays literal, otherwise the peer's
         // **user identity** hex, so a paired multi-device peer matches on any of
-        // its devices (same normalization the SSH allow-list uses).
+        // its devices (same normalization the inbound firewall uses).
         let entry = if peer == "*" {
             "*".to_string()
         } else {

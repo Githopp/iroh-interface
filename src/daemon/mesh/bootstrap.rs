@@ -244,9 +244,6 @@ async fn build_daemon_inner(
     }
     let identity = IrohIdentityProvider::new(public_key);
     let my_ip = identity.local_ipv6();
-    // Register our mesh address for the userspace SSH port NAT (configured port
-    // <-> the embedded server's listen port). Stays inactive until `ssh on`.
-    forward::init_ssh_nat(my_ip, crate::forward::SSH_LISTEN_PORT);
 
     // --- iroh endpoint (one ALPN per saved network + the blobs ALPN) ---
     let app_config = tokio::task::spawn_blocking(crate::endpoint_hints::load_for_startup)
@@ -733,12 +730,6 @@ async fn build_daemon_inner(
         #[cfg(windows)]
         data_plane_lifecycle: AsyncMutex::new(()),
         #[cfg(feature = "desktop")]
-        ssh_authz: crate::ssh::new_authz(),
-        #[cfg(feature = "desktop")]
-        ssh_token: Mutex::new(None),
-        #[cfg(all(target_os = "macos", feature = "desktop"))]
-        app_ssh_helper: AtomicBool::new(false),
-        #[cfg(feature = "desktop")]
         v4_bridge: Mutex::new(None),
         #[cfg(target_os = "linux")]
         tun_watch_token: Mutex::new(None),
@@ -1109,8 +1100,8 @@ mod embedded_ipc_tests {
         for request in [
             IpcMessage::ApproveConnection { id: "30f07".into() },
             IpcMessage::ConfigSet {
-                key: NodeKey::Global(GlobalKey::Ssh),
-                value: "on".into(),
+                key: NodeKey::Global(GlobalKey::OnDemand),
+                value: "off".into(),
                 replace: false,
             },
         ] {
@@ -1261,8 +1252,8 @@ mod embedded_ipc_tests {
         let response = request(
             &path,
             IpcMessage::ConfigSet {
-                key: NodeKey::Global(GlobalKey::Ssh),
-                value: "off".into(),
+                key: NodeKey::Global(GlobalKey::OnDemand),
+                value: "on".into(),
                 replace: false,
             },
         )
@@ -1821,7 +1812,7 @@ mod tests {
         let msg = format!(
             "decode IPC message: {}",
             "unknown config key: bogus (mdns, relay, discovery-dns, dns-upstreams, \
-             on-demand, ssh, download-dir, download-user, firewall.enabled, \
+             on-demand, download-dir, download-user, firewall.enabled, \
              firewall.reject, firewall.default-in, net.auto-accept-firewall, \
              net.auto-accept-files, net.ephemeral-ttl)"
         );

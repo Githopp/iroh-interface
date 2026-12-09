@@ -163,37 +163,11 @@ pub enum RuleOrigin {
     #[default]
     Local,
     Network(String),
-    /// Auto-seeded passthrough rule for the embedded mesh SSH server: when
-    /// `ray firewall ssh on` is set, the daemon installs an allow rule on the
-    /// configured port with this origin so SSH packets reach the listener under
-    /// the deny-inbound default. `ssh off` removes exactly this rule, and
-    /// reconvergence never touches it. The SSH allow-list (per-network) is the
-    /// real authorization gate; this only opens the port at the packet layer.
-    Ssh,
 }
 
 impl RuleOrigin {
     pub fn is_local(&self) -> bool {
         matches!(self, RuleOrigin::Local)
-    }
-}
-
-/// The auto-seeded passthrough rule installed while mesh SSH
-/// is enabled (see [`RuleOrigin::Ssh`]). Opens the configured port at the packet layer so
-/// the embedded SSH listener can receive connections; per-network `ssh_allow`
-/// is what actually authorizes a session.
-pub fn ssh_passthrough_rule(port: u16) -> FirewallRule {
-    FirewallRule {
-        direction: Direction::In,
-        action: Action::Allow,
-        protocol: Protocol::Tcp,
-        port: Some(PortRange {
-            start: port,
-            end: port,
-        }),
-        peer: PeerFilter::Any,
-        network: None,
-        origin: RuleOrigin::Ssh,
     }
 }
 
@@ -262,10 +236,9 @@ pub struct FirewallConfig {
     /// "Fail fast" REJECT mode. When `true`, a denied packet gets a synthetic
     /// reply (TCP RST or ICMP unreachable, see [`crate::reject`]) so the initiator
     /// fails immediately instead of hanging; when `false` (the default), denied
-    /// packets other than SSH are silently dropped. Denied TCP connections to
-    /// port 22 or the configured mesh SSH port always receive a reset. Opt-in via
-    /// `ray firewall reject on`; `#[serde(default)]` keeps existing
-    /// `firewall.toml` files on the silent-drop posture for other traffic.
+    /// packets are silently dropped. Opt-in via `ray firewall reject on`;
+    /// `#[serde(default)]` keeps existing `firewall.toml` files on the
+    /// silent-drop posture.
     #[serde(default)]
     pub reject: bool,
     /// Global kill switch. When `true`, the firewall stops enforcing: every packet
@@ -317,13 +290,6 @@ impl Default for FirewallConfig {
 }
 
 impl FirewallConfig {
-    fn rejects_denied(&self, info: &PacketInfo) -> bool {
-        self.reject
-            || (info.protocol == 6
-                && (info.dst_port == crate::forward::SSH_PORT
-                    || info.dst_port == crate::forward::ssh_port()))
-    }
-
     /// Replace the rules installed from network `net`'s suggestions with
     /// `new_rules`, leaving `Local` rules and other networks' rules untouched.
     pub fn replace_network_rules(&mut self, net: &str, new_rules: Vec<FirewallRule>) {
@@ -619,11 +585,6 @@ impl SharedFirewall {
         self.inner.load().reject
     }
 
-    /// Denied SSH always fails fast, including when general REJECT mode is off.
-    pub(crate) fn rejects_denied(&self, info: &PacketInfo) -> bool {
-        self.inner.load().rejects_denied(info)
-    }
-
     /// Stateful evaluation of a fully-parsed packet against the peer's shared
     /// networks. Rules keep their configured order across networks, so an
     /// explicit deny cannot be bypassed by choosing another transport handle.
@@ -741,7 +702,7 @@ impl SharedFirewall {
                     index,
                     rule: rule.clone(),
                 },
-                reject: config.rejects_denied(info) && rule.action.is_deny(),
+                reject: config.reject && rule.action.is_deny(),
                 return_traffic: false,
             };
         }
@@ -749,7 +710,7 @@ impl SharedFirewall {
         Verdict {
             action,
             decided_by: DecidedBy::Default,
-            reject: config.rejects_denied(info) && action.is_deny(),
+            reject: config.reject && action.is_deny(),
             return_traffic: direction == Direction::In
                 && action.is_deny()
                 && conntrack_eligible(info),
@@ -863,32 +824,6 @@ impl SharedFirewall {
             persist,
         )
         .ok()
-    }
-
-    /// Install or remove the auto-seeded SSH passthrough rule
-    /// ([`RuleOrigin::Ssh`]) so the embedded mesh SSH listener can receive
-    /// connections under the deny-inbound default. Idempotent: enabling twice
-    /// keeps a single rule, disabling removes exactly the seeded rule and leaves
-    /// any hand-added rules alone. `persist` saves it (see [`Self::try_edit`]).
-    pub fn set_ssh_passthrough(
-        &self,
-        enabled: bool,
-        port: u16,
-        persist: impl FnOnce(&FirewallConfig),
-    ) -> FirewallConfig {
-        self.edit(
-            |config| {
-                config
-                    .rules
-                    .retain(|r| !matches!(&r.origin, RuleOrigin::Ssh));
-                if enabled {
-                    // Front-insert so it wins over a stale deny, matching `firewall add`.
-                    config.rules.insert(0, ssh_passthrough_rule(port));
-                }
-                config.clone()
-            },
-            persist,
-        )
     }
 }
 
@@ -1214,7 +1149,6 @@ pub fn rule_view(rule: &FirewallRule) -> FirewallRuleView {
     let suggested_by = match &rule.origin {
         RuleOrigin::Local => None,
         RuleOrigin::Network(n) => Some(n.clone()),
-        RuleOrigin::Ssh => Some("ssh".to_string()),
     };
     FirewallRuleView {
         direction: rule.direction,

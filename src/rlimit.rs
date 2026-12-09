@@ -4,8 +4,8 @@
 //! usual soft limit of 1024 is reached long before the hard limit. The daemon
 //! raises its own limits at startup, so no service file has to (and none can
 //! lower a hard limit the host already set higher). It remembers the original,
-//! so the user shells mesh SSH spawns get the limit a login would give them: a
-//! soft limit above 1024 breaks programs that still pass descriptors to
+//! so a process the daemon spawns can be handed the limit a login would give
+//! it: a soft limit above 1024 breaks programs that still pass descriptors to
 //! `select(2)`.
 
 use std::io::Error;
@@ -79,8 +79,8 @@ pub fn raise_nofile_limit() {
     );
 }
 
-/// Put back the limit the daemon started with. Called between fork and exec,
-/// so it only makes the one async-signal-safe syscall.
+/// Put back the limit the daemon started with. Safe between fork and exec: it
+/// only makes the one async-signal-safe syscall.
 pub fn restore_nofile_limit() -> Result<(), Error> {
     let Some(original) = ORIGINAL.get() else {
         return Ok(());

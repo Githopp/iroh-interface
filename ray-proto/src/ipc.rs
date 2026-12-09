@@ -35,10 +35,6 @@ use crate::{
     Action, Direction, GroupMode, NetworkKey, NodeKey, Protocol, SuggestedFirewall, TransportMode,
 };
 
-fn default_mesh_ssh_port() -> u16 {
-    22
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub enum IpcMessage {
     // Requests
@@ -173,20 +169,6 @@ pub enum IpcMessage {
         accept: Vec<FirewallRuleView>,
         deny: Vec<FirewallRuleView>,
     },
-    /// Add (`allow=true`) or remove (`allow=false`) a peer from a network's SSH
-    /// allow list. `peer` is a resolved peer EndpointId (hex) or `"*"` (any peer
-    /// on the network). `users` are the local accounts the peer may log in as on
-    /// allow (empty = any non-root user, `"*"` = any incl. root); ignored on
-    /// deny, which drops the peer's rule. `ray firewall ssh allow|deny <net> <peer>`.
-    FirewallSshAllow {
-        network: String,
-        peer: String,
-        #[serde(default)]
-        users: Vec<String>,
-        allow: bool,
-    },
-    /// Read the SSH server state + per-network allow lists (open read).
-    FirewallSshShow,
     /// Add (`allow=true`) or remove (`allow=false`) a peer from a network's
     /// exit-node allow list (`ray exit-node allow|disallow <net> <peer>`). `peer`
     /// is a resolved peer identity (hex) or `"*"` (any member). A non-empty list
@@ -444,7 +426,7 @@ pub enum IpcMessage {
     /// Set one settings key (`config::settings`), whatever store backs it: the
     /// daemon dispatches on the key's scope, so this one variant serves
     /// `ray config set`, `ray mdns`, `ray firewall on|off|reject|default`,
-    /// `ray firewall ssh on|off` and `ray files download-dir|download-user`.
+    /// `ray files download-dir|download-user`.
     /// `value` is the raw word; the registry parses it.
     ///
     /// Routed through the daemon rather than written client-side so the write
@@ -607,15 +589,6 @@ pub enum IpcMessage {
         network: String,
         rules: Vec<FirewallRuleView>,
     },
-    /// Embedded mesh SSH state (reply to `FirewallSshShow`): whether the server
-    /// is enabled, and each network's allow list.
-    FirewallSshState {
-        enabled: bool,
-        #[serde(default = "default_mesh_ssh_port")]
-        port: u16,
-        /// `(network, allow-entries)` for networks with at least one rule.
-        networks: Vec<(String, Vec<SshAllowView>)>,
-    },
     /// Exit-node state (reply to `ExitNodeStatus`): one entry per network.
     ExitNodeState {
         networks: Vec<ExitNodeStatusView>,
@@ -696,15 +669,6 @@ pub struct FirewallRuleView {
     /// `Some(net)` if this rule was suggested by network `net`; `None` if local.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_by: Option<String>,
-}
-
-/// One mesh-SSH allow entry as shown by `ray firewall ssh show`. `peer` is `"*"`
-/// or a peer identity (hex); `users` is the permitted login accounts (empty =
-/// any non-root user, `"*"` = any incl. root).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SshAllowView {
-    pub peer: String,
-    pub users: Vec<String>,
 }
 
 /// The IPv4 listener bridge as shown by `ray v4-bridge`.

@@ -5,7 +5,7 @@ use std::io::IsTerminal;
 
 use crate::*;
 use firewall::Action;
-use ipc::{FirewallKey, GlobalKey, NetworkKey, NodeKey, NodeStatus};
+use ipc::{FirewallKey, NetworkKey, NodeKey, NodeStatus};
 
 #[derive(serde::Serialize)]
 struct FirewallStateOutput<'a> {
@@ -41,63 +41,6 @@ impl DisplayOut for FirewallAutoAcceptOutput {
             "auto-accept-firewall = {}",
             if self.enabled { "on" } else { "off" }
         );
-    }
-}
-
-#[derive(serde::Serialize)]
-struct SshNetworkOutput<'a> {
-    network: &'a str,
-    allow: &'a [ipc::SshAllowView],
-}
-
-#[derive(serde::Serialize)]
-struct SshStateOutput<'a> {
-    enabled: bool,
-    port: u16,
-    networks: Vec<SshNetworkOutput<'a>>,
-}
-
-impl DisplayOut for SshStateOutput<'_> {
-    fn print_human(&self) {
-        println!(
-            "mesh SSH: {} (port {})",
-            if self.enabled { "on" } else { "off" },
-            self.port
-        );
-        if self.networks.is_empty() {
-            println!("  (no SSH allow rules)");
-            return;
-        }
-        for network in &self.networks {
-            let entries: Vec<String> = network
-                .allow
-                .iter()
-                .map(|rule| {
-                    let peer = if rule.peer == "*" || rule.peer.len() <= 12 {
-                        rule.peer.clone()
-                    } else {
-                        format!("{}…", &rule.peer[..12])
-                    };
-                    // Empty users permits the non-root default; `*` includes root.
-                    let users = if rule.users.is_empty() {
-                        "any non-root user".to_string()
-                    } else if rule.users.iter().any(|user| user == "*") {
-                        "any user".to_string()
-                    } else {
-                        rule.users.join(",")
-                    };
-                    format!("{peer} → {users}")
-                })
-                .collect();
-            println!("  {}: {}", network.network, entries.join("; "));
-        }
-        // Rules on an off server do not affect mesh traffic.
-        if !self.enabled {
-            println!("\nThese rules are not in effect: mesh SSH is off.");
-            println!("Start the server with `ray ssh on`.");
-            return;
-        }
-        println!("\nSelf-SSH permits your local account; root may select any account.");
     }
 }
 
@@ -222,9 +165,6 @@ pub(crate) async fn ipc_firewall(action: FirewallAction) -> Result<()> {
     }
     if let FirewallAction::Pending { network } = action {
         return ipc_firewall_pending(&network).await;
-    }
-    if let FirewallAction::Ssh { action } = action {
-        return ipc_firewall_ssh(action).await;
     }
     let req = to_ipc(action)?;
     if let ipc::IpcMessage::FirewallTest {
@@ -406,77 +346,7 @@ fn to_ipc(action: FirewallAction) -> Result<ipc::IpcMessage> {
             key: Some(NetworkKey::AutoAcceptFirewall),
         },
         // Handled above by early return (need extra round trips / interaction).
-        FirewallAction::Suggest { .. }
-        | FirewallAction::Pending { .. }
-        | FirewallAction::Ssh { .. } => unreachable!(),
-    })
-}
-
-/// Map a `ray firewall ssh` subcommand onto its IPC request. `on|off` is the
-/// `ssh` settings key: the daemon serves it through the handler that also seeds
-/// the configured port's passthrough and starts/stops the listener.
-fn ssh_to_ipc(action: SshAction) -> ipc::IpcMessage {
-    match action {
-        SshAction::On => crate::config_set(NodeKey::Global(GlobalKey::Ssh), "on"),
-        SshAction::Off => crate::config_set(NodeKey::Global(GlobalKey::Ssh), "off"),
-        SshAction::Allow {
-            network,
-            peer,
-            user,
-        } => ipc::IpcMessage::FirewallSshAllow {
-            network,
-            peer,
-            users: user,
-            allow: true,
-        },
-        SshAction::Deny { network, peer } => ipc::IpcMessage::FirewallSshAllow {
-            network,
-            peer,
-            users: vec![],
-            allow: false,
-        },
-        SshAction::Show { .. } => ipc::IpcMessage::FirewallSshShow,
-    }
-}
-
-/// Toggle the embedded mesh SSH server or manage per-network allow lists.
-pub(crate) async fn ipc_firewall_ssh(action: SshAction) -> Result<()> {
-    // `show` filters the reply client-side, so keep its network before the move.
-    let filter = match &action {
-        SshAction::Show { network } => network.clone(),
-        _ => None,
-    };
-    let req = ssh_to_ipc(action);
-    let resp = ipc_request(req).await?;
-    match resp {
-        ipc::IpcMessage::Ok { message } => print_message(&message)?,
-        ipc::IpcMessage::FirewallSshState {
-            enabled,
-            port,
-            networks,
-        } => render_ssh_state(enabled, port, networks, filter.as_deref())?,
-        other => fail_reply("ssh", other),
-    }
-    Ok(())
-}
-
-/// Render `ray firewall ssh show` output (or JSON), optionally filtered to one
-/// network.
-fn render_ssh_state(
-    enabled: bool,
-    port: u16,
-    networks: Vec<(String, Vec<ipc::SshAllowView>)>,
-    filter: Option<&str>,
-) -> Result<()> {
-    let networks = networks
-        .iter()
-        .filter(|(network, _)| filter.is_none_or(|name| name == network))
-        .map(|(network, allow)| SshNetworkOutput { network, allow })
-        .collect();
-    printout(&SshStateOutput {
-        enabled,
-        port,
-        networks,
+        FirewallAction::Suggest { .. } | FirewallAction::Pending { .. } => unreachable!(),
     })
 }
 
@@ -1064,21 +934,6 @@ mod tests {
         assert!(test("tcp:80-443", "in").is_err());
         assert!(test("any", "in").is_err());
         assert!(test("tcp:22", "sideways").is_err());
-    }
-
-    /// `ray firewall ssh on|off` must go through the `ssh` key, which is the
-    /// only path that also seeds the configured port's passthrough and starts the listener.
-    #[test]
-    fn ssh_toggle_maps_onto_the_ssh_key() {
-        for (action, want) in [(SshAction::On, "on"), (SshAction::Off, "off")] {
-            match ssh_to_ipc(action) {
-                ipc::IpcMessage::ConfigSet { key, value, .. } => {
-                    assert_eq!(key, NodeKey::Global(GlobalKey::Ssh));
-                    assert_eq!(value, want);
-                }
-                other => panic!("expected ConfigSet, got {other:?}"),
-            }
-        }
     }
 
     fn peer(hostname: &str, user: Option<iroh::EndpointId>) -> ipc::PeerStatus {

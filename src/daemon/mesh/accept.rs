@@ -103,8 +103,8 @@ fn owner_admits(device_cert: Option<&control::DeviceCert>, own_identity: Endpoin
 /// approval step, because membership follows the *user* and the device cert is
 /// what says this device is that user. The signature is verified by the caller.
 ///
-/// Without this, the two halves of the model disagreed: `ssh` and the firewall
-/// resolve a device to its user (`device_user_map`) and hand it everything the
+/// Without this, the two halves of the model disagreed: the firewall
+/// resolves a device to its user (`device_user_map`) and hands it everything the
 /// user has, while admission keyed on the device id alone, so a phone paired to
 /// a laptop that was already a member arrived as a stranger and queued for an
 /// approval nobody expected to have to give. Pairing a device to a member is the
@@ -263,8 +263,8 @@ pub(crate) enum HelloIdentity {
 /// Decide what a `MeshHello` proved about who is sending it.
 ///
 /// The `device_user_map` this feeds is daemon-wide and is what the inbound
-/// firewall (`forward::evaluate_inbound`), mesh SSH (`ssh::resolve_user_policy`),
-/// own-device file auto-accept, and member-leave pruning all authorize on. So a
+/// firewall (`forward::evaluate_inbound`), own-device file auto-accept, and
+/// member-leave pruning all authorize on. So a
 /// cert only ever earns a binding here after its signature is checked and after
 /// it is confirmed to name *this* transport key: a peer that presents a cert it
 /// did not receive must not inherit the rights of the identity that signed it.
@@ -1571,7 +1571,7 @@ impl MemberAcceptState {
     ) -> Option<Ipv6Addr> {
         // Verify the cert and the identity claim together, before anything is
         // recorded. See `check_hello_identity`: the binding this stores is what
-        // the firewall and mesh SSH later authorize on, so it is never taken on
+        // the firewall later authorizes on, so it is never taken on
         // the sender's word.
         // Nullifiers from every network, not just this one: the binding this
         // writes is daemon-wide, so a device revoked anywhere must not re-earn it
@@ -2499,8 +2499,8 @@ mod hello_identity_tests {
     /// The regression this whole helper exists for. A peer claiming its own
     /// transport key used to skip cert verification entirely, and the very next
     /// line recorded the cert's `user_identity` in the daemon-wide
-    /// `device_user_map`. That map is what the inbound firewall and mesh SSH
-    /// authorize on, so an unsigned cert naming a victim handed the sender the
+    /// `device_user_map`. That map is what the inbound firewall authorizes on,
+    /// so an unsigned cert naming a victim handed the sender the
     /// victim's rules on this node. An unverifiable cert must buy nothing.
     #[test]
     fn unsigned_cert_claiming_own_key_is_refused() {

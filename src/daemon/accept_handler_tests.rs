@@ -265,66 +265,6 @@ pub(crate) fn sample_registry(
     }))
 }
 
-#[cfg(feature = "desktop")]
-#[tokio::test]
-async fn authorization_uses_identity_memberships_not_connection_handles() {
-    let tmp = tempfile::tempdir().unwrap();
-    let endpoint = sample_test_endpoint().await;
-    let registry = sample_registry(
-        endpoint.clone(),
-        IrohIdentityProvider::new(endpoint.id()),
-        FsStore::load(tmp.path()).await.unwrap(),
-    );
-    let user = SecretKey::from_bytes(&[41; 32]).public();
-    let device = SecretKey::from_bytes(&[42; 32]).public();
-    let stranger = SecretKey::from_bytes(&[43; 32]).public();
-    registry.device_user_map.insert(device, user);
-    let box_state = make_network_state();
-    let field_state = make_network_state();
-    for (name, state) in [("box", &box_state), ("field", &field_state)] {
-        state.write().unwrap().group.members.add(seated(user));
-        registry.networks.insert(
-            name.into(),
-            NetworkHandle {
-                name: name.into(),
-                network_key: state.read().unwrap().network_public_key,
-                role: NetworkRole::Coordinator,
-                state: Arc::clone(state),
-                dht_notify: None,
-                cancel: CancellationToken::new(),
-                tasks: Vec::new(),
-                invite_lock: Arc::new(AsyncMutex::new(())),
-                incompatible: None,
-            },
-        );
-    }
-    // No transport handles are needed to decide this identity's scope.
-    let networks = || {
-        let mut names = registry.authorization_networks(device);
-        names.sort();
-        names
-    };
-    assert_eq!(networks(), ["box", "field"]);
-    assert!(registry.authorization_networks(stranger).is_empty());
-
-    // An immediate prune overrides even a roster not yet republished.
-    registry.pruned_peers.insert(("box".into(), device));
-    assert_eq!(networks(), ["field"]);
-    registry.pruned_peers.remove(&("box".into(), device));
-
-    // A revoked device cannot inherit its still-authorized user's grant.
-    box_state.write().unwrap().group.nullifiers.insert(device);
-    assert_eq!(networks(), ["field"]);
-    box_state.write().unwrap().group.nullifiers.remove(&device);
-    assert_eq!(networks(), ["box", "field"]);
-
-    box_state.write().unwrap().group.members = MemberList::new();
-    assert_eq!(networks(), ["field"]);
-    registry.networks.remove("field");
-    assert!(networks().is_empty());
-    endpoint.close().await;
-}
-
 /// `ray firewall test` matches the identity the data path would: a paired
 /// device's user inbound, the device itself outbound. The device is offline,
 /// so the network-scoped rule matching at all shows that its roster stands
@@ -363,7 +303,7 @@ async fn firewall_test_matches_the_identity_the_data_path_sees() {
             incompatible: None,
         },
     );
-    let ssh_rule = |direction, action, peer, network: Option<&str>| firewall::FirewallRule {
+    let tcp_22_rule = |direction, action, peer, network: Option<&str>| firewall::FirewallRule {
         direction,
         action,
         protocol: Protocol::Tcp,
@@ -374,8 +314,8 @@ async fn firewall_test_matches_the_identity_the_data_path_sees() {
     };
     registry.firewall.update(firewall::FirewallConfig {
         rules: vec![
-            ssh_rule(Direction::In, Action::Allow, user, Some("home")),
-            ssh_rule(Direction::Out, Action::Deny, device, None),
+            tcp_22_rule(Direction::In, Action::Allow, user, Some("home")),
+            tcp_22_rule(Direction::Out, Action::Deny, device, None),
         ],
         ..firewall::FirewallConfig::default()
     });

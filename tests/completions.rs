@@ -95,14 +95,17 @@ fn every_command_completes_from_its_canonical_name() {
 
 #[test]
 fn nested_subcommands_complete_too() {
-    let found: HashSet<String> = complete(&["firewall", "ssh", ""]).into_iter().collect();
-    for expected in ["on", "off", "allow"] {
+    let found: HashSet<String> = complete(&["exit-node", ""]).into_iter().collect();
+    for expected in ["allow", "disallow", "use", "status"] {
         assert!(found.contains(expected), "missing {expected}: {found:?}");
     }
     // Two levels down, the canonical name still completes from itself.
-    assert!(complete(&["firewall", "ssh", "show"]).contains(&"show".to_string()));
-    assert!(complete(&["ssh", "allow", ""]).contains(&"*".to_string()));
-    assert!(complete(&["firewall", "ssh", "allow", ""]).contains(&"*".to_string()));
+    assert!(complete(&["exit-node", "disallow"]).contains(&"disallow".to_string()));
+    assert!(complete(&["exit-node", "allow", ""]).contains(&"*".to_string()));
+    assert!(
+        complete(&["firewall", "add", "in", ""]).contains(&"allow".to_string()),
+        "the action after a direction is completed too"
+    );
 }
 
 #[test]

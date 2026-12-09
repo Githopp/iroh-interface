@@ -135,7 +135,6 @@ fn json_requested(command: &Command) -> bool {
         | Command::Netcheck { json }
         | Command::Admin { json, .. }
         | Command::Firewall { json, .. }
-        | Command::Ssh { json, .. }
         | Command::ExitNode { json, .. }
         | Command::V4Bridge { json }
         | Command::Mdns { json, .. }
@@ -227,11 +226,7 @@ async fn run() -> Result<()> {
             stats.spawn_logger(token.clone());
             daemon::run_daemon(token, stats).await
         }
-        Command::Up {
-            hostname,
-            enable_ssh,
-            settings,
-        } => cmd_up(hostname, enable_ssh, settings).await,
+        Command::Up { hostname, settings } => cmd_up(hostname, settings).await,
         Command::Down => ipc_down().await,
         Command::Stop => cmd_stop().await,
         Command::Start => cmd_start().await,
@@ -291,7 +286,6 @@ async fn run() -> Result<()> {
             json: _,
         } => ipc_admin(&network, action).await,
         Command::Firewall { action, json: _ } => ipc_firewall(action).await,
-        Command::Ssh { action, json: _ } => ipc_firewall_ssh(action).await,
         Command::ExitNode { action, json: _ } => ipc_exit_node(action).await,
         Command::V4Bridge { json: _ } => ipc_v4_bridge().await,
         Command::Hostname { network, name } => ipc_set_hostname(&network, &name).await,
@@ -569,7 +563,6 @@ mod tests {
                 "net.auto-accept-files=on",
                 "dns=invalid",
                 "v4-bridge=maybe",
-                "ssh-port=0",
                 "download-dir=relative",
                 "firewall.default-in=invalid",
                 "quic-engine",
@@ -582,48 +575,6 @@ mod tests {
             }
             assert!(Cli::try_parse_from(["ray", "up", flag]).is_err());
         }
-    }
-
-    #[test]
-    fn up_enable_ssh_is_opt_in() {
-        let cli = Cli::try_parse_from(["ray", "up"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Up {
-                enable_ssh: false,
-                ..
-            }
-        ));
-
-        let cli = Cli::try_parse_from(["ray", "up", "--enable-ssh"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Up {
-                enable_ssh: true,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn ssh_commands_parse_at_root_and_under_firewall() {
-        for args in [&["ray", "ssh", "off"][..], &["ray", "fw", "ssh", "off"][..]] {
-            let cli = Cli::try_parse_from(args).unwrap();
-            assert!(matches!(
-                cli.command,
-                Command::Ssh {
-                    action: SshAction::Off,
-                    ..
-                } | Command::Firewall {
-                    action: FirewallAction::Ssh {
-                        action: SshAction::Off
-                    },
-                    ..
-                }
-            ));
-        }
-        let cli = Cli::try_parse_from(["ray", "ssh", "show", "--json"]).unwrap();
-        assert!(json_requested(&cli.command));
     }
 
     #[test]

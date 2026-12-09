@@ -101,9 +101,8 @@ pub mod ipc;
 // for the same reason it is.
 #[cfg(feature = "desktop")]
 mod listen_events;
-// Shared by `ssh` and `v4bridge`, so it cannot live in `ssh`: that module is
-// Unix-only and `v4bridge` is not. Both are `desktop`-only, and a build without
-// that feature (Android) has no listener to bind.
+// Where `v4bridge` binds the mesh address for each bridged port. Desktop-only,
+// like the bridge itself: a build without that feature has no listener to bind.
 #[cfg(feature = "desktop")]
 mod listener;
 pub mod membership;
@@ -115,12 +114,6 @@ pub mod reject;
 #[cfg(target_os = "linux")]
 pub mod rlimit;
 pub mod shutdown;
-#[cfg(feature = "desktop")]
-#[cfg(unix)]
-pub mod ssh;
-#[cfg(all(feature = "desktop", windows))]
-#[path = "ssh_windows.rs"]
-pub mod ssh;
 pub mod stats;
 #[cfg(target_os = "linux")]
 pub(crate) mod sysctl;

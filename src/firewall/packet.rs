@@ -219,8 +219,8 @@ pub fn parse_ipv6_fragment(packet: &[u8]) -> Option<Ipv6Fragment> {
 
 /// Whether a first fragment holds its whole upper-layer header, as RFC 7112
 /// requires. A tiny first fragment would leave the TCP checksum or flags in a
-/// later fragment, out of reach of the firewall and the SSH port rewrite, so it
-/// is refused. TCP must also hold any options its data offset declares.
+/// later fragment, out of reach of the firewall, so it is refused. TCP must also
+/// hold any options its data offset declares.
 /// Protocols this parser does not read are left to the firewall.
 fn carries_upper_header(packet: &[u8], protocol: u8, offset: usize) -> bool {
     const TCP_MIN: usize = 20;

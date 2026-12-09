@@ -9,7 +9,7 @@ use super::*;
 /// `ray-proto`.
 #[test]
 fn a_node_key_cannot_be_parsed_as_a_per_network_one() {
-    for key in ["mdns", "ssh", "download-dir", "firewall.enabled"] {
+    for key in ["mdns", "download-dir", "firewall.enabled"] {
         assert!(key.parse::<NetworkKey>().is_err(), "{key}");
     }
     assert_eq!(

@@ -46,8 +46,7 @@ impl NetworkRegistry {
         // differs by direction: inbound matches `device_user_map.resolve(...)`
         // (the peer's user identity for a paired/multi-device peer, else its
         // device id, so an `in` rule keyed on the user id matches every one of
-        // that user's devices), while outbound matches the raw device id. Same
-        // reasoning as the SSH-allow handler below.
+        // that user's devices), while outbound matches the raw device id.
         let peer = match peer {
             Some(s) => match self.resolve_peer_flexible(s).await {
                 Some(device_id) => {
@@ -484,10 +483,6 @@ impl NetworkRegistry {
             .map(|k| (k.name().to_string(), settings::render_firewall(&config, k)))
             .collect()
     }
-
-    // -----------------------------------------------------------------------
-    // Mesh SSH (`ray firewall ssh ...`)
-    // -----------------------------------------------------------------------
 }
 
 impl Daemon {
@@ -545,123 +540,6 @@ impl Daemon {
 
     pub fn firewall_deny_suggestions(&self, network: &str) -> OpResult<Done> {
         self.registry.firewall_deny(network)
-    }
-
-    /// Apply the `ssh` settings key (`ray firewall ssh on|off`, `ray config set
-    /// ssh <on|off>`), which is more than a config write: it also seeds/removes
-    /// the port's passthrough so SSH packets reach the listener under
-    /// the deny-inbound default, and starts/stops the listeners if the data plane
-    /// is active. The key is served here, not by the generic `config_apply` path,
-    /// precisely so those side effects cannot be bypassed: `ssh_enabled` written
-    /// on its own leaves the node advertising SSH with nothing listening.
-    pub fn ssh_config_set(self: &Arc<Self>, value: &str) -> OpResult<Done> {
-        // Where there is no SSH server to start, turning it on would write
-        // `ssh_enabled = true` and open its port for a listener that never
-        // arrives. Rejected before anything is persisted, so the config and the
-        // firewall stay consistent with what the daemon can actually do.
-        // `off` still goes through, so a config carried over from another
-        // platform can be turned back off here.
-        if let Some(reason) = mesh_ssh_unavailable()
-            && settings::parse_bool(value, false).unwrap_or(false)
-        {
-            return op_err(format!("{reason}; nothing was changed"));
-        }
-        // The registry parses and writes the field; everything below is the side
-        // effects it deliberately does not do.
-        let app_config = save_global(GlobalKey::Ssh, value, false)?;
-        let enabled = app_config.ssh_enabled;
-        // Open/close the configured port at the packet layer.
-        self.registry.firewall.set_ssh_passthrough(
-            enabled,
-            app_config.ssh_port,
-            save_firewall_warn,
-        );
-        // Reflect immediately if the data plane is up (else activate() starts it).
-        #[cfg(feature = "desktop")]
-        if self.active.load(Ordering::SeqCst) {
-            if enabled {
-                self.start_ssh();
-            } else {
-                self.stop_ssh();
-            }
-        }
-        // Nudge: enabling the server does nothing until a peer is authorized. If
-        // no network or global rule has any `ssh_allow` entry yet, tell the user
-        // the next step.
-        let has_allow = !app_config.ssh_allow.is_empty()
-            || app_config.networks.iter().any(|n| !n.ssh_allow.is_empty());
-        // Only the desktop build appends the host-firewall warning below.
-        #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
-        let mut message = if enabled && !has_allow {
-            "mesh SSH on. No peer is authorized yet. Grant access with \
-             `ray firewall ssh allow <network> <peer>` (use `*` for all shared \
-             networks, and `*` for any peer)."
-                .to_string()
-        } else {
-            format!("mesh SSH {}", if enabled { "on" } else { "off" })
-        };
-        // A host firewall that allows "22/tcp" does not allow the port mesh SSH
-        // actually listens on, and the resulting failure looks like a network
-        // problem rather than a firewall one. Permit it on the mesh interface
-        // through UFW or ip6tables, or report the remaining host firewall block.
-        // Desktop-only: the embedded SSH server (and the port NAT it needs) is
-        // not part of the Android library, so there is nothing to warn about.
-        //
-        // The probe shells out, and this sync handler runs on an async worker,
-        // so hand the worker's other tasks off while it runs. A current-thread
-        // runtime cannot do that and has no other worker to starve.
-        #[cfg(feature = "desktop")]
-        if enabled
-            && let Some(warning) = {
-                let tun_name = self.registry.tun_name.load().as_str().to_owned();
-                let port = crate::forward::SSH_LISTEN_PORT;
-                let probe =
-                    move || crate::hostfw::ensure_inbound_tcp(&tun_name, port).warning(port);
-                match tokio::runtime::Handle::try_current() {
-                    Ok(handle)
-                        if handle.runtime_flavor()
-                            == tokio::runtime::RuntimeFlavor::MultiThread =>
-                    {
-                        tokio::task::block_in_place(probe)
-                    }
-                    _ => probe(),
-                }
-            }
-        {
-            tracing::warn!("{warning}");
-            message.push_str("\n\n");
-            message.push_str(&warning);
-        }
-        Ok(Done(message))
-    }
-
-    /// Change the port peers dial for mesh SSH without restarting its internal
-    /// listener. The packet rewrite and managed firewall rule change together.
-    pub fn ssh_port_config_set(self: &Arc<Self>, value: &str) -> OpResult<Done> {
-        let app_config = save_global(GlobalKey::SshPort, value, false)?;
-        self.registry.firewall.set_ssh_passthrough(
-            app_config.ssh_enabled,
-            app_config.ssh_port,
-            save_firewall_warn,
-        );
-        crate::forward::set_ssh_nat_port(app_config.ssh_port);
-        #[cfg(feature = "desktop")]
-        if self.active.load(Ordering::SeqCst) && app_config.ssh_enabled {
-            self.stop_ssh();
-            self.start_ssh();
-        }
-        #[cfg(all(target_os = "macos", feature = "desktop"))]
-        if self.active.load(Ordering::SeqCst)
-            && self.app_ssh_helper.load(Ordering::SeqCst)
-            && app_config.v4_bridge
-        {
-            self.stop_v4_bridge();
-            self.start_v4_bridge();
-        }
-        Ok(Done(format!(
-            "mesh SSH port set to {}. Connect with `ssh -p {} <user>@<host>.ray`.",
-            app_config.ssh_port, app_config.ssh_port
-        )))
     }
 
     /// Write the `pf-passthrough` setting and make the live pf anchor follow it.
@@ -735,8 +613,7 @@ impl Daemon {
     /// Write the `v4-bridge` setting and make the running bridge follow it.
     ///
     /// A plain config write would leave the listeners up until the next restart,
-    /// which is the `ssh` bug in a second place, so this key gets its own setter
-    /// for the same reason that one does.
+    /// so this key gets its own setter.
     pub(crate) fn v4_bridge_config_set(self: &Arc<Self>, value: &str) -> OpResult<Done> {
         let enabled = save_global(GlobalKey::V4Bridge, value, false)?.v4_bridge;
         // Reflect immediately if the data plane is up (else activate() starts it).
@@ -761,148 +638,6 @@ impl Daemon {
             }
         )))
     }
-
-    /// Add or remove a peer from a network's SSH allow list, or across all
-    /// shared networks when `network` is `*`. `peer` is `*` (any peer) or a
-    /// name/ip/short-id/identity resolved to a user identity. On allow, `users`
-    /// is the set of local accounts the peer may log in as (empty = any
-    /// non-root user; `"*"` = any incl. root) and **replaces** the peer's prior
-    /// users. On deny, the peer's rule is dropped (`users` ignored).
-    pub async fn firewall_ssh_allow(
-        &self,
-        network: &str,
-        peer: &str,
-        users: Vec<String>,
-        allow: bool,
-    ) -> OpResult<Done> {
-        let app_config = match config::load() {
-            Ok(c) => c,
-            Err(e) => {
-                return op_err(format!("failed to load config: {e}"));
-            }
-        };
-        let ssh_enabled = app_config.ssh_enabled;
-        let existing_rule = if network == "*" {
-            app_config.ssh_allow.iter().any(|rule| rule.peer == peer)
-        } else {
-            app_config.networks.iter().any(|net| {
-                net.name == network && net.ssh_allow.iter().any(|rule| rule.peer == peer)
-            })
-        };
-        // Resolve the peer to a stored allow-entry: `*` stays literal, otherwise
-        // resolve to the peer's **user identity** hex. Accepting a full
-        // `EndpointId` directly lets callers pre-authorize an identity before
-        // any network or peer join has completed.
-        let entry = if peer == "*" || existing_rule {
-            // Stored selectors stay recognizable while a peer is offline.
-            peer.to_string()
-        } else if network == "*" {
-            let resolved = match peer.parse::<EndpointId>() {
-                Ok(id) => Some(id),
-                Err(_) => self.registry.resolve_peer_flexible(peer).await,
-            };
-            match resolved {
-                Some(id) => self.registry.device_user_map.resolve(&id).to_string(),
-                None => return op_err(format!("could not resolve peer: {peer}")),
-            }
-        } else {
-            match self
-                .registry
-                .resolve_peer_in_network(network, peer)
-                .or_else(|| peer.parse::<EndpointId>().ok())
-            {
-                Some(id) => self.registry.device_user_map.resolve(&id).to_string(),
-                None => {
-                    return op_err(format!("could not resolve peer: {peer}"));
-                }
-            }
-        };
-        let saved_rule = if network == "*" {
-            let cfg = match config::update_settings(|cfg| {
-                apply_ssh_rule_list(&mut cfg.ssh_allow, &entry, users, allow);
-                Ok(())
-            }) {
-                Ok(cfg) => cfg,
-                Err(e) => return op_err(format!("failed to persist SSH settings: {e}")),
-            };
-            cfg.ssh_allow.into_iter().find(|r| r.peer == entry)
-        } else {
-            let net = match config::update_network(network, |net| {
-                apply_ssh_rule(net, &entry, users, allow)
-            }) {
-                Ok(Some(net)) => net,
-                Ok(None) => return op_err(format!("no such network: {network}")),
-                Err(e) => return op_err(format!("failed to persist network config: {e}")),
-            };
-            net.ssh_allow.into_iter().find(|r| r.peer == entry)
-        };
-        // Push the change to any live listener.
-        #[cfg(feature = "desktop")]
-        self.rebuild_ssh_authz();
-        let mut detail = if allow {
-            let as_users = match saved_rule.as_ref().map(|r| r.users.as_slice()) {
-                Some([]) | None => " as any non-root user".to_string(),
-                Some(u) if u.iter().any(|x| x == "*") => " as any user".to_string(),
-                Some(u) => format!(" as {}", u.join(",")),
-            };
-            format!("ssh allow {peer} on {network}{as_users}")
-        } else {
-            format!("ssh deny {peer} on {network}")
-        };
-        // Mirror of the `ssh on` nudge: a rule with the server off looks like it
-        // took effect, but the port still falls through to the host service (which
-        // asks for a password), so the failure doesn't point back here.
-        if allow && !ssh_enabled {
-            detail.push_str(
-                "\n\nmesh SSH is off, so this rule is not in effect yet. \
-                 Start the server with `ray firewall ssh on`.",
-            );
-        }
-        Ok(Done(detail))
-    }
-
-    /// Report the SSH server state + global and per-network allow lists.
-    pub(crate) fn firewall_ssh_show(&self) -> IpcMessage {
-        let (enabled, port, networks) = match config::load() {
-            Ok(c) => {
-                let mut networks = Vec::new();
-                if !c.ssh_allow.is_empty() {
-                    let allow = c
-                        .ssh_allow
-                        .into_iter()
-                        .map(|r| ray_proto::ipc::SshAllowView {
-                            peer: r.peer,
-                            users: r.users,
-                        })
-                        .collect();
-                    networks.push(("*".to_string(), allow));
-                }
-                networks.extend(
-                    c.networks
-                        .into_iter()
-                        .filter(|n| !n.ssh_allow.is_empty())
-                        .map(|n| {
-                            let allow = n
-                                .ssh_allow
-                                .into_iter()
-                                .map(|r| ray_proto::ipc::SshAllowView {
-                                    peer: r.peer,
-                                    users: r.users,
-                                })
-                                .collect();
-                            (n.name, allow)
-                        }),
-                );
-                (c.ssh_enabled, c.ssh_port, networks)
-            }
-            Err(error) => return ipc_err(format!("failed to load SSH settings: {error}")),
-        };
-        IpcMessage::FirewallSshState {
-            enabled,
-            port,
-            networks,
-        }
-    }
 }
 
 /// The confirmation line for a firewall key, rendered from the config
@@ -923,58 +658,6 @@ fn firewall_set_message(config: &firewall::FirewallConfig, key: FirewallKey) -> 
         FirewallKey::DefaultIn => format!("inbound default set to {}", config.default_inbound),
         FirewallKey::DefaultOut => format!("outbound default set to {}", config.default_outbound),
     }
-}
-
-/// Why this node cannot run mesh SSH, or `None` when it can. A build without
-/// `desktop` (Android, iOS) has no embedded server.
-fn mesh_ssh_unavailable() -> Option<&'static str> {
-    if cfg!(feature = "desktop") {
-        None
-    } else {
-        Some("mesh SSH is not available on this device")
-    }
-}
-
-/// Normalize an SSH allow rule's user list: a `*` (any user incl. root) collapses
-/// the whole list to just `*`; otherwise sort + dedupe. An empty list is left
-/// empty, meaning "any non-root user" (the secure default).
-fn normalize_ssh_users(mut users: Vec<String>) -> Vec<String> {
-    if users.iter().any(|u| u == "*") {
-        return vec!["*".to_string()];
-    }
-    users.sort();
-    users.dedup();
-    users
-}
-
-fn apply_ssh_rule_list(
-    rules: &mut Vec<config::SshRule>,
-    peer: &str,
-    users: Vec<String>,
-    allow: bool,
-) {
-    if allow {
-        let users = normalize_ssh_users(users);
-        match rules.iter_mut().find(|rule| rule.peer == peer) {
-            Some(rule) => rule.users = users,
-            None => rules.push(config::SshRule {
-                peer: peer.into(),
-                users,
-            }),
-        }
-    } else {
-        rules.retain(|rule| rule.peer != peer);
-    }
-}
-
-fn apply_ssh_rule(
-    net: &mut config::NetworkConfig,
-    peer: &str,
-    users: Vec<String>,
-    allow: bool,
-) -> Result<()> {
-    apply_ssh_rule_list(&mut net.ssh_allow, peer, users, allow);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1046,145 +729,6 @@ mod firewall_message_tests {
             let msg = firewall_set_message(&fw, key);
             assert!(!msg.contains("Restart"), "{key}: {msg}");
         }
-    }
-}
-
-#[cfg(test)]
-mod ssh_user_tests {
-
-    use super::*;
-
-    fn v(users: &[&str]) -> Vec<String> {
-        users.iter().map(|s| s.to_string()).collect()
-    }
-
-    /// `*` means "any user, root included", so it must collapse the list
-    /// rather than sit alongside named users: leaving both would let a later
-    /// reader match on a name and miss that everything is already allowed.
-    #[test]
-    fn wildcard_collapses_the_list() {
-        assert_eq!(normalize_ssh_users(v(&["alice", "*", "bob"])), v(&["*"]));
-        assert_eq!(normalize_ssh_users(v(&["*"])), v(&["*"]));
-        assert_eq!(normalize_ssh_users(v(&["*", "*"])), v(&["*"]));
-    }
-
-    /// An empty list is the secure default (any non-root user) and must not
-    /// silently become a wildcard.
-    #[test]
-    fn empty_list_stays_empty() {
-        assert!(normalize_ssh_users(Vec::new()).is_empty());
-    }
-
-    /// Sorted and deduped, so the same allow-list written in any order
-    /// produces the same stored rule.
-    #[test]
-    fn named_users_are_sorted_and_deduped() {
-        assert_eq!(
-            normalize_ssh_users(v(&["carol", "alice", "bob", "alice"])),
-            v(&["alice", "bob", "carol"]),
-        );
-    }
-
-    /// `ssh on` must fail where there is no listener to start, so it never
-    /// seeds a passthrough for nothing.
-    #[test]
-    fn mesh_ssh_is_unavailable_where_no_listener_can_start() {
-        let expected = !cfg!(feature = "desktop");
-        assert_eq!(mesh_ssh_unavailable().is_some(), expected);
-    }
-
-    /// A name that merely contains an asterisk is not the wildcard.
-    #[test]
-    fn only_a_bare_asterisk_is_the_wildcard() {
-        let got = normalize_ssh_users(v(&["ro*t", "alice"]));
-        assert_eq!(got, v(&["alice", "ro*t"]));
-    }
-}
-
-#[cfg(all(test, windows, feature = "desktop"))]
-mod windows_ssh_config_tests {
-    use std::ffi::OsString;
-    use std::fs;
-    use std::path::Path;
-    use std::slice;
-
-    use tokio::time::timeout;
-
-    use super::*;
-
-    struct ConfigEnvironment {
-        previous: Option<OsString>,
-    }
-
-    impl ConfigEnvironment {
-        fn set(directory: &Path) -> Self {
-            let previous = std::env::var_os("RAYFISH_CONFIG_DIR");
-            // SAFETY: Windows environment updates are thread-safe. The shared
-            // test lock serializes config fixtures, and no daemon is running yet.
-            unsafe {
-                std::env::set_var("RAYFISH_CONFIG_DIR", directory);
-            }
-            Self { previous }
-        }
-    }
-
-    impl Drop for ConfigEnvironment {
-        fn drop(&mut self) {
-            // SAFETY: The daemon has shut down before this guard is released,
-            // and the shared fixture lock is still held.
-            unsafe {
-                match &self.previous {
-                    Some(previous) => std::env::set_var("RAYFISH_CONFIG_DIR", previous),
-                    None => std::env::remove_var("RAYFISH_CONFIG_DIR"),
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
-    async fn windows_ssh_config_dispatch_enables_and_disables() -> Result<()> {
-        // The lock coordinates the temporary process-wide config override; it
-        // protects no daemon I/O and is never acquired by its background tasks.
-        let _lock = config::CONFIG_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let directory = tempfile::tempdir()?;
-        let _environment = ConfigEnvironment::set(directory.path());
-        anyhow::ensure!(
-            config::config_dir_for_read()? == directory.path(),
-            "The daemon fixture must use its temporary config."
-        );
-        let daemon = timeout(Duration::from_secs(30), build_headless(false)).await??;
-        let result = async {
-            // Stay on standby: this tests real request dispatch and persistence
-            // without starting a host listener or changing Windows networking.
-            anyhow::ensure!(!daemon.active.load(Ordering::SeqCst), "The daemon fixture must start on standby.");
-            for (value, enabled) in [("on", true), ("on", true), ("off", false)] {
-                let response = daemon.handle_authorized_request(
-                    IpcMessage::ConfigSet { key: NodeKey::Global(GlobalKey::Ssh), value: value.into(), replace: false },
-                    None,
-                    Vec::new(),
-                ).await;
-                anyhow::ensure!(matches!(response, IpcMessage::Ok { .. }), "The Windows daemon rejected SSH {value}: {response:?}");
-                anyhow::ensure!(config::load()?.ssh_enabled == enabled, "SSH {value} did not persist its setting.");
-                let state = daemon.handle_authorized_request(IpcMessage::FirewallSshShow, None, Vec::new()).await;
-                anyhow::ensure!(matches!(state, IpcMessage::FirewallSshState { enabled: actual, .. } if actual == enabled), "SSH status does not reflect the settings request.");
-                let managed = |rules: &[firewall::FirewallRule]| rules.iter().filter(|rule| rule.origin == firewall::RuleOrigin::Ssh).count();
-                anyhow::ensure!(managed(&daemon.registry.firewall.get_config().rules) == usize::from(enabled), "SSH {value} did not update its live passthrough rule.");
-                anyhow::ensure!(managed(&firewall::load_firewall()?.rules) == usize::from(enabled), "SSH {value} did not persist its passthrough rule.");
-                anyhow::ensure!(daemon.ssh_token.lock().unwrap_or_else(|error| error.into_inner()).is_none(), "Standby SSH settings must not start a listener.");
-            }
-            let path = directory.path().join("settings.toml");
-            let settings = fs::read(&path)?;
-            fs::write(&path, "ssh_enabled = [")?;
-            let state = daemon.handle_authorized_request(IpcMessage::FirewallSshShow, None, Vec::new()).await;
-            fs::write(&path, settings)?;
-            anyhow::ensure!(matches!(state, IpcMessage::Error { message } if message.contains("failed to load SSH settings")), "An unreadable SSH configuration must not look like disabled SSH with no grants.");
-            Ok::<_, anyhow::Error>(())
-        }.await;
-        daemon.shutdown_and_close().await;
-        result
     }
 }
 

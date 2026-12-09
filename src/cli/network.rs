@@ -156,7 +156,7 @@ pub(crate) async fn ipc_nuke(name: &str, force: bool) -> Result<()> {
 ///
 /// Membership follows the user identity, so naming a paired phone removes the
 /// laptop it is paired to as well. That is deliberate (access cannot be taken
-/// away one device at a time when the firewall and `ssh` resolve a device to
+/// away one device at a time when the firewall resolves a device to
 /// its user), but the command line does not say it: one name goes in and three
 /// rows can go. So the daemon answers an unconfirmed kick that would take more
 /// than one row with the set instead of taking it, and this prints that set and

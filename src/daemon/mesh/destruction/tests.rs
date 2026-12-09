@@ -280,9 +280,9 @@ async fn rename_restarts_a_live_network_under_its_new_name() {
 }
 
 /// What restarting a network does not rebuild moves to its new name: the exit
-/// policy a gateway forwards by, a full tunnel's exit selection, the SSH
-/// allow-lists, the peers pruned from the network, and its invite ledger, so an
-/// invite handed out before the rename is still redeemed after it.
+/// policy a gateway forwards by, a full tunnel's exit selection, the peers
+/// pruned from the network, and its invite ledger, so an invite handed out
+/// before the rename is still redeemed after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::await_holding_lock)]
 async fn rename_moves_live_state_filed_under_the_name() {
@@ -295,10 +295,6 @@ async fn rename_moves_live_state_filed_under_the_name() {
     let user = SecretKey::generate().public();
     config::update_network("home", |net| {
         net.exit_allow = vec!["*".to_string()];
-        net.ssh_allow = vec![config::SshRule {
-            peer: "*".to_string(),
-            users: Vec::new(),
-        }];
         Ok(())
     })
     .unwrap()
@@ -311,8 +307,6 @@ async fn rename_moves_live_state_filed_under_the_name() {
             .expect("exit state reloads from the config just written")
             .is_none()
     );
-    #[cfg(feature = "desktop")]
-    daemon.rebuild_ssh_authz();
     daemon
         .registry
         .exit_client
@@ -351,12 +345,6 @@ async fn rename_moves_live_state_filed_under_the_name() {
             .map(|s| s.network.clone()),
         Some("lab".into())
     );
-    #[cfg(feature = "desktop")]
-    {
-        let authz = daemon.ssh_authz.load();
-        assert!(authz.contains_key("lab"));
-        assert!(!authz.contains_key("home"));
-    }
     assert!(
         daemon
             .registry

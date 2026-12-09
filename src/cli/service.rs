@@ -1,7 +1,7 @@
 //! CLI service-management handlers: up, install, start/stop/restart, operator.
 
 use crate::*;
-use ipc::{GlobalKey, NodeKey};
+use ipc::NodeKey;
 use rayfish::config::AppConfig;
 use rayfish::config::settings::{apply_firewall, apply_global};
 use rayfish::firewall::FirewallConfig;
@@ -125,26 +125,7 @@ pub(crate) fn ensure_service_installed() -> Result<()> {
 /// to bring the TUN up, configure DNS, and reconnect networks. Only when no
 /// daemon is reachable do we fall back to installing/starting the system
 /// service, which requires root.
-pub(crate) async fn cmd_up(
-    hostname: Option<String>,
-    enable_ssh: bool,
-    mut settings: Vec<UpSetting>,
-) -> Result<()> {
-    if enable_ssh {
-        anyhow::ensure!(
-            !settings
-                .iter()
-                .any(|s| s.key == NodeKey::Global(GlobalKey::Ssh)),
-            "use either --enable-ssh or --set ssh, not both"
-        );
-        settings.insert(
-            0,
-            UpSetting {
-                key: NodeKey::Global(GlobalKey::Ssh),
-                value: "on".to_owned(),
-            },
-        );
-    }
+pub(crate) async fn cmd_up(hostname: Option<String>, settings: Vec<UpSetting>) -> Result<()> {
     #[cfg(windows)]
     let mut operator_claim = WindowsOperatorClaim::begin()?;
     if let Ok(mut stream) = ipc::connect().await {
@@ -664,19 +645,6 @@ mod up_setting_tests {
             let setting: UpSetting = assignment.parse().unwrap();
             assert_eq!(setting.key.name(), assignment.split('=').next().unwrap());
             assert_eq!(setting.value, expected);
-        }
-    }
-
-    #[tokio::test]
-    async fn enable_ssh_conflict_is_rejected_before_any_ipc() {
-        for assignment in ["ssh=on", "ssh=off"] {
-            let error = cmd_up(None, true, vec![assignment.parse().unwrap()])
-                .await
-                .unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                "use either --enable-ssh or --set ssh, not both"
-            );
         }
     }
 }

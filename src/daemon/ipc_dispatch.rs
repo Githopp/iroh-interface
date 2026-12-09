@@ -20,7 +20,6 @@ impl Daemon {
                 | IpcMessage::FirewallTest { .. }
                 | IpcMessage::FirewallSuggestions { .. }
                 | IpcMessage::FirewallPending { .. }
-                | IpcMessage::FirewallSshShow
                 | IpcMessage::ExitNodeStatus { .. }
                 | IpcMessage::V4BridgeShow
                 | IpcMessage::ListFiles
@@ -250,16 +249,15 @@ impl Daemon {
 
     /// Apply one settings key and persist it. Serves `ray config set|unset` and
     /// every single-value command that used to carry its own IPC variant
-    /// (`ray mdns`, `ray firewall on|off|reject|default`, `ray firewall ssh
-    /// on|off`, `ray files download-dir|download-user`).
+    /// (`ray mdns`, `ray firewall on|off|reject|default`,
+    /// `ray files download-dir|download-user`).
     ///
     /// Dispatch is on the key's store, because the two a [`NodeKey`] can name
     /// are not interchangeable: a firewall key writes the live `ArcSwap` the
     /// packet path reads (a load/mutate/save there would silently turn `ray
-    /// firewall off` into "restart required"), and `ssh` carries listener +
-    /// passthrough side effects. Only a plain global key takes the
-    /// load/mutate/save below. A per-network key cannot reach here: `ConfigSet`
-    /// carries a `NodeKey`, which has no variant for one.
+    /// firewall off` into "restart required"). Only a plain global key takes
+    /// the load/mutate/save below. A per-network key cannot reach here:
+    /// `ConfigSet` carries a `NodeKey`, which has no variant for one.
     async fn config_apply(
         self: &Arc<Self>,
         key: NodeKey,
@@ -294,9 +292,6 @@ impl Daemon {
             NodeKey::Firewall(k) => return self.registry.firewall_config_set(k, value),
             NodeKey::Global(GlobalKey::Dns) => return self.dns_config_set(value).await,
             NodeKey::Global(GlobalKey::Mdns) => return self.mdns_config_set(value).await,
-            // Not a plain config write: see `Daemon::ssh_config_set`.
-            NodeKey::Global(GlobalKey::Ssh) => return self.ssh_config_set(value),
-            NodeKey::Global(GlobalKey::SshPort) => return self.ssh_port_config_set(value),
             // Likewise: the bridge's listeners follow the setting live.
             NodeKey::Global(GlobalKey::V4Bridge) => return self.v4_bridge_config_set(value),
             // Likewise: the pf anchor follows the setting live, and on this key
@@ -305,10 +300,10 @@ impl Daemon {
                 return self.pf_passthrough_config_set(value);
             }
             // Spelled out rather than caught by `_`, so a new global key cannot
-            // land here by default. Falling through silently is precisely the
-            // `ssh` bug: a key whose write needs a live side effect, getting
-            // none, with nothing to notice it. Adding a variant breaks this
-            // match and forces the choice.
+            // land here by default. Falling through silently is precisely a
+            // key whose write needs a live side effect getting none, with
+            // nothing to notice it. Adding a variant breaks this match and
+            // forces the choice.
             NodeKey::Global(
                 k @ (GlobalKey::Relay
                 | GlobalKey::DiscoveryDns
@@ -540,13 +535,7 @@ impl Daemon {
             }
             IpcMessage::Leave { name } => reply(self.leave_network(&name).await),
             IpcMessage::RenameNetwork { network, new_name } => {
-                let resp = self.registry.rename_network(&network, &new_name).await;
-                // The live SSH allow-lists are filed under the network's name.
-                #[cfg(feature = "desktop")]
-                if matches!(resp, IpcMessage::Ok { .. }) {
-                    self.rebuild_ssh_authz();
-                }
-                resp
+                self.registry.rename_network(&network, &new_name).await
             }
             IpcMessage::Nuke { name, force } => self.registry.nuke_network(&name, force).await,
             IpcMessage::Kick {
@@ -621,13 +610,6 @@ impl Daemon {
             } => self
                 .registry
                 .firewall_resolve_suggestions(&network, &accept, &deny),
-            IpcMessage::FirewallSshAllow {
-                network,
-                peer,
-                users,
-                allow,
-            } => reply(self.firewall_ssh_allow(&network, &peer, users, allow).await),
-            IpcMessage::FirewallSshShow => self.firewall_ssh_show(),
             IpcMessage::ExitNodeAllow {
                 network,
                 peer,

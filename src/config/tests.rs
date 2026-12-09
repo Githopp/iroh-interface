@@ -655,18 +655,6 @@ fn settings_inbound_and_blocked_roundtrip() {
 }
 
 #[test]
-fn ssh_port_defaults_to_22_and_persists() {
-    let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(load_in(tmp.path()).unwrap().ssh_port, 22);
-    let cfg = AppConfig {
-        ssh_port: 2222,
-        ..Default::default()
-    };
-    save_settings_in(tmp.path(), &cfg).unwrap();
-    assert_eq!(load_in(tmp.path()).unwrap().ssh_port, 2222);
-}
-
-#[test]
 fn v4_bridge_defaults_on_and_preserves_explicit_off() {
     let tmp = tempfile::tempdir().expect("create config directory");
     assert!(load_in(tmp.path()).expect("load fresh settings").v4_bridge);
@@ -1544,7 +1532,36 @@ fn settings_file_leaves_the_networks_to_their_own_files() {
     let text = settings_toml(&config).expect("serialize settings");
     let parsed: AppConfig = toml::from_str(&text).expect("parse settings");
     assert!(parsed.networks.is_empty());
-    assert_eq!(parsed.ssh_port, config.ssh_port);
+    assert_eq!(parsed.v4_bridge, config.v4_bridge);
+}
+
+/// A `settings.toml` written by a build that still had the embedded mesh SSH
+/// server keeps loading: neither `AppConfig` nor `NetworkConfig` has
+/// `deny_unknown_fields`, so the removed `ssh_enabled` / `ssh_port` globals and
+/// the per-network `ssh_allow` entries are ignored rather than failing the whole
+/// file.
+#[test]
+fn config_with_removed_mesh_ssh_keys_still_loads() {
+    let text = format!(
+        "\
+mdns_enabled = false
+ssh_enabled = true
+ssh_port = 22
+
+[[networks]]
+name = \"home\"
+
+[[networks.ssh_allow]]
+peer = \"{}\"
+users = [\"deploy\"]
+",
+        test_id(33)
+    );
+    let cfg: AppConfig = toml::from_str(&text).expect("legacy settings.toml must keep loading");
+    // The neighbouring known keys still apply; the unknown ones are dropped.
+    assert!(!cfg.mdns_enabled);
+    assert_eq!(cfg.networks.len(), 1);
+    assert_eq!(cfg.networks[0].name, "home");
 }
 
 #[test]

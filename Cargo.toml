@@ -29,28 +29,22 @@ codegen-units = 1
 [[bin]]
 name = "ray"
 path = "src/main.rs"
-# The `ray` CLI/daemon binary drives the TUN device and the embedded SSH server,
-# both of which only the `desktop` feature pulls in. A `--no-default-features`
-# build (a library-only consumer) then compiles just the library and skips this
-# target instead of failing on desktop-only code.
+# The `ray` CLI/daemon binary drives the TUN device, which only the `desktop`
+# feature pulls in. A `--no-default-features` build (a library-only consumer)
+# then compiles just the library and skips this target instead of failing on
+# desktop-only code.
 required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-# Desktop-only surface: the TUN-backed daemon binary and the embedded mesh SSH
-# server (russh/pty-process/uzers). A `--no-default-features` build reuses only
-# the mesh/forward core.
-desktop = [
-    "dep:russh",
-    "dep:pty-process",
-    "dep:uzers",
-    "dep:base64",
-]
+# Desktop-only surface: the TUN-backed daemon binary and the per-platform pieces
+# it needs (the passwd lookup behind the root check). A `--no-default-features`
+# build reuses only the mesh/forward core.
+desktop = ["dep:uzers"]
 tor = ["dep:iroh-tor-transport"]
 
 [dependencies]
 ray-proto = { path = "ray-proto", version = "0.1.22" }
-base64 = { version = "0.23", optional = true }
 anyhow = "1"
 thiserror = "2"
 hickory-resolver = { version = "0.26.1", features = ["https-ring", "webpki-roots"] }
@@ -103,12 +97,8 @@ qr2term = "0.3.3"
 bs58 = "0.5.1"
 async-trait = "0.1"
 bytesize = "2.4.0"
-# Embedded mesh SSH server (`ray firewall ssh on`): pure-Rust async SSH on tokio.
-# Use the `ring` crypto backend (already in the tree via iroh) instead of the
-# default `aws-lc-rs`, whose C build breaks cross-compilation (`just cross`).
-russh = { version = "0.64.1", default-features = false, features = ["ring", "flate2"], optional = true }
-# Build the mesh SSH listener socket with SO_REUSEADDR/SO_REUSEPORT so binding
-# a specific mesh IP's port 22 coexists with a host sshd on 0.0.0.0:22.
+# Build a listener socket with SO_REUSEADDR/SO_REUSEPORT so binding a specific
+# mesh IP's port coexists with a host service on the wildcard address.
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
@@ -130,8 +120,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 inotify = { version = "0.11", default-features = false, features = ["stream"] }
 
 [target.'cfg(unix)'.dependencies]
-# PTY allocation + passwd lookup are Unix-only SSH shell dependencies.
-pty-process = { version = "0.5", features = ["async"], optional = true }
+# The daemon's root check asks for the effective uid (see `cli::startup`).
 uzers = { version = "0.12", optional = true }
 
 [patch.crates-io]

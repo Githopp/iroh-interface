@@ -145,9 +145,6 @@ pub(crate) enum Command {
         /// when create/join don't specify one; doesn't rename existing networks
         #[arg(long)]
         hostname: Option<String>,
-        /// Enable and persist mesh SSH when bringing the node up
-        #[arg(long)]
-        enable_ssh: bool,
         /// Persist a setting after startup (repeatable; a bare key means on)
         #[arg(
             long = "set",
@@ -375,14 +372,6 @@ pub(crate) enum Command {
     Firewall {
         #[command(subcommand)]
         action: FirewallAction,
-        /// Emit machine-readable JSON instead of styled text
-        #[arg(long, global = true)]
-        json: bool,
-    },
-    /// Manage the embedded mesh SSH server and access rules
-    Ssh {
-        #[command(subcommand)]
-        action: SshAction,
         /// Emit machine-readable JSON instead of styled text
         #[arg(long, global = true)]
         json: bool,
@@ -935,64 +924,6 @@ pub(crate) enum FirewallAction {
         /// `on` or `off` (omit to show current)
         #[arg(add = complete::words(&ON_OFF))]
         state: Option<String>,
-    },
-    /// Embedded mesh SSH server: SSH in by mesh identity
-    ///
-    /// Tailscale-style, with no SSH keys. `ssh on` starts the server;
-    /// `ssh allow <net> <peer>` authorizes a peer to log in. Connect with a
-    /// stock client: `ssh user@host.ray` (or `ssh -p <port>` after setting
-    /// `ray config set ssh-port <port>` on the server).
-    Ssh {
-        #[command(subcommand)]
-        action: SshAction,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum SshAction {
-    /// Start the mesh SSH server on this node
-    ///
-    /// Listens on the configured mesh SSH port (22 by default).
-    On,
-    /// Stop the mesh SSH server
-    ///
-    /// Removes the configured port's passthrough.
-    Off,
-    /// Authorize a peer to SSH into this node
-    ///
-    /// Per network, or across all shared networks when `network` is `*`. `peer`
-    /// is a hostname, mesh IP, short id, full identity, or `*` (any peer).
-    #[command(visible_alias = "ok")]
-    Allow {
-        /// Network name, or `*` for all shared networks
-        #[arg(add = complete::networks_or_any())]
-        network: String,
-        /// Peer (hostname / mesh IP / short id / identity) or `*`
-        #[arg(add = complete::peers_or_any())]
-        peer: String,
-        /// Local accounts this peer may log in as (comma-separated). Omit for
-        /// any unprivileged account; pass `*` for any account including administrators.
-        #[arg(long = "user", short = 'u', value_delimiter = ',')]
-        user: Vec<String>,
-    },
-    /// Revoke a peer's SSH authorization
-    ///
-    /// Pass `*` as `network` to remove an all-networks rule.
-    #[command(visible_aliases = ["rm", "del"])]
-    Deny {
-        /// Network name, or `*` for all shared networks
-        #[arg(add = complete::networks_or_any())]
-        network: String,
-        /// Peer (hostname / mesh IP / short id / identity) or `*`
-        #[arg(add = complete::peers_or_any())]
-        peer: String,
-    },
-    /// Show the server state and allow lists
-    #[command(visible_aliases = ["ls", "list"])]
-    Show {
-        /// Optional network to filter to (`*` for all-networks rules)
-        #[arg(add = complete::networks_or_any())]
-        network: Option<String>,
     },
 }
 

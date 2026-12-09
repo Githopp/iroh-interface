@@ -1,18 +1,9 @@
 //! Detection of host-firewall rules that would silently swallow mesh traffic.
 //!
-//! The mesh SSH server cannot bind `<mesh-ip>:22` while a host sshd holds
-//! `0.0.0.0:22`, so it binds [`SSH_LISTEN_PORT`] and the forwarding path
-//! rewrites the port (see `crate::ssh`). The kernel therefore sees inbound mesh
-//! SSH as a connection to that port, not to 22, and an operator who allowed
-//! "22/tcp" in ufw or firewalld has not allowed it. With a default-DROP INPUT
-//! policy the SYN dies in the host firewall: our listener is up, the mesh
-//! firewall permits the flow, ICMP still works, and `ssh` just hangs.
-//!
-//! Enabling mesh SSH adds an interface-scoped TCP allow rule through active UFW,
-//! or ip6tables when no firewall manager is active. Other firewall managers get
-//! a warning and a suggested command. UFW rules persist across restarts; raw
-//! rules are restored on startup when needed. Disabling SSH stops the listener
-//! without deleting any host firewall rules.
+//! A host firewall that default-denies inbound drops a connection to a port the
+//! operator never explicitly allowed, which looks like a dead mesh rather than a
+//! firewall rule: the mesh firewall permits the flow, ICMP still works, and the
+//! service simply never answers.
 //!
 //! Detection is deliberately conservative. A verdict of [`Verdict::WouldBlock`]
 //! requires positive evidence of a default-deny inbound policy *and* the
@@ -52,10 +43,10 @@ pub enum Manager {
 }
 
 impl Manager {
-    /// The command that opens `port` for inbound TCP on `tun` only. Mesh SSH
-    /// binds the overlay's IPv6 address, so `ip6tables` is the only raw ruleset
-    /// that can drop the connection. ufw and firewalld apply to both families
-    /// from one command and so name neither.
+    /// The command that opens `port` for inbound TCP on `tun` only. The mesh
+    /// overlay is IPv6-only, so `ip6tables` is the only raw ruleset that can
+    /// drop the connection. ufw and firewalld apply to both families from one
+    /// command and so name neither.
     /// Only the Linux detector builds a fix; elsewhere nothing constructs a
     /// `WouldBlock`, and this module's tests are Linux-only too (they parse
     /// `iptables`/`ufw` output), so off Linux nothing calls this at all.
@@ -81,9 +72,8 @@ impl Verdict {
     pub fn warning(&self, port: u16) -> Option<String> {
         match self {
             Verdict::WouldBlock { manager, fix } => Some(format!(
-                "{} is blocking inbound TCP port {port} on the mesh interface, which is where \
-                 mesh SSH actually listens (mesh `:22` is mapped to {port} internally, so an \
-                 \"allow 22\" rule does not cover it). Connections will hang until you run:\n  {fix}",
+                "{} is blocking inbound TCP port {port} on the mesh interface. Connections \
+                 will hang until you run:\n  {fix}",
                 <&str>::from(manager),
             )),
             _ => None,
@@ -93,15 +83,14 @@ impl Verdict {
 
 /// Whether the host firewall would drop inbound TCP to `port` arriving on `tun`.
 ///
-/// `v6` selects the family the mesh SSH server listens on. The two rulesets are
-/// independent, and reading the wrong one is worse than reading none: an
-/// IPv6-only data plane behind a permissive `iptables` and a default-DROP
-/// `ip6tables` is exactly the silent hang this module exists to catch, and it
-/// would report [`Verdict::Clear`].
+/// The two rulesets are independent, and reading the wrong one is worse than
+/// reading none: an IPv6-only data plane behind a permissive `iptables` and a
+/// default-DROP `ip6tables` is exactly the silent hang this module exists to
+/// catch, and it would report [`Verdict::Clear`].
 ///
 /// Runs the firewall CLIs read-only. Linux-only in substance: macOS ships pf
-/// disabled by default and BSD hosts do not run the mesh SSH NAT, so elsewhere
-/// this reports [`Verdict::Unknown`] rather than guessing.
+/// disabled by default, so elsewhere this reports [`Verdict::Unknown`] rather
+/// than guessing.
 #[cfg(target_os = "linux")]
 pub fn check_inbound_tcp(tun: &str, port: u16) -> Verdict {
     check_inbound_tcp_with(tun, port, &mut run)
@@ -124,8 +113,7 @@ fn check_inbound_tcp_with(
     // on an iptables-nft host `ip6tables -S` shows only its own (often empty,
     // ACCEPT) table, while a native `inet filter` with `policy drop` sits beside
     // it and drops the connection all the same. Stopping at the first answer
-    // reported that host clear, including right after `ensure_inbound_tcp` added
-    // an ip6tables rule that could not help.
+    // reported that host clear.
     let ip6 = run(&["ip6tables", "-S"]).and_then(|rules| iptables_blocks_port(&rules, tun, port));
     // `nft list ruleset` prints every family at once; the `inet` tables both
     // distros and we generate cover v4 and v6 together. Tables the ip6tables
@@ -170,83 +158,6 @@ fn native_v6_tables(ruleset: &str, skip_iptables_nft: bool) -> String {
 #[cfg(not(target_os = "linux"))]
 pub fn check_inbound_tcp(_tun: &str, _port: u16) -> Verdict {
     Verdict::Unknown
-}
-
-/// Allow mesh SSH through active UFW or unmanaged ip6tables, then verify it.
-/// Other managers are read-only. Existing rules are never removed or replaced.
-pub fn ensure_inbound_tcp(tun: &str, port: u16) -> Verdict {
-    #[cfg(target_os = "linux")]
-    {
-        ensure_inbound_tcp_with(tun, port, &mut run)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        check_inbound_tcp(tun, port)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn ensure_inbound_tcp_with(
-    tun: &str,
-    port: u16,
-    run: &mut impl FnMut(&[&str]) -> Option<String>,
-) -> Verdict {
-    let before = check_inbound_tcp_with(tun, port, run);
-    let Verdict::WouldBlock { manager, .. } = &before else {
-        return before;
-    };
-    let port_arg = port.to_string();
-    let installed = match manager {
-        Manager::Ufw => run(&[
-            "ufw", "allow", "in", "on", tun, "to", "any", "port", &port_arg, "proto", "tcp",
-        ])
-        .is_some(),
-        Manager::Iptables => {
-            let mut args = [
-                "ip6tables",
-                "-w",
-                "5",
-                "-C",
-                "INPUT",
-                "-i",
-                tun,
-                "-p",
-                "tcp",
-                "--dport",
-                &port_arg,
-                "-j",
-                "ACCEPT",
-            ];
-            if run(&args).is_some() {
-                true
-            } else {
-                args[3] = "-I";
-                run(&args).is_some()
-            }
-        }
-        _ => return before,
-    };
-    if !installed {
-        tracing::warn!(
-            manager = <&str>::from(manager),
-            "could not add the mesh SSH firewall rule"
-        );
-        return before;
-    }
-    match check_inbound_tcp_with(tun, port, run) {
-        Verdict::Clear => {
-            tracing::info!(
-                manager = <&str>::from(manager),
-                interface = tun,
-                port,
-                "allowed mesh SSH through the host firewall"
-            );
-            Verdict::Clear
-        }
-        // Keep the actionable warning if the write could not be verified.
-        Verdict::Unknown => before,
-        blocked => blocked,
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -365,12 +276,8 @@ mod tests {
     struct TestFirewall {
         ufw_status: Option<&'static str>,
         firewalld_active: bool,
-        raw_rule_exists: bool,
         rules: Option<&'static str>,
         nft: Option<&'static str>,
-        after_write: Option<&'static str>,
-        fail_write: bool,
-        writes: usize,
     }
 
     impl TestFirewall {
@@ -378,12 +285,8 @@ mod tests {
             Self {
                 ufw_status: Some("Status: active"),
                 firewalld_active: false,
-                raw_rule_exists: false,
                 rules: Some(BLOCKED_TEST_RULES),
                 nft: None,
-                after_write: Some(ALLOWED_TEST_RULES),
-                fail_write: false,
-                writes: 0,
             }
         }
 
@@ -393,144 +296,9 @@ mod tests {
                 ["firewall-cmd", "--state"] => self.firewalld_active.then(|| "running".into()),
                 ["nft", "list", "ruleset"] => self.nft.map(str::to_owned),
                 ["ip6tables", "-S"] => self.rules.map(str::to_owned),
-                ["ip6tables", "-w", "5", "-C", ..] => {
-                    assert_eq!(args, Self::raw_args("-C"));
-                    if self.raw_rule_exists {
-                        self.rules = self.after_write;
-                        Some(String::new())
-                    } else {
-                        None
-                    }
-                }
-                _ => {
-                    if self.ufw_status == Some("Status: active") {
-                        assert_eq!(
-                            args,
-                            [
-                                "ufw",
-                                "allow",
-                                "in",
-                                "on",
-                                "mesh-test",
-                                "to",
-                                "any",
-                                "port",
-                                "4242",
-                                "proto",
-                                "tcp"
-                            ]
-                        );
-                    } else {
-                        assert_eq!(args, Self::raw_args("-I"));
-                    }
-                    self.writes += 1;
-                    if self.fail_write {
-                        return None;
-                    }
-                    self.rules = self.after_write;
-                    Some("Rule added".into())
-                }
+                _ => None,
             }
         }
-
-        fn ensure(&mut self) -> Verdict {
-            ensure_inbound_tcp_with("mesh-test", 4242, &mut |args| self.run(args))
-        }
-
-        fn raw_args(action: &str) -> [&str; 13] {
-            [
-                "ip6tables",
-                "-w",
-                "5",
-                action,
-                "INPUT",
-                "-i",
-                "mesh-test",
-                "-p",
-                "tcp",
-                "--dport",
-                "4242",
-                "-j",
-                "ACCEPT",
-            ]
-        }
-    }
-
-    #[test]
-    fn blocked_ufw_gets_one_interface_scoped_rule() {
-        let mut firewall = TestFirewall::blocked();
-        assert_eq!(firewall.ensure(), Verdict::Clear);
-        assert_eq!(firewall.writes, 1);
-        assert_eq!(firewall.ensure(), Verdict::Clear);
-        assert_eq!(
-            firewall.writes, 1,
-            "repeated enable must not add another rule"
-        );
-    }
-
-    #[test]
-    fn ufw_failures_keep_the_manual_fix_warning() {
-        let mut failed = TestFirewall::blocked();
-        failed.fail_write = true;
-        let mut still_blocked = TestFirewall::blocked();
-        still_blocked.after_write = Some(BLOCKED_TEST_RULES);
-        let mut unreadable = TestFirewall::blocked();
-        unreadable.after_write = None;
-        for mut firewall in [failed, still_blocked, unreadable] {
-            assert_eq!(
-                firewall.ensure(),
-                verdict(true, Manager::Ufw, "mesh-test", 4242)
-            );
-            assert_eq!(firewall.writes, 1);
-        }
-    }
-
-    #[test]
-    fn clear_unknown_and_other_managed_firewalls_are_not_modified() {
-        let mut clear = TestFirewall::blocked();
-        clear.rules = Some(ALLOWED_TEST_RULES);
-        let mut unknown = TestFirewall::blocked();
-        unknown.rules = None;
-        let mut firewalld = TestFirewall::blocked();
-        firewalld.ufw_status = None;
-        firewalld.firewalld_active = true;
-        for mut firewall in [clear, unknown, firewalld] {
-            firewall.ensure();
-            assert_eq!(firewall.writes, 0);
-        }
-    }
-
-    #[test]
-    fn missing_or_inactive_ufw_falls_back_to_ip6tables() {
-        for ufw_status in [None, Some("Status: inactive")] {
-            let mut firewall = TestFirewall::blocked();
-            firewall.ufw_status = ufw_status;
-            assert_eq!(firewall.ensure(), Verdict::Clear);
-            assert_eq!(firewall.writes, 1);
-            assert_eq!(firewall.ensure(), Verdict::Clear);
-            assert_eq!(firewall.writes, 1);
-        }
-    }
-
-    #[test]
-    fn ip6tables_does_not_duplicate_an_existing_rule() {
-        let mut firewall = TestFirewall::blocked();
-        firewall.ufw_status = None;
-        firewall.raw_rule_exists = true;
-        assert_eq!(firewall.ensure(), Verdict::Clear);
-        assert_eq!(firewall.writes, 0);
-    }
-
-    #[test]
-    fn ip6tables_failure_keeps_the_manual_fix_warning() {
-        let mut firewall = TestFirewall::blocked();
-        firewall.ufw_status = None;
-        firewall.fail_write = true;
-        assert_eq!(
-            firewall.ensure(),
-            verdict(true, Manager::Iptables, "mesh-test", 4242)
-        );
-        assert_eq!(firewall.writes, 1);
     }
 
     /// iptables-nft beside a native ruleset: `ip6tables -S` shows its own empty
@@ -559,25 +327,6 @@ table inet filter {
             check_inbound_tcp_with("mesh-test", 4242, &mut |a| firewall.run(a)),
             verdict(true, Manager::Nftables, "mesh-test", 4242)
         );
-        // Nothing is written to a ruleset we do not manage, and the warning stays.
-        assert_eq!(
-            firewall.ensure(),
-            verdict(true, Manager::Nftables, "mesh-test", 4242)
-        );
-        assert_eq!(firewall.writes, 0);
-    }
-
-    #[test]
-    fn an_ip6tables_rule_does_not_hide_a_native_drop_after_ensure() {
-        let mut firewall = TestFirewall::blocked();
-        firewall.ufw_status = None;
-        firewall.nft = Some(NATIVE_INET_DROP);
-        assert_eq!(
-            firewall.ensure(),
-            verdict(true, Manager::Nftables, "mesh-test", 4242),
-            "the ip6tables rule went in but the native table still drops"
-        );
-        assert_eq!(firewall.writes, 1);
     }
 
     #[test]
@@ -599,7 +348,7 @@ table inet filter {
     }
 
     // The ruleset from the host that prompted this module: ufw active, default
-    // deny inbound, "22/tcp ALLOW" and nothing else. Mesh SSH listens on 30022.
+    // deny inbound, one port allowed and nothing else.
     const UFW_DENY_ALLOWING_22: &str = "\
 -P INPUT DROP
 -P FORWARD DROP
@@ -610,9 +359,9 @@ table inet filter {
 ";
 
     #[test]
-    fn allowing_22_does_not_cover_the_nat_port() {
-        // The exact failure: `ufw allow 22/tcp` is present, the operator
-        // believes SSH is open, and the mesh SSH port is still dropped.
+    fn allowing_one_port_does_not_cover_another() {
+        // `ufw allow 22/tcp` is present, and an allowed operator still sees that
+        // no rule covers 30022.
         assert_eq!(
             iptables_blocks_port(UFW_DENY_ALLOWING_22, "tun0", 30022),
             Some(true)
@@ -624,7 +373,7 @@ table inet filter {
     }
 
     #[test]
-    fn explicit_rule_for_the_nat_port_clears_it() {
+    fn explicit_rule_for_the_port_clears_it() {
         let rules = format!(
             "{UFW_DENY_ALLOWING_22}-A ufw-user-input -p tcp -m tcp --dport 30022 -j ACCEPT\n"
         );
@@ -725,9 +474,9 @@ table inet filter {
     }
 
     #[test]
-    fn the_iptables_fix_matches_the_family_ssh_listens_on() {
-        // Mesh SSH binds the v6 address only, so `iptables` is not the ruleset
-        // that can drop the connection and would not be the fix to print.
+    fn the_iptables_fix_matches_the_family_the_mesh_runs_on() {
+        // The overlay is IPv6-only, so `iptables` is not the ruleset that can
+        // drop the connection and would not be the fix to print.
         assert!(
             Manager::Iptables
                 .fix_command("tun0", 30022)

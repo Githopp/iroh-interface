@@ -3,10 +3,9 @@
 
 use super::super::*;
 use std::future::Future;
-// The desktop-gated `start_ssh` binds SSH listeners on concrete IPs, and the
-// macOS exit-node helpers below match on underlay addresses. macOS without the
-// desktop feature (the ray-mobile host build) still needs the import.
-#[cfg(any(feature = "desktop", target_os = "macos"))]
+// The macOS exit-node helpers below match on underlay addresses. macOS without
+// the desktop feature (the ray-mobile host build) still needs the import.
+#[cfg(target_os = "macos")]
 use std::net::IpAddr;
 #[cfg(target_os = "linux")]
 use std::sync::PoisonError;
@@ -45,8 +44,8 @@ const NUDGE_REPLY_WAIT: Duration = Duration::from_millis(500);
 /// matching either the device or its user, which meant naming a paired
 /// secondary removed its primary (seated earlier) and left the secondary in the
 /// network. Removing the whole user is the only reading that matches what the
-/// rest of the daemon does with a pairing: `ssh` and the firewall resolve a
-/// device to its user and grant on that, so access cannot be taken away one
+/// rest of the daemon does with a pairing: the firewall resolves a
+/// device to its user and grants on that, so access cannot be taken away one
 /// device at a time. Revoking a single device is `ray unpair`, which nullifies
 /// its cert mesh-wide rather than editing one network's roster.
 fn kick_targets(
@@ -1134,64 +1133,9 @@ impl NetworkRegistry {
 }
 
 impl Daemon {
-    /// Rebuild the live per-network SSH allow-list snapshot from persisted
-    /// config, so a running listener authorizes against current rules. Cheap and
-    /// only called on SSH config changes / activation (not the hot path).
-    #[cfg(feature = "desktop")]
-    pub(crate) fn rebuild_ssh_authz(&self) {
-        let mut map = HashMap::new();
-        if let Ok(cfg) = config::load() {
-            if !cfg.ssh_allow.is_empty() {
-                map.insert("*".to_string(), cfg.ssh_allow.clone());
-            }
-            for n in &cfg.networks {
-                if !n.ssh_allow.is_empty() {
-                    map.insert(n.name.clone(), n.ssh_allow.clone());
-                }
-            }
-        }
-        self.ssh_authz.store(Arc::new(map));
-    }
-
-    /// Start the embedded mesh SSH listeners on this node's mesh addresses, if
-    /// not already running. Idempotent. Bound to the data plane: called from
-    /// `activate` when `ssh_enabled`, and from the `ssh on` IPC while active.
-    #[cfg(feature = "desktop")]
-    pub(crate) fn start_ssh(self: &Arc<Self>) {
-        let mut guard = self.ssh_token.lock().unwrap();
-        if guard.is_some() {
-            return;
-        }
-        let token = CancellationToken::new();
-        *guard = Some(token.clone());
-        drop(guard);
-        self.rebuild_ssh_authz();
-        let my_v6 = derive_ipv6(&self.transport.identity.local_identity());
-        let ssh_port = config::load().map_or(crate::forward::SSH_PORT, |cfg| cfg.ssh_port);
-        crate::forward::set_ssh_nat_port(ssh_port);
-        #[cfg(target_os = "macos")]
-        if self.app_ssh_helper.load(Ordering::SeqCst) {
-            crate::ssh::app_helper::spawn(
-                my_v6,
-                Arc::clone(&self.registry),
-                Arc::clone(&self.ssh_authz),
-                token,
-            );
-            return;
-        }
-        let server =
-            crate::ssh::SshServer::new(Arc::clone(&self.registry), Arc::clone(&self.ssh_authz));
-        // The overlay carries no IPv4, so there is one address to bind and it is
-        // the derived mesh IPv6.
-        let binds = vec![IpAddr::V6(my_v6)];
-        server.spawn(binds, token);
-        // Turn on the userspace port NAT so the configured mesh port reaches the listener.
-        crate::forward::set_ssh_nat_active(true);
-    }
-
     /// Start the IPv4 listener bridge, if not already running. Idempotent.
-    /// Bound to the data plane for the same reason as the SSH listeners: it
-    /// binds this node's mesh address, which goes down with the TUN.
+    /// Bound to the data plane: it binds this node's mesh address, which goes
+    /// down with the TUN.
     #[cfg(feature = "desktop")]
     pub(crate) fn start_v4_bridge(self: &Arc<Self>) {
         let mut guard = self.v4_bridge.lock().unwrap();
@@ -1200,16 +1144,6 @@ impl Daemon {
         }
         let token = CancellationToken::new();
         let my_v6 = derive_ipv6(&self.transport.identity.local_identity());
-        #[cfg(target_os = "macos")]
-        if self.app_ssh_helper.load(Ordering::SeqCst) {
-            *guard = Some(RunningV4Bridge {
-                token: token.clone(),
-                state: None,
-            });
-            drop(guard);
-            crate::ssh::app_helper::spawn_v4_bridge(my_v6, token);
-            return;
-        }
         let bridge = crate::v4bridge::V4Bridge::new(my_v6);
         *guard = Some(RunningV4Bridge {
             token: token.clone(),
@@ -1224,15 +1158,6 @@ impl Daemon {
     pub(crate) fn stop_v4_bridge(&self) {
         if let Some(bridge) = self.v4_bridge.lock().unwrap().take() {
             bridge.token.cancel();
-        }
-    }
-
-    /// Stop the SSH listeners if running. Idempotent.
-    #[cfg(feature = "desktop")]
-    pub(crate) fn stop_ssh(&self) {
-        crate::forward::set_ssh_nat_active(false);
-        if let Some(t) = self.ssh_token.lock().unwrap().take() {
-            t.cancel();
         }
     }
 
@@ -1443,32 +1368,10 @@ impl Daemon {
             .configure(&dns_tun_name, &mut warnings)
             .await;
 
-        // Start the embedded mesh SSH server if enabled. It binds the mesh IPs'
-        // configured port, so it follows the data plane (mesh addresses must be up).
-        #[cfg(feature = "desktop")]
-        if config::load().map(|c| c.ssh_enabled).unwrap_or(false) {
-            self.start_ssh();
-            // Mesh SSH listens on a NAT'd port, so a host firewall allowing
-            // "22/tcp" still drops it and the failure looks like a dead network
-            // rather than a firewall rule. Permit it through UFW or ip6tables on the mesh
-            // interface and surface any remaining block with the `ray up` warnings.
-            // The probe shells out to ufw/firewall-cmd/iptables: off the worker.
-            let tun_name = dns_tun_name.clone();
-            let port = crate::ssh::SSH_LISTEN_PORT;
-            if let Ok(Some(w)) = tokio::task::spawn_blocking(move || {
-                crate::hostfw::ensure_inbound_tcp(&tun_name, port).warning(port)
-            })
-            .await
-            {
-                tracing::warn!("{w}");
-                warnings.push(w);
-            }
-        }
-
-        // Bridge the host's IPv4-only listeners onto the mesh address. Same
-        // lifetime as the SSH server and for the same reason: it binds that
-        // address. What it exposes is what `0.0.0.0` already exposes, and the
-        // firewall still decides who reaches it (see `crate::v4bridge`).
+        // Bridge the host's IPv4-only listeners onto the mesh address. It binds
+        // that address, so it follows the data plane (mesh addresses must be up).
+        // What it exposes is what `0.0.0.0` already exposes, and the firewall
+        // still decides who reaches it (see `crate::v4bridge`).
         #[cfg(feature = "desktop")]
         if config::load().map(|c| c.v4_bridge).unwrap_or(true) {
             self.start_v4_bridge();
@@ -1705,9 +1608,9 @@ impl Daemon {
     /// them without telling us: a gateway then forwards without masquerading, and
     /// a client's tunnel quietly stops. Every [`EXIT_KERNEL_CHECK`] this re-applies
     /// whatever went missing, re-reads the gateway's own addresses, and re-adds
-    /// the host-firewall forwarding exceptions, Tailscale path exclusion and
-    /// mesh SSH accept a reload dropped. Linux only, the
-    /// one platform whose exit state another tool commonly flushes.
+    /// the host-firewall forwarding exceptions and Tailscale path exclusion a
+    /// reload dropped. Linux only, the one platform whose exit state another
+    /// tool commonly flushes.
     #[cfg(target_os = "linux")]
     pub(crate) fn spawn_exit_kernel_watch(self: &Arc<Self>) {
         use crate::hostfw::tailscale::ServiceCgroup;
@@ -1754,10 +1657,6 @@ impl Daemon {
                     if let Some(warning) = daemon.reassert_tailscale_path_exclusion().await {
                         tracing::debug!(warning, "Tailscale path exclusion unavailable");
                     }
-                    #[cfg(feature = "desktop")]
-                    if matches!(check, Check::Kernel) {
-                        daemon.reassert_ssh_host_firewall().await;
-                    }
                 }
             }
         });
@@ -1782,29 +1681,6 @@ impl Daemon {
                 "failed to exclude Tailscale from mesh paths: {error}"
             )),
             Err(error) => Some(format!("Tailscale path exclusion task failed: {error}")),
-        }
-    }
-
-    /// The same tick puts back the mesh SSH host-firewall accept `ray up` added,
-    /// which the same reload drops. Quiet: `ray up` already warned with the fix.
-    #[cfg(all(target_os = "linux", feature = "desktop"))]
-    async fn reassert_ssh_host_firewall(&self) {
-        if self
-            .ssh_token
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_none()
-        {
-            return;
-        }
-        let tun_name = self.registry.tun_name.load().as_str().to_owned();
-        let port = crate::forward::SSH_LISTEN_PORT;
-        if let Ok(Some(warning)) = tokio::task::spawn_blocking(move || {
-            crate::hostfw::ensure_inbound_tcp(&tun_name, port).warning(port)
-        })
-        .await
-        {
-            tracing::debug!(warning, "host firewall still blocks mesh SSH");
         }
     }
 
@@ -2176,10 +2052,7 @@ impl Daemon {
             token.cancel();
         }
 
-        // The SSH listeners and the IPv4 bridge bind the mesh IPs, which go down
-        // with the data plane.
-        #[cfg(feature = "desktop")]
-        self.stop_ssh();
+        // The IPv4 bridge binds the mesh IPs, which go down with the data plane.
         #[cfg(feature = "desktop")]
         self.stop_v4_bridge();
 

@@ -1,8 +1,9 @@
 //! Binding a TCP listener beside one the host already has.
 //!
-//! Its own module because both users need it and one of them does not exist on
-//! every platform: this used to live in `ssh`, which is Unix-only, so `v4bridge`
-//! reaching into it stopped the Windows build compiling.
+//! Its own module because it is per-platform: it sets `SO_REUSEADDR` /
+//! `SO_REUSEPORT` where the host allows it, so a listener on a specific mesh
+//! address coexists with a host service on a wildcard address. See
+//! `crate::v4bridge`.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};

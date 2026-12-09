@@ -38,9 +38,7 @@
 //!   runs the mesh firewall and the ingress anti-spoof check before a packet
 //!   reaches the TUN, so a bridged port is denied by default like any other and
 //!   the SYN for one the rules do not name never arrives here. That is why this
-//!   module binds every qualifying port instead of consulting the firewall, and
-//!   it is the same property that lets mesh SSH read a peer's identity off the
-//!   source address.
+//!   module binds every qualifying port instead of consulting the firewall.
 //!
 //! In macOS app mode this runs in the launchd helper, because NetworkExtension
 //! cannot receive mesh connections on sockets created inside the provider.
@@ -60,7 +58,6 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
-use crate::forward::{self, SSH_LISTEN_PORT};
 use crate::listen_events;
 use crate::listener::{AcceptBackoff, bind_listener};
 use crate::membership::is_cgnat_range;
@@ -110,7 +107,6 @@ enum PortState {
 /// is the data plane's: the address it binds goes down with the TUN.
 pub struct V4Bridge {
     v6: Ipv6Addr,
-    ssh_port: Option<u16>,
     state: Arc<V4BridgeState>,
 }
 
@@ -141,7 +137,6 @@ impl V4Bridge {
     pub fn new(v6: Ipv6Addr) -> Self {
         Self {
             v6,
-            ssh_port: None,
             state: Arc::default(),
         }
     }
@@ -149,12 +144,6 @@ impl V4Bridge {
     /// The live state of this bridge once spawned.
     pub fn state(&self) -> Arc<V4BridgeState> {
         Arc::clone(&self.state)
-    }
-
-    #[cfg(any(target_os = "macos", all(unix, test)))]
-    pub(crate) fn with_ssh_port(mut self, port: u16) -> Self {
-        self.ssh_port = Some(port);
-        self
     }
 
     /// Start the rescan supervisor. Runs until `token` is cancelled, which also
@@ -172,12 +161,11 @@ impl V4Bridge {
                 // The ports we hold on the mesh address, so the enumeration can
                 // tell our own listeners from a service's.
                 let ours = bound(&ports);
-                let ssh_port = self.ssh_port.unwrap_or_else(forward::ssh_port);
                 // Reading `/proc/net/tcp*` (or running `netstat`) blocks, and
                 // so does listing the host's addresses.
                 let v6 = self.v6;
                 let scan = tokio::task::spawn_blocking(move || {
-                    let found = bridgeable_ports(v6, &ours, ssh_port);
+                    let found = bridgeable_ports(v6, &ours);
                     (found, pick_host_v4(host_v4_addrs()))
                 })
                 .await;
@@ -537,7 +525,7 @@ fn with_upstream(found: Option<BTreeSet<u16>>, host: Option<Ipv4Addr>) -> Option
 }
 
 /// The ports to bridge: an IPv4 wildcard listener, no IPv6 listener already
-/// covering the mesh address, and not one of the ports this daemon owns.
+/// covering the mesh address, and not an ephemeral one.
 /// `None` means the host's listeners could not be read at all.
 ///
 /// `ours` are the ports this bridge already holds on the mesh address. They
@@ -546,15 +534,15 @@ fn with_upstream(found: Option<BTreeSet<u16>>, host: Option<Ipv4Addr>) -> Option
 /// its own socket as the service having grown IPv6 support, unbinds, finds the
 /// port bare again and rebinds, leaving every bridged port answering half the
 /// time.
-fn bridgeable_ports(mesh: Ipv6Addr, ours: &BTreeSet<u16>, ssh_port: u16) -> Option<BTreeSet<u16>> {
+fn bridgeable_ports(mesh: Ipv6Addr, ours: &BTreeSet<u16>) -> Option<BTreeSet<u16>> {
     let mut ports = wildcard_v4_only_ports(mesh, ours)?;
-    ports.retain(|p| is_bridgeable_port_for(*p, ssh_port));
+    ports.retain(|p| is_bridgeable_port_for(*p));
     Some(ports)
 }
 
-/// The bridge skips the configured mesh SSH port and its internal listener port.
-fn is_bridgeable_port_for(port: u16, ssh_port: u16) -> bool {
-    port != SSH_LISTEN_PORT && port != ssh_port && port < EPHEMERAL_FLOOR
+/// The bridge skips a port the host took from the ephemeral range.
+fn is_bridgeable_port_for(port: u16) -> bool {
+    port < EPHEMERAL_FLOOR
 }
 
 #[cfg(target_os = "linux")]
@@ -849,15 +837,12 @@ mod tests {
     }
 
     #[test]
-    fn the_ports_the_daemon_owns_are_never_bridged() {
-        assert!(!is_bridgeable_port_for(22, 22));
-        assert!(is_bridgeable_port_for(22, 2222));
-        assert!(!is_bridgeable_port_for(2222, 2222));
-        assert!(!is_bridgeable_port_for(SSH_LISTEN_PORT, 2222));
-        assert!(!is_bridgeable_port_for(EPHEMERAL_FLOOR, 2222));
-        assert!(!is_bridgeable_port_for(50000, 2222));
-        assert!(is_bridgeable_port_for(4000, 2222));
-        assert!(is_bridgeable_port_for(80, 2222));
+    fn only_non_ephemeral_ports_are_bridged() {
+        assert!(is_bridgeable_port_for(22));
+        assert!(is_bridgeable_port_for(80));
+        assert!(is_bridgeable_port_for(4000));
+        assert!(!is_bridgeable_port_for(EPHEMERAL_FLOOR));
+        assert!(!is_bridgeable_port_for(50000));
     }
 
     #[test]
