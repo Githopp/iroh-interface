@@ -117,6 +117,19 @@ let
   # first, and either way one client half is all it takes.
   torEnabled = cfg.tor.exitEgress.enable || cfg.tor.transport.enable;
 
+  # Whether this configuration asks for any of the firewall rules the module
+  # writes. They are all `networking.firewall` rules — the UDP port
+  # `openFirewall` opens, the two port lists and the trusted interface — so a
+  # configuration that turns that firewall off is left with rules that do
+  # nothing, and the warning below says so. `services.ray-cache` publishes its
+  # cache by setting `firewall.allowedTCPPorts`, so a cache served to the mesh
+  # is one of these too, with no separate check.
+  firewallRulesDeclared =
+    cfg.openFirewall
+    || cfg.firewall.allowedTCPPorts != [ ]
+    || cfg.firewall.allowedUDPPorts != [ ]
+    || cfg.firewall.trusted;
+
   # The build the unit runs. A mesh carried over Tor needs the `tor` Cargo
   # feature, which the ordinary build does not have, so the package is rebuilt
   # through `override` — that is what a package built by `callPackage` is for.
@@ -473,6 +486,33 @@ in
       '';
     };
 
+    mullvad.enable = lib.mkEnableOption ''
+      a bypass through Mullvad's firewall for the mesh's own traffic
+
+      Mullvad's firewall drops every packet that does not go through its
+      tunnel. Its local network sharing is the exception, and it allows private
+      ranges only — the mesh is `200::/7`, which is neither private nor
+      Mullvad's — so with Mullvad connected the peers are unreachable and their
+      `<peer>.<mesh>.ray` names resolve to an address nothing answers on.
+
+      Mullvad lets a connection through when the connection's conntrack mark is
+      `0x00000f41`: the value its own split tunnelling sets to say that a
+      connection may leave beside the tunnel, as `mullvad-exclude` does.
+      Enabling this marks the mesh's traffic with that value.
+      `networking.nftables.enable` is turned on, and the table
+      `rayfish-mullvad` (family `inet`) sets the mark on the output hook for
+      what goes into `<interface>` and on the input hook for what arrives from
+      it — traffic inside the mesh, either direction.
+
+      Only that traffic is marked. The daemon's encrypted UDP still leaves
+      through the physical uplink, where Mullvad's rules see it and carry it
+      through the tunnel like anything else. Internet traffic routed through a
+      rayfish exit node (`exitNode.use`) goes the other way: it enters the mesh
+      interface, is marked along with everything else on it, and leaves through
+      the exit node instead of through Mullvad — it bypasses Mullvad, which is
+      what makes an exit node usable at all while Mullvad is connected.
+    '';
+
     tor.exitEgress.enable = lib.mkEnableOption ''
       Tor egress for the peers that ask this exit node for it: the local Tor
       client the daemon redirects their traffic to
@@ -603,7 +643,29 @@ in
       message = "services.rayfish.mesh.peers.\"${name}\".exitTor = true needs exitNode = true on the same entry. A peer offers Tor egress as an exit node: the machine that already forwards the mesh's internet traffic is the one that runs the Tor client that traffic is redirected to.";
     }) cfg.mesh.peers;
 
-    environment.systemPackages = [ rayfishPackage ];
+    # Two configurations that work until a packet has to cross a firewall, and
+    # that nothing else would report.
+    warnings =
+      # The rules this module writes are `networking.firewall` rules, and the
+      # daemon's own firewall is off in their favour — so with the NixOS
+      # firewall off there is no guard on the mesh interface at all.
+      lib.optional (!config.networking.firewall.enable && firewallRulesDeclared) ''
+        services.rayfish is set to open the mesh's firewall — openFirewall, firewall.allowedTCPPorts, firewall.allowedUDPPorts or firewall.trusted — but networking.firewall.enable is false, so none of those rules is applied, and with the daemon's own firewall off as well ("firewall.enabled" = "off") the mesh interface is unfiltered: every port on this machine is reachable from every peer in mesh.peers. Either enable networking.firewall, which is what makes these rules real, or set services.rayfish.settings."firewall.enabled" = "on" and manage the mesh interface with `ray firewall` rules at runtime — which is not declarative, and does not follow this configuration.
+      ''
+      # Mullvad's firewall is not the NixOS one: it drops what it does not
+      # route into its tunnel, and `mullvad.enable` is the option that lets the
+      # mesh past it.
+      ++ lib.optional (config.services.mullvad-vpn.enable && !cfg.mullvad.enable) ''
+        services.mullvad-vpn.enable is true and services.rayfish.mullvad.enable is false, so Mullvad's firewall will block the mesh while it is connected: it drops every packet that does not go through its tunnel, and its local network sharing allows private ranges only while the mesh is 200::/7, so mesh peers and their .ray names are unreachable. Set services.rayfish.mullvad.enable = true to mark the mesh's traffic with the mark Mullvad lets through.
+      '';
+
+    # `ray` is not this file's alone: `mesa-demos` also ships a `bin/ray`, a
+    # GLUT demo that has nothing to do with the mesh, and
+    # `environment.systemPackages` resolves two files of the same name by build
+    # priority — the demos package otherwise wins and `ray` on the PATH is not
+    # the CLI the unit runs. `hiPrio` puts this build ahead of it, so the `ray`
+    # an operator types is the one `ray daemon` started.
+    environment.systemPackages = [ (lib.hiPrio rayfishPackage) ];
 
     # Magic DNS is systemd-resolved's: the daemon registers
     # `<peer>.<mesh>.ray` with it over D-Bus each time the mesh comes up.
@@ -662,6 +724,37 @@ in
       # that the source be routable at all — it is, it is the peer — and leaves
       # strict filtering to a host that does not route through an exit node.
       checkReversePath = lib.mkIf (cfg.exitNode.use != null) (lib.mkDefault "loose");
+    };
+
+    # The way past Mullvad's firewall is a conntrack mark, and a mark is set by
+    # the kernel's packet filter, not by the daemon: the daemon's own firewall
+    # is off here, and it is a userspace filter either way. So the bypass is a
+    # table of its own.
+    #
+    # The two chains mark the same flows from their two ends — `output` what
+    # this machine sends into the mesh, `input` what arrives from it. Both sit
+    # at priority -100, ahead of the priority 0 where the ordinary filtering
+    # hooks run, so the mark is there before any rule decides on the packet.
+    #
+    # A table is inert unless `networking.nftables.enable`, and that option is
+    # also what chooses the backend of `networking.firewall`: turning it on
+    # moves the NixOS firewall to nftables as well, which is the backend the
+    # mark belongs to in any case.
+    networking.nftables = lib.mkIf cfg.mullvad.enable {
+      enable = true;
+      tables.rayfish-mullvad = {
+        family = "inet";
+        content = ''
+          chain output {
+            type filter hook output priority -100; policy accept;
+            oifname "${cfg.interface}" ct mark set 0x00000f41
+          }
+          chain input {
+            type filter hook input priority -100; policy accept;
+            iifname "${cfg.interface}" ct mark set 0x00000f41
+          }
+        '';
+      };
     };
 
     # The Tor daemon behind both halves: a client either way, since neither

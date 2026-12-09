@@ -122,15 +122,15 @@
           # `mesh.peers.<name>.key`: the peer's whole identity. Its mesh
           # address is derived from the key at evaluation time, and the daemon
           # meshes with nothing else.
-          alpha.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C vec1";
+          alpha.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C alpha";
 
-          beta.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEsv+J9Sz0JY7rPvOSJsepnSW8eT147To1llBu95lha4 vec2";
+          beta.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEsv+J9Sz0JY7rPvOSJsepnSW8eT147To1llBu95lha4 beta";
 
           # The gateway's entry also carries the two flags that make it an
           # exit node. (The key is the third key from the rayfish repository's
           # test set, standing in for the home server's host key.)
           gateway = {
-            key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnUHc0aEMjJi3Gxg33q1OaoeDj7iM+nxPrhFm3It+7Z mallory";
+            key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnUHc0aEMjJi3Gxg33q1OaoeDj7iM+nxPrhFm3It+7Z gateway";
 
             # `mesh.peers.gateway.exitNode`: this peer offers internet access
             # to the mesh. On the gateway itself the flag is what turns the
@@ -241,6 +241,17 @@
             # port when 41383 is taken, and then this rule matches nothing —
             # the mesh still works, over the relay.
             openFirewall = true;
+
+            # `mullvad.enable`: Mullvad's firewall drops every packet that does
+            # not go through its tunnel, and its local network sharing covers
+            # private ranges only — the mesh is `200::/7`, so peers and `.ray`
+            # names go dark while Mullvad is connected. This option marks the
+            # mesh interface's traffic with the mark Mullvad lets through
+            # (`0x00000f41`), and turns `networking.nftables` on to do it. Off
+            # here: this fleet does not run Mullvad — set it on a machine that
+            # does.
+            #
+            # mullvad.enable = true;
 
             firewall = {
               # `firewall.allowedTCPPorts`: these ports, on the mesh interface
