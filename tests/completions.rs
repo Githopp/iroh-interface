@@ -95,13 +95,22 @@ fn every_command_completes_from_its_canonical_name() {
 
 #[test]
 fn nested_subcommands_complete_too() {
+    // An empty prefix lists one name per subcommand, which is a visible alias
+    // where the command has one: `disable` for `none`, `del` for `disallow`.
+    // Every name listed is a real spelling, so only the stable ones are pinned.
     let found: HashSet<String> = complete(&["exit-node", ""]).into_iter().collect();
-    for expected in ["allow", "disallow", "use", "status"] {
+    for expected in ["allow", "use", "disable"] {
+        assert!(found.contains(expected), "missing {expected}: {found:?}");
+    }
+    // A prefix reaches the canonical name, next to the alias that shares it.
+    let found: HashSet<String> = complete(&["exit-node", "dis"]).into_iter().collect();
+    for expected in ["disallow", "disable"] {
         assert!(found.contains(expected), "missing {expected}: {found:?}");
     }
     // Two levels down, the canonical name still completes from itself.
     assert!(complete(&["exit-node", "disallow"]).contains(&"disallow".to_string()));
-    assert!(complete(&["exit-node", "allow", ""]).contains(&"*".to_string()));
+    // The peer after the network offers the wildcard, whatever peers exist.
+    assert!(complete(&["exit-node", "allow", "net", ""]).contains(&"*".to_string()));
     assert!(
         complete(&["firewall", "add", "in", ""]).contains(&"allow".to_string()),
         "the action after a direction is completed too"
