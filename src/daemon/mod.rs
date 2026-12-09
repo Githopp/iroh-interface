@@ -235,8 +235,6 @@ mod inbound;
 mod invite_delivery;
 mod invite_inbox;
 pub(crate) use connect_service::ConnectService;
-mod management_service;
-pub(crate) use management_service::ManagementService;
 
 // Nodes seen on the local network over mDNS (`ray mdns scan`).
 mod lan_discovery;
@@ -760,8 +758,6 @@ pub struct Daemon {
     /// `ray connect` state + ALPN accept arm (see [`ConnectService`]). Shared with
     /// [`ProtocolRouter`], which runs the accept arm.
     connect: Arc<ConnectService>,
-    /// Delegated machine enrollment and direct management protocol.
-    management: Arc<ManagementService>,
     /// Whether the VPN is currently active (TUN up, networks connected) or on
     /// standby. Toggled by the `Up`/`Down` IPC commands.
     active: Arc<AtomicBool>,
@@ -893,7 +889,6 @@ impl Daemon {
         tracing::info!(tun_attached, "shutdown: cancelling token, closing endpoint");
         self.registry.shutdown_token.cancel();
         self.mdns.stop().await;
-        self.management.stop_announcements().await;
         // The DNS background tasks run on bare `tokio::spawn`s that observe their
         // own tokens, not `shutdown_token`, so cancelling the token above does not
         // reach them. They also hold an `Arc<DnsService>`, which on an embedder

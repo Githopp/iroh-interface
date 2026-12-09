@@ -1145,10 +1145,8 @@ impl Daemon {
                 map.insert("*".to_string(), cfg.ssh_allow.clone());
             }
             for n in &cfg.networks {
-                if !n.ssh_allow.is_empty() || !n.managed_ssh_allow.is_empty() {
-                    let mut rules = n.ssh_allow.clone();
-                    rules.extend(n.managed_ssh_allow.iter().cloned());
-                    map.insert(n.name.clone(), rules);
+                if !n.ssh_allow.is_empty() {
+                    map.insert(n.name.clone(), n.ssh_allow.clone());
                 }
             }
         }

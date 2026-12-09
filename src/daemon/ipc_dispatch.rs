@@ -32,9 +32,6 @@ impl Daemon {
                 | IpcMessage::AliasList { .. }
                 | IpcMessage::GroupList
                 | IpcMessage::ListPairedDevices
-                | IpcMessage::MachineEnrollmentList
-                | IpcMessage::ControllerList
-                | IpcMessage::ManagedMachines { .. }
                 | IpcMessage::ListLanPeers
                 | IpcMessage::ConfigGet { .. }
                 | IpcMessage::NetConfigGet { .. }
@@ -720,61 +717,6 @@ impl Daemon {
             ),
             IpcMessage::ListPairedDevices => self.list_paired_devices(),
             IpcMessage::Unpair { device } => reply(self.unpair(&device).await),
-            IpcMessage::MachineEnrollmentCreate {
-                expires_in,
-                reusable,
-            } => self.management.create_enrollment(expires_in, reusable),
-            IpcMessage::MachineEnrollmentList => self.management.list_enrollments(),
-            IpcMessage::MachineEnrollmentRevoke { credential } => {
-                self.management.revoke_enrollment(&credential)
-            }
-            IpcMessage::EnrollController { ticket } => {
-                self.management.enroll_with_ticket(&ticket).await
-            }
-            IpcMessage::ControllerList => self.management.list_controllers(),
-            IpcMessage::ControllerRevoke { identity } => {
-                self.management.revoke_controller(identity.as_ref()).await
-            }
-            IpcMessage::ManagedMachines { probe } => {
-                reply_with(self.management.list_machines(probe).await, |machines| {
-                    IpcMessage::ManagedMachinesResponse { machines }
-                })
-            }
-            IpcMessage::ManagedMachineConfirm { machine } => {
-                self.management.confirm_machine(machine).await
-            }
-            IpcMessage::ManagedMachineForget { machine } => {
-                self.management.forget_machine(&machine)
-            }
-            IpcMessage::DelegatedJoin {
-                machine,
-                network,
-                hostname,
-                auto_accept_firewall,
-                auto_accept_files,
-            } => {
-                self.management
-                    .delegated_join(
-                        &machine,
-                        &network,
-                        hostname,
-                        auto_accept_firewall,
-                        auto_accept_files,
-                    )
-                    .await
-            }
-            IpcMessage::DelegatedLeave { machine, network } => {
-                self.management.delegated_leave(&machine, &network).await
-            }
-            IpcMessage::DelegatedSshApply {
-                machine,
-                network,
-                grants,
-            } => {
-                self.management
-                    .delegated_ssh_apply(machine, &network, grants)
-                    .await
-            }
             IpcMessage::SetOperator { uid } => self.set_operator(uid),
             IpcMessage::ListLanPeers => self.list_lan_peers(),
             IpcMessage::ConfigSet {

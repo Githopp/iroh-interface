@@ -589,10 +589,7 @@ impl Daemon {
         // no network or global rule has any `ssh_allow` entry yet, tell the user
         // the next step.
         let has_allow = !app_config.ssh_allow.is_empty()
-            || app_config
-                .networks
-                .iter()
-                .any(|n| !n.ssh_allow.is_empty() || !n.managed_ssh_allow.is_empty());
+            || app_config.networks.iter().any(|n| !n.ssh_allow.is_empty());
         // Only the desktop build appends the host-firewall warning below.
         #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
         let mut message = if enabled && !has_allow {
@@ -789,12 +786,7 @@ impl Daemon {
             app_config.ssh_allow.iter().any(|rule| rule.peer == peer)
         } else {
             app_config.networks.iter().any(|net| {
-                net.name == network
-                    && net
-                        .ssh_allow
-                        .iter()
-                        .chain(&net.managed_ssh_allow)
-                        .any(|rule| rule.peer == peer)
+                net.name == network && net.ssh_allow.iter().any(|rule| rule.peer == peer)
             })
         };
         // Resolve the peer to a stored allow-entry: `*` stays literal, otherwise
@@ -802,8 +794,7 @@ impl Daemon {
         // `EndpointId` directly lets callers pre-authorize an identity before
         // any network or peer join has completed.
         let entry = if peer == "*" || existing_rule {
-            // Stored selectors stay recognizable while a peer is offline,
-            // including controller-owned grants that must report their owner.
+            // Stored selectors stay recognizable while a peer is offline.
             peer.to_string()
         } else if network == "*" {
             let resolved = match peer.parse::<EndpointId>() {
@@ -826,7 +817,7 @@ impl Daemon {
                 }
             }
         };
-        let (saved_rule, managed_overlap) = if network == "*" {
+        let saved_rule = if network == "*" {
             let cfg = match config::update_settings(|cfg| {
                 apply_ssh_rule_list(&mut cfg.ssh_allow, &entry, users, allow);
                 Ok(())
@@ -834,21 +825,16 @@ impl Daemon {
                 Ok(cfg) => cfg,
                 Err(e) => return op_err(format!("failed to persist SSH settings: {e}")),
             };
-            (cfg.ssh_allow.into_iter().find(|r| r.peer == entry), false)
+            cfg.ssh_allow.into_iter().find(|r| r.peer == entry)
         } else {
             let net = match config::update_network(network, |net| {
                 apply_ssh_rule(net, &entry, users, allow)
             }) {
                 Ok(Some(net)) => net,
                 Ok(None) => return op_err(format!("no such network: {network}")),
-                Err(error) if error.is::<ManagedSshRule>() => return op_err(error.to_string()),
                 Err(e) => return op_err(format!("failed to persist network config: {e}")),
             };
-            let managed_overlap = net.managed_ssh_allow.iter().any(|rule| rule.peer == entry);
-            (
-                net.ssh_allow.into_iter().find(|r| r.peer == entry),
-                managed_overlap,
-            )
+            net.ssh_allow.into_iter().find(|r| r.peer == entry)
         };
         // Push the change to any live listener.
         #[cfg(feature = "desktop")]
@@ -863,9 +849,6 @@ impl Daemon {
         } else {
             format!("ssh deny {peer} on {network}")
         };
-        if managed_overlap {
-            detail.push_str("\n\nController policy still grants access to this peer. Local changes do not modify that policy.");
-        }
         // Mirror of the `ssh on` nudge: a rule with the server off looks like it
         // took effect, but the port still falls through to the host service (which
         // asks for a password), so the failure doesn't point back here.
@@ -897,12 +880,11 @@ impl Daemon {
                 networks.extend(
                     c.networks
                         .into_iter()
-                        .filter(|n| !n.ssh_allow.is_empty() || !n.managed_ssh_allow.is_empty())
+                        .filter(|n| !n.ssh_allow.is_empty())
                         .map(|n| {
                             let allow = n
                                 .ssh_allow
                                 .into_iter()
-                                .chain(n.managed_ssh_allow)
                                 .map(|r| ray_proto::ipc::SshAllowView {
                                     peer: r.peer,
                                     users: r.users,
@@ -965,10 +947,6 @@ fn normalize_ssh_users(mut users: Vec<String>) -> Vec<String> {
     users
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("This SSH access rule is managed by a controller. Change it in the controller's policy.")]
-struct ManagedSshRule;
-
 fn apply_ssh_rule_list(
     rules: &mut Vec<config::SshRule>,
     peer: &str,
@@ -995,10 +973,6 @@ fn apply_ssh_rule(
     users: Vec<String>,
     allow: bool,
 ) -> Result<()> {
-    let local = net.ssh_allow.iter().any(|rule| rule.peer == peer);
-    if !local && net.managed_ssh_allow.iter().any(|rule| rule.peer == peer) {
-        return Err(ManagedSshRule.into());
-    }
     apply_ssh_rule_list(&mut net.ssh_allow, peer, users, allow);
     Ok(())
 }
@@ -1077,7 +1051,6 @@ mod firewall_message_tests {
 
 #[cfg(test)]
 mod ssh_user_tests {
-    use std::slice;
 
     use super::*;
 
@@ -1125,45 +1098,6 @@ mod ssh_user_tests {
     fn only_a_bare_asterisk_is_the_wildcard() {
         let got = normalize_ssh_users(v(&["ro*t", "alice"]));
         assert_eq!(got, v(&["alice", "ro*t"]));
-    }
-
-    #[test]
-    fn managed_only_ssh_grants_cannot_be_edited_or_revoked_locally() {
-        let mut network = config::empty_network_config("example");
-        let managed = config::SshRule {
-            peer: "example-peer".into(),
-            users: v(&["example-user"]),
-        };
-        network.managed_ssh_allow.push(managed.clone());
-        for allow in [true, false] {
-            let error = apply_ssh_rule(&mut network, "example-peer", v(&["another-user"]), allow)
-                .unwrap_err();
-            assert!(error.is::<ManagedSshRule>());
-            assert!(network.ssh_allow.is_empty());
-            assert_eq!(
-                network.managed_ssh_allow.as_slice(),
-                slice::from_ref(&managed)
-            );
-        }
-    }
-
-    #[test]
-    fn editing_or_removing_local_ssh_grants_preserves_controller_policy() {
-        let mut network = config::empty_network_config("example");
-        let managed = config::SshRule {
-            peer: "example-peer".into(),
-            users: v(&["managed-user"]),
-        };
-        network.managed_ssh_allow.push(managed.clone());
-        network.ssh_allow.push(config::SshRule {
-            peer: "example-peer".into(),
-            users: v(&["local-user"]),
-        });
-        apply_ssh_rule(&mut network, "example-peer", v(&["another-user"]), true).unwrap();
-        assert_eq!(network.ssh_allow[0].users, v(&["another-user"]));
-        apply_ssh_rule(&mut network, "example-peer", Vec::new(), false).unwrap();
-        assert!(network.ssh_allow.is_empty());
-        assert_eq!(network.managed_ssh_allow, [managed]);
     }
 }
 
@@ -1241,26 +1175,6 @@ mod windows_ssh_config_tests {
                 anyhow::ensure!(managed(&firewall::load_firewall()?.rules) == usize::from(enabled), "SSH {value} did not persist its passthrough rule.");
                 anyhow::ensure!(daemon.ssh_token.lock().unwrap_or_else(|error| error.into_inner()).is_none(), "Standby SSH settings must not start a listener.");
             }
-            let mut network = config::empty_network_config("example");
-            let managed = config::SshRule { peer: "example-peer".into(), users: vec!["example-user".into()] };
-            network.managed_ssh_allow.push(managed.clone());
-            config::save_network(&network)?;
-            for allow in [true, false] {
-                let response = daemon.handle_authorized_request(IpcMessage::FirewallSshAllow {
-                    network: network.name.clone(), peer: managed.peer.clone(), users: vec!["another-user".into()], allow,
-                }, None, Vec::new()).await;
-                anyhow::ensure!(matches!(response, IpcMessage::Error { message } if message.contains("managed by a controller")), "Managed-only SSH edits must report their owner even when the peer is offline.");
-                let saved = config::load_network(&network.name)?.context("The fixture network must remain saved.")?;
-                anyhow::ensure!(saved.ssh_allow.is_empty() && saved.managed_ssh_allow.as_slice() == slice::from_ref(&managed), "Rejected SSH edits must preserve controller policy without adding local grants.");
-            }
-            network.ssh_allow.push(config::SshRule { peer: managed.peer.clone(), users: vec!["local-user".into()] });
-            config::save_network(&network)?;
-            let response = daemon.handle_authorized_request(IpcMessage::FirewallSshAllow {
-                network: network.name.clone(), peer: managed.peer.clone(), users: Vec::new(), allow: false,
-            }, None, Vec::new()).await;
-            anyhow::ensure!(matches!(response, IpcMessage::Ok { message } if message.contains("Controller policy still grants access")), "Removing a local SSH grant must warn when controller policy still grants access.");
-            let saved = config::load_network(&network.name)?.context("The fixture network must remain saved.")?;
-            anyhow::ensure!(saved.ssh_allow.is_empty() && saved.managed_ssh_allow == [managed], "Local SSH removal must preserve controller policy.");
             let path = directory.path().join("settings.toml");
             let settings = fs::read(&path)?;
             fs::write(&path, "ssh_enabled = [")?;

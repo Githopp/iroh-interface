@@ -127,7 +127,6 @@ pub(crate) fn ensure_service_installed() -> Result<()> {
 /// service, which requires root.
 pub(crate) async fn cmd_up(
     hostname: Option<String>,
-    controller: Option<ipc::EnrollmentTicket>,
     enable_ssh: bool,
     mut settings: Vec<UpSetting>,
 ) -> Result<()> {
@@ -161,7 +160,7 @@ pub(crate) async fn cmd_up(
             }
             other => fail_reply("error", other),
         }
-        return finish_up(settings, controller).await;
+        return finish_up(settings).await;
     }
 
     #[cfg(windows)]
@@ -177,18 +176,12 @@ pub(crate) async fn cmd_up(
         std::process::exit(1);
     }
     install_and_start_service(hostname).await?;
-    finish_up(settings, controller).await
+    finish_up(settings).await
 }
 
-async fn finish_up(
-    settings: Vec<UpSetting>,
-    controller: Option<ipc::EnrollmentTicket>,
-) -> Result<()> {
+async fn finish_up(settings: Vec<UpSetting>) -> Result<()> {
     for setting in settings {
         ipc_mutate(crate::config_set(setting.key, setting.value)).await?;
-    }
-    if let Some(ticket) = controller {
-        ipc_enroll_controller(&ticket).await?;
     }
     Ok(())
 }
@@ -677,7 +670,7 @@ mod up_setting_tests {
     #[tokio::test]
     async fn enable_ssh_conflict_is_rejected_before_any_ipc() {
         for assignment in ["ssh=on", "ssh=off"] {
-            let error = cmd_up(None, None, true, vec![assignment.parse().unwrap()])
+            let error = cmd_up(None, true, vec![assignment.parse().unwrap()])
                 .await
                 .unwrap_err();
             assert_eq!(

@@ -109,8 +109,7 @@ pub enum PeerFilter {
     },
 }
 
-/// Parse the terms of a wildcard exclusion. `ray apply` expands group and alias
-/// names before validating the resulting hostnames.
+/// Parse the terms of a wildcard exclusion (`*-<peer>,<peer>`).
 pub fn parse_excluded_peer_terms(selector: &str) -> Result<Option<Vec<&str>>> {
     let Some(terms) = selector.strip_prefix("*-") else {
         return Ok(None);

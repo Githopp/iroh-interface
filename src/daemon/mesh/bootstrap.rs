@@ -145,9 +145,6 @@ fn initial_alpns() -> Vec<Vec<u8>> {
         PAIR_V2_ALPN.to_vec(),
         transport::CONNECT_ALPN.to_vec(),
         transport::INVITE_ALPN.to_vec(),
-        crate::management::ALPN.to_vec(),
-        crate::management::V2_ALPN.to_vec(),
-        crate::management::LEGACY_ALPN.to_vec(),
     ]);
     alpns
 }
@@ -596,16 +593,10 @@ async fn build_daemon_inner(
     });
 
     let connect = Arc::new(ConnectService::new(Arc::clone(&registry)));
-    let management = Arc::new(ManagementService::new(
-        Arc::clone(&transport),
-        Arc::clone(&registry),
-        key.clone(),
-    ));
     let protocol_router = Arc::new(ProtocolRouter::new(
         blobs_proto,
         Arc::clone(&files),
         Arc::clone(&connect),
-        Arc::clone(&management),
         Arc::clone(&conn),
     ));
     // The registry (re)connect paths drive a dialed connection's demux through the
@@ -697,9 +688,8 @@ async fn build_daemon_inner(
     // drop, so the Daemon owns it for the process lifetime and shuts it down on exit.
     let router = protocol_router.build_router(transport.endpoint.clone());
     // The router sorts its ALPN map. Restore our preference order so peers that
-    // offer several management or pairing versions negotiate the newest one.
+    // offer several pairing versions negotiate the newest one.
     transport.endpoint.set_alpns(initial_alpns());
-    management.start_announcements(token.clone());
 
     // Prometheus metrics server. Its guard is kept alive by the Daemon (dropping it
     // stops the export); built here from the local handles so it can be a plain
@@ -739,7 +729,6 @@ async fn build_daemon_inner(
         files,
         transfers,
         connect,
-        management,
         active: Arc::clone(&active),
         #[cfg(windows)]
         data_plane_lifecycle: AsyncMutex::new(()),
@@ -754,7 +743,6 @@ async fn build_daemon_inner(
         #[cfg(target_os = "linux")]
         tun_watch_token: Mutex::new(None),
     });
-    daemon.management.bind_daemon(&daemon);
     daemon.connect.start_invite_delivery(token.clone());
     tokio::spawn(Arc::clone(&daemon.registry).republish_destructions());
 

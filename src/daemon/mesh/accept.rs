@@ -1989,7 +1989,6 @@ impl AcceptHandler {
 #[derive(Clone)]
 struct MeshProtocol {
     connections: Arc<ConnectionManager>,
-    management: Arc<ManagementService>,
 }
 
 impl std::fmt::Debug for MeshProtocol {
@@ -2000,7 +1999,6 @@ impl std::fmt::Debug for MeshProtocol {
 
 impl iroh::protocol::ProtocolHandler for MeshProtocol {
     async fn accept(&self, conn: Connection) -> Result<(), iroh::protocol::AcceptError> {
-        self.management.connection_established(conn.remote_id());
         Arc::clone(&self.connections)
             .drive_mesh_connection(conn, false)
             .await;
@@ -2033,7 +2031,6 @@ macro_rules! service_protocol {
 service_protocol!(FilesProtocol, FileService, accept_file_offer);
 service_protocol!(PairProtocol, FileService, accept_pair_request);
 service_protocol!(ConnectProtocol, ConnectService, accept_connect_request);
-service_protocol!(ManagementProtocol, ManagementService, accept_connection);
 
 pub(crate) struct ProtocolRouter {
     blobs: Arc<BlobsProtocol>,
@@ -2045,7 +2042,6 @@ pub(crate) struct ProtocolRouter {
     /// accept arm. The accept loop delegates to this; `Daemon` holds the same
     /// handle for the IPC-side connect commands.
     connect: Arc<ConnectService>,
-    management: Arc<ManagementService>,
     /// The per-peer mesh connection driver: owns the per-network handler registry,
     /// the frame demux, and the ping-probe map. The mesh ALPN is delegated here;
     /// register/handler_for/`pending_pongs` calls pass through to it.
@@ -2057,14 +2053,12 @@ impl ProtocolRouter {
         blobs: BlobsProtocol,
         files: Arc<FileService>,
         connect: Arc<ConnectService>,
-        management: Arc<ManagementService>,
         conn: Arc<ConnectionManager>,
     ) -> Self {
         Self {
             blobs: Arc::new(blobs),
             files,
             connect,
-            management,
             conn_mngr: conn,
         }
     }
@@ -2094,7 +2088,6 @@ impl ProtocolRouter {
     pub(crate) fn build_router(&self, endpoint: Endpoint) -> iroh::protocol::Router {
         let files = || Arc::clone(&self.files);
         let connect = || Arc::clone(&self.connect);
-        let management = || Arc::clone(&self.management);
         let mut builder = iroh::protocol::Router::builder(endpoint)
             .accept(iroh_blobs::protocol::ALPN, Arc::clone(&self.blobs))
             .accept(transport::FILES_ALPN, FilesProtocol(files()));
@@ -2104,19 +2097,11 @@ impl ProtocolRouter {
         for alpn in [transport::CONNECT_ALPN, transport::INVITE_ALPN] {
             builder = builder.accept(alpn, ConnectProtocol(connect()));
         }
-        for alpn in [
-            crate::management::ALPN,
-            crate::management::V2_ALPN,
-            crate::management::LEGACY_ALPN,
-        ] {
-            builder = builder.accept(alpn, ManagementProtocol(management()));
-        }
         for alpn in transport::mesh_alpns() {
             builder = builder.accept(
                 alpn,
                 MeshProtocol {
                     connections: Arc::clone(&self.conn_mngr),
-                    management: management(),
                 },
             );
         }
@@ -2132,7 +2117,6 @@ impl ProtocolRouter {
         conn: Connection,
         pre_registered: bool,
     ) {
-        self.management.connection_established(conn.remote_id());
         Arc::clone(&self.conn_mngr)
             .drive_mesh_connection(conn, pre_registered)
             .await;

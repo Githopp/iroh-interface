@@ -3,7 +3,7 @@
 // client built on top.
 use rayfish::term::{layout, picker, progress, style};
 use rayfish::{
-    DNS_DOMAIN, apply, config, daemon, firewall, hostname, invite, ipc, membership, shutdown, stats,
+    DNS_DOMAIN, config, daemon, firewall, hostname, invite, ipc, membership, shutdown, stats,
 };
 
 use std::collections::BTreeMap;
@@ -141,8 +141,6 @@ fn json_requested(command: &Command) -> bool {
         | Command::Mdns { json, .. }
         | Command::Dns { json, .. }
         | Command::Pair { json, .. }
-        | Command::Machines { json, .. }
-        | Command::Controller { json, .. }
         | Command::Identityof { json, .. }
         | Command::Alias { json, .. }
         | Command::Group { json, .. }
@@ -174,13 +172,7 @@ async fn run() -> Result<()> {
     init_tracing();
 
     match cli.command {
-        Command::Leave { name, delegate } => match delegate {
-            Some(machine) => {
-                let network = ipc::NetworkName::new(name);
-                ipc_delegated_leave(&machine, &network).await
-            }
-            None => ipc_leave(&name).await,
-        },
+        Command::Leave { name } => ipc_leave(&name).await,
         Command::Create {
             open,
             closed: _,
@@ -202,36 +194,23 @@ async fn run() -> Result<()> {
             hostname,
             tor,
             auto_accept_firewall,
-            delegate,
             group,
-        } => match delegate {
-            Some(machine) => {
-                if tor || name.is_some() || group.is_some() {
-                    anyhow::bail!("--delegate does not support --tor, --name, or --group")
-                }
-                let network = ipc::NetworkName::new(network_key);
-                let hostname = hostname.map(|value| value.parse()).transpose()?;
-                ipc_delegated_join(&machine, &network, hostname, auto_accept_firewall, true).await
-            }
-            None => {
-                ipc_join(
-                    &network_key,
-                    name.as_deref(),
-                    hostname,
-                    tor,
-                    auto_accept_firewall,
-                    true,
-                    group,
-                )
-                .await
-            }
-        },
+        } => {
+            ipc_join(
+                &network_key,
+                name.as_deref(),
+                hostname,
+                tor,
+                auto_accept_firewall,
+                true,
+                group,
+            )
+            .await
+        }
         Command::Nuke { name, force } => ipc_nuke(&name, force).await,
         Command::Kick { network, peer, yes } => ipc_kick(&network, &peer, yes).await,
         Command::Ephemeral { network, arg } => ipc_ephemeral(&network, &arg).await,
-        Command::Status {
-            machines, with_ips, ..
-        } => ipc_status(machines, with_ips).await,
+        Command::Status { with_ips, .. } => ipc_status(with_ips).await,
         Command::Daemon { cleanup: true } => {
             check_root();
             cmd_daemon_cleanup()
@@ -252,8 +231,7 @@ async fn run() -> Result<()> {
             hostname,
             enable_ssh,
             settings,
-            controller,
-        } => cmd_up(hostname, controller, enable_ssh, settings).await,
+        } => cmd_up(hostname, enable_ssh, settings).await,
         Command::Down => ipc_down().await,
         Command::Stop => cmd_stop().await,
         Command::Start => cmd_start().await,
@@ -316,13 +294,6 @@ async fn run() -> Result<()> {
         Command::Ssh { action, json: _ } => ipc_firewall_ssh(action).await,
         Command::ExitNode { action, json: _ } => ipc_exit_node(action).await,
         Command::V4Bridge { json: _ } => ipc_v4_bridge().await,
-        Command::Apply {
-            spec,
-            prune,
-            dry_run,
-            invite_missing,
-            example,
-        } => ipc_apply(spec, prune, dry_run, invite_missing, example).await,
         Command::Hostname { network, name } => ipc_set_hostname(&network, &name).await,
         Command::Rename { network, new_name } => ipc_rename(&network, &new_name).await,
         Command::Identityof { peer, hostname, .. } => {
@@ -342,8 +313,6 @@ async fn run() -> Result<()> {
             json: _,
         } => cmd_pair(action, ticket).await,
         Command::Unpair { device } => ipc_unpair(&device).await,
-        Command::Machines { action, json: _ } => ipc_machines(action).await,
-        Command::Controller { action, json: _ } => ipc_controller(action).await,
         Command::Open { uri } => cmd_open(&uri).await,
         Command::Version => {
             println!("ray {FULL_VERSION}");
@@ -580,103 +549,15 @@ mod tests {
             }
         ));
         for flag in ["--with-ips", "--ips"] {
-            let cli = Cli::try_parse_from(["ray", "status", flag, "--machines", "--json"]).unwrap();
+            let cli = Cli::try_parse_from(["ray", "status", flag, "--json"]).unwrap();
             assert!(matches!(
                 cli.command,
                 Command::Status {
                     with_ips: true,
-                    machines: true,
                     json: true,
+                    ..
                 }
             ));
-        }
-    }
-
-    #[test]
-    fn delegated_network_commands_parse_machine_and_network_types() {
-        let join =
-            Cli::try_parse_from(["ray", "join", "--delegate", "build-box", "infra"]).unwrap();
-        match join.command {
-            Command::Join {
-                network_key,
-                delegate: Some(machine),
-                ..
-            } => {
-                assert_eq!(network_key, "infra");
-                assert_eq!(machine.as_ref(), "build-box");
-            }
-            _ => panic!("wrong command"),
-        }
-
-        let leave =
-            Cli::try_parse_from(["ray", "leave", "--delegate", "build-box", "infra"]).unwrap();
-        assert!(matches!(
-            leave.command,
-            Command::Leave {
-                name,
-                delegate: Some(machine),
-            } if name == "infra" && machine.as_ref() == "build-box"
-        ));
-    }
-
-    #[test]
-    fn up_parses_controller_ticket() {
-        let controller = iroh::EndpointAddr::from(iroh::SecretKey::generate().public());
-        let expected = ipc::EnrollmentTicket::new(controller, [7; 32]);
-        let encoded = expected.to_string();
-        let cli = Cli::try_parse_from(["ray", "up", "--controller", encoded.as_str()]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Up {
-                controller: Some(ticket),
-                ..
-            } if ticket == expected
-        ));
-    }
-
-    #[test]
-    fn up_settings_combine_with_controller_and_hostname() {
-        let controller = iroh::EndpointAddr::from(iroh::SecretKey::generate().public());
-        let ticket = ipc::EnrollmentTicket::new(controller, [7; 32]);
-        let encoded = ticket.to_string();
-        let cli = Cli::try_parse_from([
-            "ray",
-            "up",
-            "--controller",
-            &encoded,
-            "--hostname",
-            "build-box",
-            "--enable",
-            "v4-bridge",
-            "--set",
-            "dns=partial",
-            "--enable",
-            "firewall.reject",
-            "--set",
-            "dns=off",
-        ])
-        .unwrap();
-        match cli.command {
-            Command::Up {
-                controller,
-                hostname,
-                settings,
-                ..
-            } => {
-                assert_eq!(controller, Some(ticket));
-                assert_eq!(hostname.as_deref(), Some("build-box"));
-                let expected: Vec<UpSetting> = [
-                    "v4-bridge=on",
-                    "dns=partial",
-                    "firewall.reject=on",
-                    "dns=off",
-                ]
-                .into_iter()
-                .map(|s| s.parse().unwrap())
-                .collect();
-                assert_eq!(settings, expected);
-            }
-            _ => panic!("wrong command"),
         }
     }
 

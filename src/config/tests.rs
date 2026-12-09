@@ -682,60 +682,38 @@ fn v4_bridge_defaults_on_and_preserves_explicit_off() {
     assert!(!load_in(tmp.path()).expect("reload settings").v4_bridge);
 }
 
+/// A `settings.toml` written by a build that still had remote machine
+/// management keeps loading: neither `AppConfig` nor `NetworkConfig` has
+/// `deny_unknown_fields`, so the removed `machines` / `controllers` entries and
+/// the `managed_ssh_allow` network key are ignored rather than failing the
+/// whole file.
 #[test]
-fn management_state_roundtrips_with_typed_values() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let controller_key = SecretKey::generate();
-    let controller = controller_key.public();
-    let machine = test_id(32);
-    let enrolled_at = UnixTimestampSecs::from_secs(100);
-    let last_seen = UnixTimestampSecs::from_secs(200);
-    let cfg = AppConfig {
-        controllers: vec![ControllerGrant {
-            identity: controller,
-            enrolled_at,
-            receipt: Some(EnrollmentReceipt::issue(
-                &controller_key,
-                machine,
-                enrolled_at,
-            )),
-        }],
-        managed_machines: vec![ManagedMachine {
-            identity: machine,
-            hostname: "build-box".parse().unwrap(),
-            enrolled_at,
-            last_seen: Some(last_seen),
-        }],
-        forgotten_machines: vec![test_id(33)],
-        enrollment_credentials: vec![EnrollmentCredential {
-            id: ray_proto::ipc::EnrollmentCredentialId::new("abc123".to_string()),
-            secret_hash: blake3::hash(b"fabricated enrollment secret"),
-            expires_at: UnixTimestampSecs::from_secs(300),
-            reusable: true,
-            enrolled_machines: vec![machine],
-            revoked: false,
-        }],
-        ..Default::default()
-    };
-    save_settings_in(dir, &cfg).unwrap();
+fn config_with_removed_management_keys_still_loads() {
+    let text = format!(
+        "\
+mdns_enabled = false
 
-    let loaded = load_in(dir).unwrap();
-    assert_eq!(loaded.controllers, cfg.controllers);
-    assert_eq!(loaded.managed_machines, cfg.managed_machines);
-    assert_eq!(loaded.forgotten_machines, cfg.forgotten_machines);
-    assert_eq!(loaded.enrollment_credentials, cfg.enrollment_credentials);
-}
+[[machines]]
+identity = '{}'
+hostname = \"build-box\"
+enrolled_at = 100
 
-#[test]
-fn legacy_controller_grant_loads_without_a_receipt() {
-    let settings: AppConfig = toml::from_str(&format!(
-        "[[controllers]]\nidentity = '{}'\nenrolled_at = 100\n",
-        test_id(31)
-    ))
-    .unwrap();
-    assert!(settings.controllers[0].receipt.is_none());
-    assert!(settings.forgotten_machines.is_empty());
+[[controllers]]
+identity = '{}'
+enrolled_at = 100
+
+[[networks]]
+name = \"home\"
+managed_ssh_allow = []
+",
+        test_id(31),
+        test_id(32)
+    );
+    let cfg: AppConfig = toml::from_str(&text).expect("legacy settings.toml must keep loading");
+    // The neighbouring known keys still apply; the unknown ones are dropped.
+    assert!(!cfg.mdns_enabled);
+    assert_eq!(cfg.networks.len(), 1);
+    assert_eq!(cfg.networks[0].name, "home");
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! Property tests for the decoders that read bytes from someone else: peers on
-//! the mesh, files, pair, connect and management ALPNs, any local user on the
+//! the mesh, files, pair and connect ALPNs, any local user on the
 //! IPC socket, and anyone publishing to the DHT.
 //!
 //! Random bytes rarely get past a msgpack decoder's first byte, so most
@@ -18,7 +18,6 @@ use rayfish::dht::{
     decode_network_record, encode_network_record, mesh_version_from_record, verify_network_record,
 };
 use rayfish::ipc::IpcMessage;
-use rayfish::management::ManagementMsg;
 use rayfish::membership::decode_group_blob;
 use rayfish::term::style::{printable, printable_lines};
 use serde::de::DeserializeOwned;
@@ -235,20 +234,17 @@ proptest! {
     }
 
     /// Pair, file and unpair streams carry `PairMsg`; `ray connect` and
-    /// private invitations carry `ConnectMsg`; a controller and its machines
-    /// exchange `ManagementMsg`.
+    /// private invitations carry `ConnectMsg`.
     #[test]
     fn peer_message_decode_never_panics(
         pair in tagged(variant_names::<PairMsg>()),
         connect in tagged(variant_names::<ConnectMsg>()),
-        management in tagged(variant_names::<ManagementMsg>()),
         reply in tagged(variant_names::<FileReply>()),
         hurt in damage(),
     ) {
         for (msg, decode) in [
             (pair, decodes_or_errs::<PairMsg> as fn(&[u8])),
             (connect, decodes_or_errs::<ConnectMsg>),
-            (management, decodes_or_errs::<ManagementMsg>),
             (reply, decodes_or_errs::<FileReply>),
         ] {
             let bytes = encode(&msg);
@@ -287,7 +283,6 @@ proptest! {
         decodes_or_errs::<ControlFrame>(&bytes);
         decodes_or_errs::<PairMsg>(&bytes);
         decodes_or_errs::<ConnectMsg>(&bytes);
-        decodes_or_errs::<ManagementMsg>(&bytes);
         decodes_or_errs::<DeviceCert>(&bytes);
     }
 }

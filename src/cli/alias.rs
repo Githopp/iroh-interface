@@ -1,6 +1,6 @@
 //! `ray alias` handlers: bind/list/remove node-local, per-network aliases for a
-//! user identity. Aliases are display-only (shown inline in `ray status`) and
-//! seed `ray apply`'s `aliases:` map; they never reach the signed blob.
+//! user identity. Aliases are display-only (shown inline in `ray status`); they
+//! never reach the signed blob.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Display, Formatter};

@@ -33,17 +33,12 @@ pub(crate) enum JoinCoordinator {
     /// when the fetched roster does not flag it, so a stale roster cannot
     /// strand an invite or pairing join.
     Preferred(EndpointId),
-    /// Dial only it, and only when the signed roster flags it a coordinator.
-    /// A controller's delegated join uses this: falling through to the
-    /// network's other coordinators would let a controller that holds some
-    /// network's invite secret enroll the machine in a network it does not run.
-    Required(EndpointId),
 }
 
 impl JoinCoordinator {
     pub(crate) fn id(self) -> EndpointId {
         match self {
-            Self::Preferred(id) | Self::Required(id) => id,
+            Self::Preferred(id) => id,
         }
     }
 }
@@ -56,17 +51,6 @@ pub(crate) fn fresh_join_dial_order(
     me: EndpointId,
 ) -> Result<Vec<EndpointId>> {
     let order = match coordinator {
-        Some(JoinCoordinator::Required(required)) => {
-            anyhow::ensure!(
-                required != me
-                    && members
-                        .iter()
-                        .any(|m| m.identity == required && m.is_coordinator),
-                "{} is not a coordinator of this network",
-                required.fmt_short()
-            );
-            vec![required]
-        }
         Some(JoinCoordinator::Preferred(preferred)) => {
             let mut order = coordinator_dial_order(preferred, members, me);
             if preferred != me && !order.contains(&preferred) {

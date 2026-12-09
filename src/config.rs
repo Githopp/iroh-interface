@@ -19,12 +19,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use iroh::{EndpointId, SecretKey};
-use ray_proto::ipc::{MachineHostname, UnixTimestampSecs};
+use ray_proto::ipc::UnixTimestampSecs;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::control::DeviceCert;
 use crate::endpoint_hints::{self, EndpointHint};
-use crate::management::EnrollmentReceipt;
 use crate::membership::GroupMode;
 
 /// Per-network transport preference. Defined in `ray-proto` (shared with GUI

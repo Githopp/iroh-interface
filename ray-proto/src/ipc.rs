@@ -14,8 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bytes::{Bytes, BytesMut};
-use iroh::{EndpointAddr, EndpointId};
-use iroh_tickets::{ParseError as TicketParseError, Ticket};
+use iroh::EndpointId;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
@@ -331,58 +330,6 @@ pub enum IpcMessage {
         /// Device identifier: hostname, mesh IP, short id, or full endpoint id.
         device: String,
     },
-    /// Creates a controller ticket for enrolling one or more machines.
-    MachineEnrollmentCreate {
-        expires_in: Duration,
-        reusable: bool,
-    },
-    /// Lists controller tickets and their current status.
-    MachineEnrollmentList,
-    /// Revokes a controller ticket.
-    MachineEnrollmentRevoke {
-        credential: EnrollmentCredentialSelector,
-    },
-    /// Enrolls this machine with the controller identified by `ticket`.
-    EnrollController {
-        ticket: EnrollmentTicket,
-    },
-    /// Lists controllers authorized to manage this machine.
-    ControllerList,
-    /// Revokes one controller, or all controllers when `identity` is absent.
-    ControllerRevoke {
-        identity: Option<ControllerSelector>,
-    },
-    /// Lists machines enrolled with this controller.
-    ManagedMachines {
-        probe: bool,
-    },
-    /// Removes one enrolled machine from this controller.
-    ManagedMachineForget {
-        machine: ManagedMachineSelector,
-    },
-    /// Confirms an existing remote controller grant and issues its recovery receipt.
-    ManagedMachineConfirm {
-        machine: EndpointId,
-    },
-    /// Asks an enrolled machine to join a network.
-    DelegatedJoin {
-        machine: ManagedMachineSelector,
-        network: NetworkName,
-        hostname: Option<MachineHostname>,
-        auto_accept_firewall: bool,
-        auto_accept_files: bool,
-    },
-    /// Asks an enrolled machine to leave a network.
-    DelegatedLeave {
-        machine: ManagedMachineSelector,
-        network: NetworkName,
-    },
-    /// Replace the apply-managed mesh SSH grants on an enrolled machine.
-    DelegatedSshApply {
-        machine: EndpointId,
-        network: NetworkName,
-        grants: BTreeMap<String, Vec<String>>,
-    },
     /// Authorize a local user (by UID) to control the daemon without root, the
     /// way `tailscale up --operator` does. Root-only.
     SetOperator {
@@ -402,7 +349,7 @@ pub enum IpcMessage {
         reusable: bool,
     },
     /// Deliver an invite privately to `recipient` for a network this node
-    /// coordinates (`ray apply --invite-missing`). Queued while unreachable.
+    /// coordinates. Queued while unreachable.
     InviteDeliver {
         network: NetworkName,
         recipient: EndpointId,
@@ -695,25 +642,6 @@ pub enum IpcMessage {
     PairedDevices {
         devices: Vec<PairedDeviceInfo>,
     },
-    /// Returns a newly created machine-enrollment ticket.
-    MachineEnrollmentCreated {
-        id: EnrollmentCredentialId,
-        ticket: EnrollmentTicket,
-        expires_at: UnixTimestampSecs,
-        reusable: bool,
-    },
-    /// Returns controller tickets and their current status.
-    MachineEnrollments {
-        enrollments: Vec<MachineEnrollmentInfo>,
-    },
-    /// Returns controllers authorized to manage this machine.
-    Controllers {
-        controllers: Vec<ControllerInfo>,
-    },
-    /// Returns machines enrolled with this controller.
-    ManagedMachinesResponse {
-        machines: Vec<ManagedMachineInfo>,
-    },
     /// Nodes seen on the LAN over mDNS (reply to `ListLanPeers`).
     LanPeersList {
         peers: Vec<LanPeerInfo>,
@@ -868,78 +796,6 @@ pub struct PairedDeviceInfo {
     pub hostname: Option<String>,
     /// Networks this device is currently a member of.
     pub networks: Vec<String>,
-}
-
-/// Status of one controller ticket.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MachineEnrollmentInfo {
-    /// Short identifier used to select the credential.
-    pub id: EnrollmentCredentialId,
-    /// Expiration time in seconds since the Unix epoch.
-    pub expires_at: UnixTimestampSecs,
-    /// Whether the credential may enroll more than one machine.
-    pub reusable: bool,
-    /// Number of distinct machines enrolled with the credential.
-    pub uses: u64,
-    /// Current credential status.
-    pub status: MachineEnrollmentStatus,
-}
-
-/// Lifecycle state of a controller ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum MachineEnrollmentStatus {
-    /// Valid and unused.
-    Pending,
-    /// Consumed by a machine and not reusable.
-    Used,
-    /// Past its expiration time.
-    Expired,
-    /// Explicitly revoked by the controller.
-    Revoked,
-}
-
-/// Controller authorized to manage the local machine.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ControllerInfo {
-    /// Controller endpoint identity.
-    pub identity: EndpointId,
-    /// Enrollment time in seconds since the Unix epoch.
-    pub enrolled_at: UnixTimestampSecs,
-}
-
-/// Machine enrolled with the local controller.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ManagedMachineInfo {
-    /// Machine endpoint identity.
-    pub identity: EndpointId,
-    /// Stable hostname used by delegated commands.
-    pub hostname: MachineHostname,
-    /// Enrollment time in seconds since the Unix epoch.
-    pub enrolled_at: UnixTimestampSecs,
-    /// Last successful contact time in seconds since the Unix epoch.
-    pub last_seen: Option<UnixTimestampSecs>,
-    /// Result of the latest status probe.
-    pub state: ManagedMachineState,
-    /// Networks reported by the latest successful status probe.
-    #[serde(default)]
-    pub networks: Vec<NetworkName>,
-}
-
-/// Reachability and authorization state of an enrolled machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum ManagedMachineState {
-    /// The machine responded and authorized this controller.
-    Online,
-    /// The machine did not respond.
-    Offline,
-    /// The machine responded but no longer authorizes this controller.
-    Unauthorized,
-    /// The machine was not probed.
-    Unknown,
 }
 
 /// Whole seconds since the Unix epoch.
@@ -1108,139 +964,6 @@ impl From<NetworkName> for String {
         network.0
     }
 }
-
-/// Short identifier for a stored enrollment credential.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct EnrollmentCredentialId(String);
-
-string_newtype!(
-    EnrollmentCredentialId,
-    "Wraps an enrollment credential identifier."
-);
-
-/// Full or prefix selector for an enrollment credential.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct EnrollmentCredentialSelector(String);
-
-string_newtype!(
-    EnrollmentCredentialSelector,
-    "Wraps an enrollment credential selector."
-);
-
-/// Shareable capability for enrolling a machine with a controller.
-///
-/// The ticket contains current dialing information for the controller and a
-/// secret enrollment credential. Treat its string form as a secret.
-#[derive(Clone, PartialEq, Eq)]
-pub struct EnrollmentTicket {
-    controller: EndpointAddr,
-    secret: [u8; 32],
-}
-
-#[derive(Serialize, Deserialize)]
-enum EnrollmentTicketWireFormat {
-    Variant1 {
-        controller: EndpointAddr,
-        secret: [u8; 32],
-    },
-}
-
-impl EnrollmentTicket {
-    /// Creates a ticket for `controller` using the supplied enrollment secret.
-    pub fn new(controller: EndpointAddr, secret: [u8; 32]) -> Self {
-        Self { controller, secret }
-    }
-
-    /// Returns the controller address carried by the ticket.
-    pub fn controller(&self) -> &EndpointAddr {
-        &self.controller
-    }
-
-    /// Returns the secret credential carried by the ticket.
-    pub fn secret(&self) -> &[u8; 32] {
-        &self.secret
-    }
-}
-
-impl Ticket for EnrollmentTicket {
-    const KIND: &'static str = "raymachine";
-
-    fn encode_bytes(&self) -> Vec<u8> {
-        let wire = EnrollmentTicketWireFormat::Variant1 {
-            controller: self.controller.clone(),
-            secret: self.secret,
-        };
-        postcard::to_stdvec(&wire)
-            .expect("enrollment ticket fields always have a valid postcard representation")
-    }
-
-    fn decode_bytes(bytes: &[u8]) -> Result<Self, TicketParseError> {
-        let EnrollmentTicketWireFormat::Variant1 { controller, secret } =
-            postcard::from_bytes(bytes)?;
-        Ok(Self { controller, secret })
-    }
-}
-
-impl fmt::Debug for EnrollmentTicket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("EnrollmentTicket([redacted])")
-    }
-}
-
-impl fmt::Display for EnrollmentTicket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.encode_string())
-    }
-}
-
-impl FromStr for EnrollmentTicket {
-    type Err = TicketParseError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::decode_string(value.trim())
-    }
-}
-
-impl Serialize for EnrollmentTicket {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(&self.encode_string())
-    }
-}
-
-impl<'de> Deserialize<'de> for EnrollmentTicket {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::from_str(&value).map_err(serde::de::Error::custom)
-    }
-}
-
-/// Hostname, short identity, or full identity selecting a managed machine.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ManagedMachineSelector(String);
-
-string_newtype!(ManagedMachineSelector, "Wraps a managed-machine selector.");
-
-impl From<EndpointId> for ManagedMachineSelector {
-    fn from(identity: EndpointId) -> Self {
-        Self(identity.to_string())
-    }
-}
-
-/// Full or prefix endpoint identity selecting a controller.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ControllerSelector(String);
-
-string_newtype!(ControllerSelector, "Wraps a controller selector.");
 
 /// One roster row a pending kick would remove (reply to an unconfirmed
 /// [`IpcMessage::Kick`]).
@@ -2191,32 +1914,6 @@ mod tests {
     }
 
     #[test]
-    fn management_state_names_match_their_serde_names() {
-        for status in [
-            MachineEnrollmentStatus::Pending,
-            MachineEnrollmentStatus::Used,
-            MachineEnrollmentStatus::Expired,
-            MachineEnrollmentStatus::Revoked,
-        ] {
-            let bytes = rmp_serde::to_vec(&status).expect("a unit variant serializes");
-            let serde_name: String =
-                rmp_serde::from_slice(&bytes).expect("a unit variant is a string");
-            assert_eq!(serde_name, <&str>::from(status));
-        }
-        for state in [
-            ManagedMachineState::Online,
-            ManagedMachineState::Offline,
-            ManagedMachineState::Unauthorized,
-            ManagedMachineState::Unknown,
-        ] {
-            let bytes = rmp_serde::to_vec(&state).expect("a unit variant serializes");
-            let serde_name: String =
-                rmp_serde::from_slice(&bytes).expect("a unit variant is a string");
-            assert_eq!(serde_name, <&str>::from(state));
-        }
-    }
-
-    #[test]
     fn test_request_roundtrip() {
         let req = IpcMessage::Create {
             mode: GroupMode::Open,
@@ -2637,61 +2334,6 @@ mod tests {
         assert!("-build-box".parse::<MachineHostname>().is_err());
         let encoded = rmp_serde::to_vec_named("Build Box").unwrap();
         assert!(rmp_serde::from_slice::<MachineHostname>(&encoded).is_err());
-    }
-
-    #[test]
-    fn delegated_join_roundtrip_preserves_domain_types() {
-        let request = IpcMessage::DelegatedJoin {
-            machine: ManagedMachineSelector::new("build-box".to_string()),
-            network: NetworkName::new("infra".to_string()),
-            hostname: Some("build-box".parse().unwrap()),
-            auto_accept_firewall: true,
-            auto_accept_files: true,
-        };
-        let decoded = roundtrip(&request);
-        match decoded {
-            IpcMessage::DelegatedJoin {
-                machine,
-                network,
-                hostname,
-                ..
-            } => {
-                assert_eq!(machine.as_ref(), "build-box");
-                assert_eq!(network.as_ref(), "infra");
-                assert_eq!(hostname.unwrap().as_ref(), "build-box");
-            }
-            other => panic!("wrong variant: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn enrollment_ticket_debug_is_redacted() {
-        let controller = EndpointAddr::from(iroh::SecretKey::generate().public());
-        let ticket = EnrollmentTicket::new(controller, [7; 32]);
-        let debug = format!("{ticket:?}");
-        assert_eq!(debug, "EnrollmentTicket([redacted])");
-    }
-
-    #[test]
-    fn enrollment_ticket_string_and_ipc_roundtrip() {
-        let controller = EndpointAddr::from(iroh::SecretKey::generate().public());
-        let ticket = EnrollmentTicket::new(controller.clone(), [7; 32]);
-
-        let encoded = ticket.to_string();
-        assert!(encoded.starts_with("raymachine"));
-        let decoded: EnrollmentTicket = encoded.parse().unwrap();
-        assert_eq!(decoded.controller(), &controller);
-        assert_eq!(decoded.secret(), &[7; 32]);
-
-        let ipc_bytes = rmp_serde::to_vec_named(&ticket).unwrap();
-        let ipc_decoded: EnrollmentTicket = rmp_serde::from_slice(&ipc_bytes).unwrap();
-        assert_eq!(ipc_decoded, ticket);
-    }
-
-    #[test]
-    fn enrollment_ticket_rejects_another_ticket_kind() {
-        let error = "endpointaaaa".parse::<EnrollmentTicket>().unwrap_err();
-        assert!(error.to_string().contains("wrong prefix"));
     }
 
     #[test]

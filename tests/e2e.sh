@@ -8,7 +8,6 @@
 #   connect       2-peer `ray connect` direct test     (tests/e2e/connect)
 #   firewall      3-peer suggested-firewall + rule matrix (tests/e2e/firewall)
 #   closed-net    3-peer admission + lifecycle commands (tests/e2e/closed-net)
-#   apply         3-peer declarative `ray apply` deploy       (tests/e2e/apply)
 #   invites       3-peer private invites + inbound gate      (tests/e2e/invites)
 #   dns           2-peer Magic DNS resolution + resolv.conf takeover (tests/e2e/dns)
 #   ssh           2-peer mesh SSH (`ray firewall ssh`) allow/deny matrix (tests/e2e/ssh)
@@ -17,9 +16,6 @@
 #   reliability   4-peer full-mesh packet-loss test (ping + iperf3 UDP) (tests/e2e/reliability)
 #   restore-offline 3-peer member-restore-with-coordinator-offline test (tests/e2e/restore-offline)
 #   unpair        3-peer `ray unpair` device-cert revocation test (tests/e2e/unpair)
-#   manage        3-peer remote management: enrollment, delegated join/leave and
-#                 SSH grants, refused outside networks the controller coordinates
-#                 (tests/e2e/manage)
 #   coordinators  5-peer multi-coordinator network: edits on each coordinator,
 #                 restarts, a lagging coordinator, racing joins (tests/e2e/coordinators)
 #   churn         4-peer churn test: repeated flap, kick + nuke delivered while a
@@ -97,9 +93,6 @@ scenario_meta(){
     closed-net)  DIR="$ROOT/tests/e2e/closed-net"
                  NAMES=(rayfish-closednet-a rayfish-closednet-b rayfish-closednet-c)
                  LABELS=(srv-a srv-b srv-c) ;;
-    apply)       DIR="$ROOT/tests/e2e/apply"
-                 NAMES=(rayfish-apply-a rayfish-apply-b rayfish-apply-c)
-                 LABELS=(srv-a srv-b srv-c) ;;
     invites)     DIR="$ROOT/tests/e2e/invites"
                  NAMES=(rayfish-invites-a rayfish-invites-b rayfish-invites-c)
                  LABELS=(srv-a srv-b srv-c) ;;
@@ -121,9 +114,6 @@ scenario_meta(){
     restore-offline) DIR="$ROOT/tests/e2e/restore-offline"
                  NAMES=(rayfish-restore-a rayfish-restore-b rayfish-restore-c)
                  LABELS=(srv-a srv-b srv-c) ;;
-    manage)      DIR="$ROOT/tests/e2e/manage"
-                 NAMES=(rayfish-manage-c rayfish-manage-m rayfish-manage-y)
-                 LABELS=(srv-c srv-m srv-y) ;;
     unpair)      DIR="$ROOT/tests/e2e/unpair"
                  NAMES=(rayfish-unpair-a rayfish-unpair-b rayfish-unpair-c)
                  LABELS=(srv-a srv-b srv-c) ;;
@@ -155,7 +145,7 @@ case "$scenario" in -h|--help|help|"") usage 0 ;; esac
 # dispatcher per scenario (provision-if-needed + run, then teardown). Prints a
 # pass/fail summary and exits non-zero if any scenario failed.
 if [[ "$scenario" == all ]]; then
-  all_scenarios=(device-cert connect firewall closed-net apply invites dns ssh operator v4bridge reliability restore-offline manage unpair coordinators churn exit-node)
+  all_scenarios=(device-cert connect firewall closed-net invites dns ssh operator v4bridge reliability restore-offline unpair coordinators churn exit-node)
   passed=(); failed=(); skipped=()
   hint="check 'doctl compute droplet list'"
   [[ "$E2E_BACKEND" == "docker" ]] && hint="check 'docker ps -a'"

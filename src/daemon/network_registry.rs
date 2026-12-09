@@ -85,14 +85,6 @@ pub(crate) fn finish_interrupted_rename() {
     }
 }
 
-fn network_key_from_selector(selector: &str) -> Option<EndpointId> {
-    selector.parse().ok().or_else(|| {
-        crate::invite::decode_invite_code(selector)
-            .ok()
-            .map(|decoded| decoded.network_key)
-    })
-}
-
 /// What holds a local network name on this node. The name is also the file name
 /// of the network's config (`networks/<name>.toml`), so it stays held while only
 /// that file is left, as for a network whose restore has not landed: saving
@@ -1257,17 +1249,6 @@ impl NetworkRegistry {
         Ok((handle.network_key, Arc::clone(&handle.invite_lock)))
     }
 
-    /// Resolve an active network by its local name, public key, or invite code.
-    pub(crate) fn active_network_name(&self, selector: &str) -> Option<String> {
-        if self.networks.contains_key(selector) {
-            return Some(selector.to_string());
-        }
-        let network_key = network_key_from_selector(selector)?;
-        self.networks
-            .iter()
-            .find_map(|handle| (handle.network_key == network_key).then(|| handle.key().clone()))
-    }
-
     /// The name of any network whose roster already holds `peer`, if any. Used
     /// by `ray mdns scan` to mark which LAN neighbours are already reachable;
     /// unlike `existing_direct_network_with` this looks at every network, not
@@ -1459,7 +1440,6 @@ impl NetworkRegistry {
             // happens to be approved on the network later.
             direct_peer: direct.then_some(pre_approved_peer).flatten(),
             ssh_allow: vec![],
-            managed_ssh_allow: vec![],
             aliases: BTreeMap::new(),
             ephemeral_ttl_secs: None,
             exit_allow: vec![],
@@ -2169,24 +2149,6 @@ mod tests {
             .expect("the stuck task is no longer running");
         assert!(gone.is_err(), "it was aborted, dropping its sender unsent");
         assert_eq!(done_rx.await, Ok(()), "the prompt task finished on its own");
-    }
-
-    #[test]
-    fn network_selector_accepts_public_key_and_invite_code() {
-        let network_key = SecretKey::generate().public();
-        let coordinator = SecretKey::generate().public();
-        let invite = crate::invite::encode_invite_code(
-            &network_key,
-            &coordinator,
-            &crate::invite::generate_secret(),
-        );
-
-        assert_eq!(
-            network_key_from_selector(&network_key.to_string()),
-            Some(network_key)
-        );
-        assert_eq!(network_key_from_selector(&invite), Some(network_key));
-        assert_eq!(network_key_from_selector("field"), None);
     }
 
     #[test]

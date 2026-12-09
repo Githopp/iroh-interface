@@ -74,7 +74,6 @@ pub const QUIET_HOT_PATH_LOGS: &str = quiet_hot_path_logs!();
 /// per-send span above.
 pub const DEFAULT_LOG_FILTER: &str = concat!("info,rayfish=debug,", quiet_hot_path_logs!());
 
-pub mod apply;
 pub mod audit;
 #[cfg(any(target_os = "linux", all(feature = "desktop", unix)))]
 pub(crate) mod child;
@@ -107,7 +106,6 @@ mod listen_events;
 // that feature (Android) has no listener to bind.
 #[cfg(feature = "desktop")]
 mod listener;
-pub mod management;
 pub mod membership;
 pub mod network_name;
 #[cfg(feature = "desktop")]

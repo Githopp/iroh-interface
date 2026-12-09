@@ -55,7 +55,7 @@ pub(crate) enum Command {
     },
     /// Join an existing network using its room id or an invite code
     Join {
-        /// Network public key, invite code, or local network name with --delegate
+        /// Network public key or invite code
         network_key: String,
         /// Optional local alias for the network
         #[arg(long)]
@@ -71,9 +71,6 @@ pub(crate) enum Command {
         /// it, suggestions queue for `ray firewall accept`.
         #[arg(long)]
         auto_accept_firewall: bool,
-        /// Run the join on an enrolled machine instead of this one.
-        #[arg(long)]
-        delegate: Option<ipc::ManagedMachineSelector>,
         /// Assign the joined network to a local group/folder
         #[arg(long)]
         group: Option<String>,
@@ -84,9 +81,6 @@ pub(crate) enum Command {
         /// Three-word network name
         #[arg(add = complete::networks())]
         name: String,
-        /// Run the leave on an enrolled machine instead of this one.
-        #[arg(long)]
-        delegate: Option<ipc::ManagedMachineSelector>,
     },
     /// Leave a network, destroying it if the last coordinator
     Nuke {
@@ -133,9 +127,6 @@ pub(crate) enum Command {
         /// Emit machine-readable JSON instead of styled text
         #[arg(long, global = true)]
         json: bool,
-        /// Include managed machines in the status output
-        #[arg(long)]
-        machines: bool,
         /// Include IP addresses in the text output
         #[arg(long, visible_alias = "ips")]
         with_ips: bool,
@@ -170,9 +161,6 @@ pub(crate) enum Command {
             add = complete::node_settings_keys()
         )]
         settings: Vec<UpSetting>,
-        /// Enroll this machine with a controller after bringing the daemon up.
-        #[arg(long)]
-        controller: Option<ipc::EnrollmentTicket>,
     },
     /// Standby: take the data plane offline, staying connected to peers
     ///
@@ -205,8 +193,8 @@ pub(crate) enum Command {
     },
     /// Review and answer private network invitations
     ///
-    /// Coordinators send these with `ray apply --invite-missing`. Nothing joins
-    /// until you accept; declining also blocks the sender.
+    /// Coordinators may deliver these privately. Nothing joins until you
+    /// accept; declining also blocks the sender.
     Invitations {
         #[command(subcommand)]
         action: Option<InvitationAction>,
@@ -371,8 +359,7 @@ pub(crate) enum Command {
     /// Manage local, per-network aliases for peer identities
     ///
     /// A friendly name for a user identity. Node-local and display-only: shown
-    /// inline in `ray status` and used to seed a `ray apply` spec's `aliases:`
-    /// map. Never published to the network.
+    /// inline in `ray status`. Never published to the network.
     Alias {
         /// Network name
         #[arg(add = complete::networks())]
@@ -422,29 +409,6 @@ pub(crate) enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Reconcile trusted networks against a deploy spec file
-    ///
-    /// Creates missing trusted networks, publishes idempotent firewall
-    /// suggestions, SSH grants, and enrolled machines by hostname.
-    Apply {
-        /// Path to a YAML spec file (see `ray apply --example`).
-        #[arg(value_hint = clap::ValueHint::FilePath)]
-        spec: Option<String>,
-        /// Drop suggested-firewall subjects that are no longer in the spec.
-        #[arg(long)]
-        prune: bool,
-        /// Show what would change without applying it.
-        #[arg(long)]
-        dry_run: bool,
-        /// Mint one-time invites for hosts the spec expects but that haven't
-        /// joined yet (hostname-bound), and privately invite aliases that have
-        /// no joined device. Without this flag, they are only listed.
-        #[arg(long)]
-        invite_missing: bool,
-        /// Print an example spec file and exit.
-        #[arg(long, conflicts_with_all = ["spec", "prune", "dry_run", "invite_missing"])]
-        example: bool,
-    },
     /// Change your hostname on a network
     Hostname {
         /// Network name
@@ -467,9 +431,8 @@ pub(crate) enum Command {
     },
     /// Print a host's identity string
     ///
-    /// The value to paste into a `ray apply` spec's `aliases:` map. Resolves to
-    /// the user identity if the device is paired, else the device's transport
-    /// identity. Searches all networks; different identities sharing a name
+    /// Resolves to the user identity if the device is paired, else the
+    /// device's transport identity. Searches all networks; different identities sharing a name
     /// are listed in a table. The older `identityof <network> <hostname>` form
     /// limits the lookup to one network. The identity is also what `ray
     /// connect` takes. Requires a running daemon.
@@ -537,22 +500,6 @@ pub(crate) enum Command {
         /// (see `ray pair list`)
         #[arg(add = complete::paired_devices())]
         device: String,
-    },
-    /// List and enroll machines controlled by this node
-    Machines {
-        #[command(subcommand)]
-        action: Option<MachinesAction>,
-        /// Emit machine-readable JSON instead of styled text
-        #[arg(long, global = true)]
-        json: bool,
-    },
-    /// Manage controllers authorized by this machine
-    Controller {
-        #[command(subcommand)]
-        action: Option<ControllerAction>,
-        /// Emit machine-readable JSON instead of styled text
-        #[arg(long, global = true)]
-        json: bool,
     },
     /// Handle a rayfish:// deep link (join or pair)
     ///
@@ -633,48 +580,6 @@ pub(crate) enum PairAction {
     /// List this user's paired devices
     #[command(visible_alias = "ls")]
     List,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum MachinesAction {
-    /// Mint a machine-enrollment ticket
-    Enroll {
-        /// Allow this ticket to enroll more than one machine
-        #[arg(long)]
-        reusable: bool,
-        /// How long the ticket remains valid, such as 30m or 7d
-        #[arg(long)]
-        expires: Option<String>,
-    },
-    /// List enrollment tickets and their status
-    Enrollments,
-    /// Revoke an enrollment ticket
-    RevokeEnrollment {
-        credential: ipc::EnrollmentCredentialSelector,
-    },
-    /// Forget an enrolled machine from this controller
-    Forget {
-        machine: ipc::ManagedMachineSelector,
-    },
-    /// Confirm an existing machine for inventory recovery
-    Confirm {
-        /// Full endpoint ID of a machine that already trusts this controller
-        machine: EndpointId,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ControllerAction {
-    /// Enroll this machine using a controller ticket
-    Add { ticket: ipc::EnrollmentTicket },
-    /// List authorized controllers
-    List,
-    /// Revoke one controller, or all controllers with --all
-    Revoke {
-        identity: Option<ipc::ControllerSelector>,
-        #[arg(long, conflicts_with = "identity")]
-        all: bool,
-    },
 }
 
 #[derive(Subcommand)]

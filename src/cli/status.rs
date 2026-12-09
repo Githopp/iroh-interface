@@ -1,27 +1,10 @@
 //! CLI status & diagnostics output plus shared presentation helpers
 //! (`table`, `print_error`, …): status, down, set-hostname.
 
-use std::collections::HashMap;
-use std::fmt;
-
 use iroh::EndpointId;
+use std::collections::HashMap;
 
 use crate::*;
-
-struct ManagedMachineStateOutput(ipc::ManagedMachineState);
-
-impl fmt::Display for ManagedMachineStateOutput {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let value = <&str>::from(self.0);
-        match self.0 {
-            ipc::ManagedMachineState::Online => style::green_display(value).fmt(f),
-            ipc::ManagedMachineState::Offline | ipc::ManagedMachineState::Unknown => {
-                style::faint_display(value).fmt(f)
-            }
-            ipc::ManagedMachineState::Unauthorized => style::red_display(value).fmt(f),
-        }
-    }
-}
 
 /// Human-readable byte size (GiB/MiB/KiB/B) for traffic and transfer counters.
 pub(crate) fn format_bytes(b: u64) -> String {
@@ -272,11 +255,8 @@ struct StatusJson<'a> {
     inactive_networks: &'a [ipc::InactiveNetwork],
     pending_networks: &'a [String],
     connection_errors: &'a [ipc::ConnectionErrorInfo],
-    controllers: &'a [ipc::ControllerInfo],
     traffic: StatusTraffic,
     pending: StatusPending,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    managed_machines: Option<&'a [ipc::ManagedMachineInfo]>,
 }
 
 #[derive(serde::Serialize)]
@@ -287,10 +267,6 @@ struct StatusOutput<'a> {
     endpoint_id: &'a EndpointId,
     #[serde(skip)]
     nearby: &'a [ipc::LanPeerInfo],
-    #[serde(skip)]
-    machines: &'a [ipc::ManagedMachineInfo],
-    #[serde(skip)]
-    show_machines: bool,
     #[serde(skip)]
     with_ips: bool,
 }
@@ -398,34 +374,6 @@ impl DisplayOut for StatusOutput<'_> {
 
         print_nearby(self.nearby, with_ips);
 
-        if !json.controllers.is_empty() {
-            println!();
-            println!("  {}", style::faint("controlled by:"));
-            for controller in json.controllers {
-                let short_id = controller.identity.fmt_short().to_string();
-                println!(
-                    "    {}  {}",
-                    style::rose(&short_id),
-                    style::faint(&controller.identity.to_string())
-                );
-            }
-        }
-
-        if self.show_machines && !self.machines.is_empty() {
-            println!();
-            println!("  {}", style::faint("managed machines:"));
-            for machine in self.machines {
-                let short_id = machine.identity.fmt_short().to_string();
-                let state = ManagedMachineStateOutput(machine.state);
-                println!(
-                    "    {}  {}  {}",
-                    style::value(machine.hostname.as_ref()),
-                    style::rose(&short_id),
-                    state
-                );
-            }
-        }
-
         print_pending_summary(networks, json.pending.files, json.pending.connects);
 
         // Daemon/CLI version skew: after a self-update the CLI binary is new
@@ -451,7 +399,7 @@ impl DisplayOut for StatusOutput<'_> {
     }
 }
 
-pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()> {
+pub(crate) async fn ipc_status(with_ips: bool) -> Result<()> {
     let connected = match ipc::connect().await {
         Ok(stream) => Some(stream),
         // Being refused is not the same as nothing being there, and reporting a
@@ -525,7 +473,6 @@ pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()
             network_groups,
             ..
         }) => {
-            let (controllers, managed_machines) = ipc_management_overview(show_machines).await;
             let output = StatusOutput {
                 json: StatusJson {
                     endpoint: endpoint_id.to_string(),
@@ -547,7 +494,6 @@ pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()
                     inactive_networks: &inactive_networks,
                     pending_networks: &pending_networks,
                     connection_errors: &connection_errors,
-                    controllers: &controllers,
                     traffic: StatusTraffic {
                         packets_rx,
                         packets_tx,
@@ -558,12 +504,9 @@ pub(crate) async fn ipc_status(show_machines: bool, with_ips: bool) -> Result<()
                         files: pending_files,
                         connects: pending_connects,
                     },
-                    managed_machines: show_machines.then_some(managed_machines.as_slice()),
                 },
                 endpoint_id: &endpoint_id,
                 nearby: &lan_peers,
-                machines: &managed_machines,
-                show_machines,
                 with_ips,
             };
             printout(&output)?;
@@ -1304,7 +1247,6 @@ mod grouping_tests {
             inactive_networks: &[],
             pending_networks: &pending,
             connection_errors: &[],
-            controllers: &[],
             traffic: StatusTraffic {
                 packets_rx: 0,
                 packets_tx: 0,
@@ -1315,7 +1257,6 @@ mod grouping_tests {
                 files: 0,
                 connects: 0,
             },
-            managed_machines: None,
         };
         let json = serde_json::to_value(output).unwrap();
         assert_eq!(

@@ -1919,11 +1919,6 @@ async fn cancelling_a_second_hello_keeps_the_first_network_connection_driven() {
             Arc::new(transfers::TransferRegistry::new()),
         )),
         Arc::new(ConnectService::new(Arc::clone(&registry))),
-        Arc::new(ManagementService::new(
-            Arc::clone(&registry.transport),
-            Arc::clone(&registry),
-            SecretKey::generate(),
-        )),
         Arc::clone(&registry.conn),
     ));
     router.set_mesh_dispatch(MeshDispatch {

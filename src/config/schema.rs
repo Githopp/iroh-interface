@@ -369,13 +369,9 @@ pub struct NetworkConfig {
     /// `ssh_enabled` toggle is on. Empty = no peer may SSH in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh_allow: Vec<SshRule>,
-    /// SSH grants installed by a controller's deploy spec. Local grants remain
-    /// separate so a later apply cannot remove them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub managed_ssh_allow: Vec<SshRule>,
     /// Node-local, per-network aliases (`alias name -> identity string`), set via
     /// `ray alias`. Display-only convenience: shown inline in `ray status` and
-    /// used to seed `ray apply`'s `aliases:` map. Never published in the
+    /// used to render route labels. Never published in the
     /// GroupBlob.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aliases: BTreeMap<String, String>,
@@ -599,7 +595,6 @@ pub(crate) fn empty_network_config(name: &str) -> NetworkConfig {
         direct: false,
         direct_peer: None,
         ssh_allow: vec![],
-        managed_ssh_allow: vec![],
         aliases: BTreeMap::new(),
         ephemeral_ttl_secs: None,
         exit_allow: vec![],
@@ -700,43 +695,6 @@ pub struct DeviceGeneration {
     /// (`PairMsg::CertificateSaved`), if it confirmed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<u64>,
-}
-
-/// A controller this machine has explicitly authorized to issue management
-/// requests. Authority is bound to the controller's transport endpoint id,
-/// which iroh authenticates during the QUIC handshake.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ControllerGrant {
-    pub identity: EndpointId,
-    pub enrolled_at: UnixTimestampSecs,
-    /// Missing on enrollments made before management protocol v2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<EnrollmentReceipt>,
-}
-
-/// A machine enrolled with this controller. `hostname` is the stable name used
-/// by delegated commands and by `ray apply` when matching a missing host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManagedMachine {
-    pub identity: EndpointId,
-    pub hostname: MachineHostname,
-    pub enrolled_at: UnixTimestampSecs,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_seen: Option<UnixTimestampSecs>,
-}
-
-/// A controller-side enrollment credential. Only its hash is persisted.
-/// Reusable credentials may enroll multiple machines until revoked or expired.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EnrollmentCredential {
-    pub id: ray_proto::ipc::EnrollmentCredentialId,
-    pub secret_hash: blake3::Hash,
-    pub expires_at: UnixTimestampSecs,
-    pub reusable: bool,
-    #[serde(default)]
-    pub enrolled_machines: Vec<EndpointId>,
-    #[serde(default)]
-    pub revoked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -901,18 +859,6 @@ pub struct AppConfig {
     /// or until it pairs here again. See `daemon::mesh::unpair`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_unpair_notices: Vec<PendingUnpairNotice>,
-    /// Remote controllers authorized by this machine.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub controllers: Vec<ControllerGrant>,
-    /// Machines that enrolled with this node as their controller.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub managed_machines: Vec<ManagedMachine>,
-    /// Prevent a signed hello from restoring an explicitly forgotten machine.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forgotten_machines: Vec<EndpointId>,
-    /// Pending and reusable machine-enrollment credentials minted here.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub enrollment_credentials: Vec<EnrollmentCredential>,
     /// Local network groups/folders in creation order (stored on this device
     /// only, never shared over the mesh).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -953,10 +899,6 @@ impl Default for AppConfig {
             revoked_devices: Vec::new(),
             pending_unpairs: Vec::new(),
             pending_unpair_notices: Vec::new(),
-            controllers: Vec::new(),
-            managed_machines: Vec::new(),
-            forgotten_machines: Vec::new(),
-            enrollment_credentials: Vec::new(),
             network_groups: Vec::new(),
         }
     }

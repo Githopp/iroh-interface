@@ -63,14 +63,8 @@ const ROOT: Groups = &[
             "identityof",
         ],
     ),
-    (
-        "Devices & links",
-        &["connect", "pair", "unpair", "machines", "controller"],
-    ),
-    (
-        "Policy",
-        &["firewall", "ssh", "exit-node", "v4-bridge", "apply"],
-    ),
+    ("Devices & links", &["connect", "pair", "unpair"]),
+    ("Policy", &["firewall", "ssh", "exit-node", "v4-bridge"]),
     (
         "Service",
         &[
