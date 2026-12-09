@@ -43,8 +43,18 @@ use crate::windows_identity;
 /// phone that is a wakeup nobody asked for.
 const BLOB_GC_INTERVAL: Duration = Duration::from_secs(600);
 
-pub async fn run_daemon(token: CancellationToken, stats: Arc<ForwardMetrics>) -> Result<()> {
-    let overrides = Overrides::default();
+/// `identity_file` is the `ray daemon --identity-file` path: an OpenSSH ed25519
+/// private key to take the node identity from instead of the daemon's own
+/// stored key. `None` keeps the stored-key behaviour.
+pub async fn run_daemon(
+    token: CancellationToken,
+    stats: Arc<ForwardMetrics>,
+    identity_file: Option<PathBuf>,
+) -> Result<()> {
+    let overrides = Overrides {
+        identity_file,
+        ..Overrides::default()
+    };
     #[cfg(target_os = "linux")]
     crate::rlimit::raise_nofile_limit();
 
@@ -161,6 +171,9 @@ fn initial_alpns() -> Vec<Vec<u8>> {
 struct Overrides {
     /// Force on-demand mode (mobile always forces it on; desktop honors config).
     on_demand: Option<bool>,
+    /// An OpenSSH ed25519 private key to take the identity from, instead of the
+    /// daemon's own stored `secret_key` (the `--identity-file` flag).
+    identity_file: Option<PathBuf>,
 }
 
 /// Construct a headless [`Daemon`] for an embedder (used by `ray-mobile`
@@ -173,6 +186,7 @@ pub async fn build_headless(on_demand: bool) -> Result<Arc<Daemon>> {
     let stats = Arc::new(ForwardMetrics::default());
     let overrides = Overrides {
         on_demand: Some(on_demand),
+        ..Overrides::default()
     };
     let daemon = build_daemon(token, stats, overrides).await?;
     // Bring the saved networks' control plane up, matching `run_daemon`.
@@ -233,7 +247,21 @@ async fn build_daemon_inner(
     finish_interrupted_rename();
 
     // --- Identity (persistent transport key + optional device certificate) ---
-    let key = identity::load_or_create()?;
+    // With `--identity-file` the node is the SSH host key: nothing is written,
+    // so the address a Nix expression derives from `/etc/ssh` is the one this
+    // node actually uses. Without it, the daemon keeps its own stored key.
+    let key = match overrides.identity_file {
+        Some(ref path) => {
+            let key = crate::ssh_key::load_private_key(path)?;
+            tracing::info!(
+                id = %key.public().fmt_short(),
+                path = %path.display(),
+                "loaded identity from SSH host key"
+            );
+            key
+        }
+        None => identity::load_or_create()?,
+    };
     let public_key = key.public();
     // Before the device cert is read or any network restored, so that an unpair
     // a restart interrupted leaves neither behind.

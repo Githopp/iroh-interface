@@ -15,10 +15,17 @@
 //! Both directions the data path needs write into fixed-size stack buffers:
 //! [`public_key_base64`] is called per packet from `derive_ipv6`, so it must not
 //! allocate.
+//!
+//! The private direction is [`load_private_key`]: an unencrypted OpenSSH
+//! `ssh-ed25519` private key holds the same 32-byte seed iroh's
+//! [`SecretKey`] is built from, so a node can take its identity straight from
+//! the host key rather than minting one of its own.
+
+use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use iroh::EndpointId;
+use iroh::{EndpointId, SecretKey};
 
 /// The algorithm name in an OpenSSH Ed25519 public key.
 const ALGORITHM: &[u8] = b"ssh-ed25519";
@@ -125,6 +132,169 @@ fn parse_blob(blob: &[u8]) -> anyhow::Result<EndpointId> {
         .expect("a 51-byte blob has a 32-byte key after its 19-byte header");
     EndpointId::from_bytes(&bytes)
         .map_err(|e| anyhow::anyhow!("not a valid ed25519 public key: {e}"))
+}
+
+/// The armor around an OpenSSH private key body.
+const PRIVATE_BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
+const PRIVATE_END: &str = "-----END OPENSSH PRIVATE KEY-----";
+
+/// What every "openssh-key-v1" private key body starts with.
+const PRIVATE_MAGIC: &[u8] = b"openssh-key-v1\0";
+
+/// Reads an unencrypted OpenSSH `ssh-ed25519` private key from `path`.
+///
+/// The bytes never leave this function: the file is read, parsed, and dropped,
+/// and nothing is logged or copied anywhere else.
+pub fn load_private_key(path: &Path) -> anyhow::Result<SecretKey> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("read SSH private key {}: {e}", path.display()))?;
+    parse_private_key(&text)
+        .map_err(|e| anyhow::anyhow!("read SSH private key {}: {e:#}", path.display()))
+}
+
+/// Parses an unencrypted OpenSSH `ssh-ed25519` private key ("openssh-key-v1").
+///
+/// Passphrase-protected keys are refused by name instead of being decoded, and
+/// the two check integers catch a key whose body was mangled in transit. Every
+/// length is bounds-checked, so truncated or hostile input is an error rather
+/// than a panic.
+pub fn parse_private_key(text: &str) -> anyhow::Result<SecretKey> {
+    let body = armor_body(text)?;
+    let binary = STANDARD
+        .decode(body)
+        .map_err(|e| anyhow::anyhow!("invalid base64 in the private key: {e}"))?;
+    parse_private_body(&binary)
+}
+
+/// The base64 between the armor lines, with the line breaks removed.
+fn armor_body(text: &str) -> anyhow::Result<String> {
+    let start = text
+        .find(PRIVATE_BEGIN)
+        .ok_or_else(|| anyhow::anyhow!("missing `{PRIVATE_BEGIN}`"))?;
+    let rest = &text[start + PRIVATE_BEGIN.len()..];
+    let end = rest
+        .find(PRIVATE_END)
+        .ok_or_else(|| anyhow::anyhow!("missing `{PRIVATE_END}`"))?;
+    let body: String = rest[..end].chars().filter(|c| !c.is_whitespace()).collect();
+    if body.is_empty() {
+        anyhow::bail!("the private key has no body");
+    }
+    Ok(body)
+}
+
+/// A cursor over the length-prefixed fields of the private key body.
+struct Reader<'a> {
+    data: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data }
+    }
+
+    /// The next `len` bytes, or an error naming how much was left.
+    fn take(&mut self, len: usize) -> anyhow::Result<&'a [u8]> {
+        if self.data.len() < len {
+            anyhow::bail!(
+                "truncated private key: wanted {len} bytes, {} left",
+                self.data.len()
+            );
+        }
+        let (head, tail) = self.data.split_at(len);
+        self.data = tail;
+        Ok(head)
+    }
+
+    fn u32(&mut self) -> anyhow::Result<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    /// An SSH "string": a `u32` big-endian length followed by that many bytes.
+    fn string(&mut self) -> anyhow::Result<&'a [u8]> {
+        let len = self.u32()? as usize;
+        self.take(len)
+    }
+
+    /// Whatever is left, for the padding tail.
+    fn rest(&self) -> &'a [u8] {
+        self.data
+    }
+}
+
+/// The body of an "openssh-key-v1" private key, after the armor is gone.
+fn parse_private_body(binary: &[u8]) -> anyhow::Result<SecretKey> {
+    let mut outer = Reader::new(binary);
+    if outer.take(PRIVATE_MAGIC.len())? != PRIVATE_MAGIC {
+        anyhow::bail!("not an OpenSSH private key: missing the `openssh-key-v1` magic");
+    }
+    let cipher = outer.string()?;
+    let kdf = outer.string()?;
+    // Consumed before the check so a truncated encrypted key still reports the
+    // truncation rather than guessing at the passphrase.
+    let _kdf_options = outer.string()?;
+    if cipher != b"none" || kdf != b"none" {
+        anyhow::bail!(
+            "the key is encrypted with a passphrase; rayfish needs an unencrypted host key"
+        );
+    }
+    let count = outer.u32()?;
+    if count != 1 {
+        anyhow::bail!("expected 1 key in the private key, got {count}");
+    }
+    let public_blob = outer.string()?;
+    let section = outer.string()?;
+    let outer_id = parse_blob(public_blob)?;
+
+    let mut inner = Reader::new(section);
+    let check1 = inner.u32()?;
+    let check2 = inner.u32()?;
+    if check1 != check2 {
+        anyhow::bail!("corrupt private key: the two check integers differ");
+    }
+    let keytype = inner.string()?;
+    if keytype != ALGORITHM {
+        anyhow::bail!(
+            "only ssh-ed25519 keys are supported, got {}",
+            String::from_utf8_lossy(keytype)
+        );
+    }
+    let public = inner.string()?;
+    if public.len() != 32 {
+        anyhow::bail!(
+            "corrupt private key: the public key is {} bytes, not 32",
+            public.len()
+        );
+    }
+    let private = inner.string()?;
+    if private.len() != 64 {
+        anyhow::bail!(
+            "corrupt private key: the private key is {} bytes, not 64",
+            private.len()
+        );
+    }
+    let _comment = inner.string()?;
+    for (i, byte) in inner.rest().iter().enumerate() {
+        if *byte != (i + 1) as u8 {
+            anyhow::bail!("corrupt private key: bad padding after the private section");
+        }
+    }
+
+    let seed: [u8; 32] = private[..32]
+        .try_into()
+        .expect("a 64-byte private key has a 32-byte seed before its public half");
+    let secret = SecretKey::from_bytes(&seed);
+    let derived = secret.public();
+    if &private[32..] != public {
+        anyhow::bail!("corrupt private key: the embedded public key does not match the seed");
+    }
+    if derived.as_bytes() != public {
+        anyhow::bail!("corrupt private key: the public key does not match the private key");
+    }
+    if derived != outer_id {
+        anyhow::bail!("corrupt private key: the outer public key does not match the private key");
+    }
+    Ok(secret)
 }
 
 #[cfg(test)]
@@ -265,6 +435,149 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("truncated before the algorithm name"), "{err}");
+    }
+
+    /// From `ssh-keygen -t ed25519 -C vec1` with no passphrase. The private
+    /// bytes are a throwaway test key, only ever used here.
+    const VEC1: &str = "\
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+QyNTUxOQAAACC5sOtxIzNrWj1fh620sQ2UVnhditZ7EkXbTVmEOxn+ggAAAIg1k7rmNZO6
+5gAAAAtzc2gtZWQyNTUxOQAAACC5sOtxIzNrWj1fh620sQ2UVnhditZ7EkXbTVmEOxn+gg
+AAAEA4Q+4Hbk06tVPs5cY0yZqzekHSAIofEPrtIJkpdm8GLLmw63EjM2taPV+HrbSxDZRW
+eF2K1nsSRdtNWYQ7Gf6CAAAABHZlYzEB
+-----END OPENSSH PRIVATE KEY-----
+";
+
+    /// The same key, passphrase-protected (`ssh-keygen -N e`).
+    const VEC1_ENCRYPTED: &str = "\
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABDOjlYkCA
+96BUIHlvjdQvjrAAAAIAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIPfTB4/NWn8f11jB
+sUFEQyR2igr+an9KmAoDvqGO5HoxAAAAkDBObfdrTQenXjehM4Eio5s3DLDZPojtheGR/E
+SRmr1IfbjQG8QHwZP3omisyP92WYY8pcIyWcGQTvxhEy/q3aX0PMMFtb3yRrEZpi+yT4rP
+8P8nPYS+d+YMhUZONhfa1fEUjW1oxu81+MsQJK4FtXHSxbcRfKK9xCOjqQ6ZqYKWElAwSc
+6aQIyqsXpQdrbnhg==
+-----END OPENSSH PRIVATE KEY-----
+";
+
+    /// Wraps a binary body back up as an armored private key.
+    fn armored(binary: &[u8]) -> String {
+        format!(
+            "{PRIVATE_BEGIN}\n{}\n{PRIVATE_END}\n",
+            STANDARD.encode(binary)
+        )
+    }
+
+    #[test]
+    fn private_key_vector() {
+        let secret = parse_private_key(VEC1).expect("parses");
+        let expected = parse_public_key(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C vec1",
+        )
+        .expect("the matching public key parses");
+        assert_eq!(secret.public(), expected);
+        assert_eq!(
+            hex::encode(secret.public().as_bytes()),
+            "b9b0eb7123336b5a3d5f87adb4b10d9456785d8ad67b1245db4d59843b19fe82"
+        );
+    }
+
+    #[test]
+    fn a_passphrase_encrypted_key_is_named_as_such() {
+        let err = parse_private_key(VEC1_ENCRYPTED).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "the key is encrypted with a passphrase; rayfish needs an unencrypted host key"
+        );
+    }
+
+    #[test]
+    fn missing_armor_is_rejected() {
+        let err = parse_private_key("").unwrap_err().to_string();
+        assert!(
+            err.contains("missing `-----BEGIN OPENSSH PRIVATE KEY-----`"),
+            "{err}"
+        );
+
+        let no_end = VEC1.replace(PRIVATE_END, "");
+        let err = parse_private_key(&no_end).unwrap_err().to_string();
+        assert!(
+            err.contains("missing `-----END OPENSSH PRIVATE KEY-----`"),
+            "{err}"
+        );
+
+        let empty = format!("{PRIVATE_BEGIN}\n\n{PRIVATE_END}\n");
+        let err = parse_private_key(&empty).unwrap_err().to_string();
+        assert_eq!(err, "the private key has no body");
+    }
+
+    #[test]
+    fn a_truncated_body_is_an_error_not_a_panic() {
+        let body = armor_body(VEC1).expect("armored");
+        let half = armored(&STANDARD.decode(&body[..body.len() / 2]).unwrap_or_default());
+        assert!(parse_private_key(&half).is_err());
+
+        // A length prefix that promises far more than the body holds.
+        let mut binary = PRIVATE_MAGIC.to_vec();
+        binary.extend_from_slice(&u32::MAX.to_be_bytes());
+        let err = parse_private_key(&armored(&binary))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("truncated private key"), "{err}");
+
+        // The magic alone: everything after it is missing.
+        let err = parse_private_key(&armored(PRIVATE_MAGIC))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("truncated private key"), "{err}");
+    }
+
+    #[test]
+    fn a_flipped_checkint_is_rejected() {
+        let mut binary = STANDARD
+            .decode(armor_body(VEC1).expect("armored"))
+            .expect("valid base64");
+        // Walk to the private section, then one u32 past checkint1.
+        let mut r = Reader::new(&binary);
+        r.take(PRIVATE_MAGIC.len()).unwrap();
+        r.string().unwrap(); // ciphername
+        r.string().unwrap(); // kdfname
+        r.string().unwrap(); // kdfoptions
+        r.u32().unwrap(); // key count
+        r.string().unwrap(); // public key blob
+        let section_start = binary.len() - r.rest().len();
+        let check2 = section_start + 4;
+        binary[check2] ^= 0xff;
+        let err = parse_private_key(&armored(&binary))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("corrupt private key: the two check integers differ"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn load_private_key_reads_a_file_and_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ssh_host_ed25519_key");
+        std::fs::write(&path, VEC1).unwrap();
+        let loaded = load_private_key(&path).expect("loads");
+        assert_eq!(loaded.public(), parse_private_key(VEC1).unwrap().public());
+
+        std::fs::write(&path, VEC1_ENCRYPTED).unwrap();
+        let err = load_private_key(&path).unwrap_err().to_string();
+        assert!(err.contains("encrypted with a passphrase"), "{err}");
+        assert!(
+            err.contains(path.file_name().unwrap().to_str().unwrap()),
+            "{err}"
+        );
+
+        let missing = dir.path().join("absent");
+        let err = load_private_key(&missing).unwrap_err().to_string();
+        assert!(err.contains("read SSH private key"), "{err}");
+        assert!(err.contains("absent"), "{err}");
     }
 
     #[test]

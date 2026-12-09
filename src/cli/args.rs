@@ -1,5 +1,7 @@
 //! The clap definitions for every `ray` command.
 
+use std::path::PathBuf;
+
 use crate::*;
 
 /// Full version string: the crate version plus the git short SHA stamped in by
@@ -138,6 +140,11 @@ pub(crate) enum Command {
         /// (run by the service manager after the daemon stops)
         #[arg(long)]
         cleanup: bool,
+        /// Use this OpenSSH ed25519 private key (e.g.
+        /// /etc/ssh/ssh_host_ed25519_key) as the node identity instead of the
+        /// daemon's own key
+        #[arg(long, value_name = "PATH")]
+        identity_file: Option<PathBuf>,
     },
     /// Activate the VPN (bring the TUN and Magic DNS up)
     Up {

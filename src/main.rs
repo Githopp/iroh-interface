@@ -211,11 +211,17 @@ async fn run() -> Result<()> {
         Command::Kick { network, peer, yes } => ipc_kick(&network, &peer, yes).await,
         Command::Ephemeral { network, arg } => ipc_ephemeral(&network, &arg).await,
         Command::Status { with_ips, .. } => ipc_status(with_ips).await,
-        Command::Daemon { cleanup: true } => {
+        Command::Daemon {
+            cleanup: true,
+            identity_file: _,
+        } => {
             check_root();
             cmd_daemon_cleanup()
         }
-        Command::Daemon { cleanup: false } => {
+        Command::Daemon {
+            cleanup: false,
+            identity_file,
+        } => {
             check_root();
             install_panic_hook();
             #[cfg(windows)]
@@ -225,7 +231,7 @@ async fn run() -> Result<()> {
             let token = shutdown::token();
             let stats = Arc::new(stats::ForwardMetrics::default());
             stats.spawn_logger(token.clone());
-            daemon::run_daemon(token, stats).await
+            daemon::run_daemon(token, stats, identity_file).await
         }
         Command::Up { hostname, settings } => cmd_up(hostname, settings).await,
         Command::Down => ipc_down().await,

@@ -236,7 +236,7 @@ fn run_service() -> windows_service::Result<()> {
     let result = runtime.block_on(async move {
         let metrics = std::sync::Arc::new(stats::ForwardMetrics::default());
         metrics.spawn_logger(token.clone());
-        daemon::run_daemon(token, metrics).await
+        daemon::run_daemon(token, metrics, None).await
     });
     match result {
         Ok(()) => status(&handle, ServiceState::Stopped),
