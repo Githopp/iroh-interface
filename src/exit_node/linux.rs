@@ -30,7 +30,7 @@ pub(super) use names::*;
 
 pub(super) use crate::sysctl::{ipv6_conf, read_sysctl, write_sysctl};
 
-use crate::hostfw;
+use super::host_cmd;
 
 /// Turn this host into an exit node: enable IPv4/IPv6 forwarding and install an
 /// nftables table that masquerades overlay-sourced traffic that arrived on the
@@ -140,7 +140,7 @@ pub(super) fn enable(tun_name: &str, v4_uplink: bool) -> Result<bool> {
 /// the periodic kernel check once [`check_kernel_state`] said they need it. Only
 /// a debug line when they cannot be added: [`enable`] already warned with the fix.
 pub fn reassert_forward_firewall(tun_name: &str) {
-    let dumps = forward_fw::ForwardDumps::read(hostfw::run(&forward_fw::NFT_RULESET));
+    let dumps = forward_fw::ForwardDumps::read(host_cmd::run(&forward_fw::NFT_RULESET));
     if let Some(fix) = forward_fw::reassert(tun_name, &dumps) {
         tracing::debug!(fix, "host firewall still drops exit-node forwarding");
     }
@@ -175,7 +175,7 @@ impl KernelCheck {
 /// need from the kernel, changing nothing. One `nft list ruleset` answers for
 /// both tables and the forwarding exceptions.
 pub fn check_kernel_state(serving: bool, using: bool, tun_name: &str) -> KernelCheck {
-    let ruleset = hostfw::run(&forward_fw::NFT_RULESET);
+    let ruleset = host_cmd::run(&forward_fw::NFT_RULESET);
     let mut check = KernelCheck::default();
     if using {
         check.client = !client_state_intact(ruleset.as_deref());
@@ -340,7 +340,7 @@ pub(super) fn client_rules_present(show: &str) -> bool {
 /// reading it as missing would re-apply the rules on every check.
 fn nft_table_exists(ruleset: Option<&str>, table: &str) -> bool {
     nft_table_exists_with(ruleset, table, || {
-        hostfw::run(&["nft", "list", "table", "inet", table]).is_some()
+        host_cmd::run(&["nft", "list", "table", "inet", table]).is_some()
     })
 }
 

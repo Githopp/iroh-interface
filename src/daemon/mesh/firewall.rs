@@ -542,41 +542,6 @@ impl Daemon {
         self.registry.firewall_deny(network)
     }
 
-    /// Write the `pf-passthrough` setting and make the live pf anchor follow it.
-    ///
-    /// Its own setter for the same reason `v4-bridge` has one, with more at
-    /// stake: a write that waited for the next restart would leave the mesh dead
-    /// for the rest of the session on a host whose other VPN is already
-    /// default-denying.
-    pub(crate) fn pf_passthrough_config_set(self: &Arc<Self>, value: &str) -> OpResult<Done> {
-        let enabled = save_global(GlobalKey::PfPassthrough, value, false)?.pf_passthrough;
-        // Reflect immediately if the data plane is up (else activate() loads it).
-        #[cfg(all(target_os = "macos", feature = "desktop"))]
-        if self.active.load(Ordering::SeqCst) {
-            if enabled {
-                let tun = self.registry.tun_name.load().as_str().to_owned();
-                if let Err(e) = crate::hostfw::install_tun_passthrough(&tun) {
-                    return op_err(format!("failed to load the pf passthrough anchor: {e:#}"));
-                }
-            } else {
-                crate::hostfw::remove_tun_passthrough();
-            }
-        }
-        Ok(Done(format!(
-            "pf passthrough {}. {}",
-            if enabled { "on" } else { "off" },
-            if enabled {
-                "Mesh traffic is passed ahead of any other VPN's pf ruleset, so the \
-                     mesh keeps working while that VPN is connected. Nothing leaves this \
-                     host in the clear: the rule matches the mesh interface only, and what \
-                     the daemon sends on is still routed by the table that VPN owns."
-            } else {
-                "Another VPN whose ruleset ends in a catch-all block will drop mesh \
-                     traffic on this host while it is connected."
-            }
-        )))
-    }
-
     /// The IPv4 listener bridge's setting and, while it runs, the address and
     /// ports it is bridging, read from the bridge itself.
     pub(crate) fn v4_bridge_show(&self) -> IpcMessage {

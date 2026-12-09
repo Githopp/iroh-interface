@@ -28,9 +28,6 @@ const EXIT_READY_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(target_os = "linux")]
 const EXIT_KERNEL_CHECK: Duration = Duration::from_secs(30);
 
-#[cfg(target_os = "linux")]
-const TAILSCALE_CGROUP_CHECK: Duration = Duration::from_secs(1);
-
 /// Per-attempt wait for a control pong. Also paces the readiness loop.
 #[cfg(target_os = "macos")]
 const NUDGE_REPLY_WAIT: Duration = Duration::from_millis(500);
@@ -1299,12 +1296,6 @@ impl Daemon {
                 Err(e) => tracing::debug!(error = %format!("{e:#}"), "cannot list IPv6 routes"),
             }
 
-            #[cfg(target_os = "linux")]
-            if let Some(warning) = self.reassert_tailscale_path_exclusion().await {
-                tracing::warn!("{warning}");
-                warnings.push(warning);
-            }
-
             // Something else on the host can take the link down or delete the
             // address or route later; put them back while we are up.
             #[cfg(target_os = "linux")]
@@ -1325,26 +1316,6 @@ impl Daemon {
                     Arc::clone(&self.registry.exit_reapply),
                     token,
                 );
-            }
-
-            // Another VPN's kill switch ends in a catch-all block, and its
-            // allow-list names the private ranges, which `200::/7` is not one
-            // of: without a pass rule of ours ahead of it the mesh dies the
-            // moment that VPN connects, with the packets dropped before they
-            // ever reach the TUN. See `crate::hostfw`.
-            #[cfg(target_os = "macos")]
-            if config::load().map(|c| c.pf_passthrough).unwrap_or(true) {
-                if let Err(e) = crate::hostfw::install_tun_passthrough(&tun_name) {
-                    let err = format!("{e:#}");
-                    tracing::warn!(error = %err, "failed to load the pf passthrough anchor");
-                    warnings.push(format!("failed to load the pf passthrough anchor: {err}"));
-                }
-            } else if let Some(w) = crate::hostfw::pf_block_warning() {
-                // Turned off by hand on a host where something is in fact
-                // default-denying. Say which ruleset, or the operator is left
-                // reading a mesh that is up and carries nothing.
-                tracing::warn!("{w}");
-                warnings.push(w);
             }
 
             // Loop our own addresses back through lo0 so self-traffic (e.g.
@@ -1608,54 +1579,23 @@ impl Daemon {
     /// them without telling us: a gateway then forwards without masquerading, and
     /// a client's tunnel quietly stops. Every [`EXIT_KERNEL_CHECK`] this re-applies
     /// whatever went missing, re-reads the gateway's own addresses, and re-adds
-    /// the host-firewall forwarding exceptions and Tailscale path exclusion a
-    /// reload dropped. Linux only, the one platform whose exit state another
-    /// tool commonly flushes.
+    /// the host-firewall forwarding exceptions a reload dropped. Linux only, the
+    /// one platform whose exit state another tool commonly flushes.
     #[cfg(target_os = "linux")]
     pub(crate) fn spawn_exit_kernel_watch(self: &Arc<Self>) {
-        use crate::hostfw::tailscale::ServiceCgroup;
-
-        enum Check {
-            Kernel,
-            TailscaleCgroup,
-        }
-
         let daemon = Arc::clone(self);
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(EXIT_KERNEL_CHECK);
             tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            let mut cgroup_tick = tokio::time::interval(TAILSCALE_CGROUP_CHECK);
-            cgroup_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            let mut last_cgroup = None;
             // The first tick is immediate, and `activate` has just applied.
             tick.tick().await;
             loop {
-                let check = tokio::select! {
+                tokio::select! {
                     _ = daemon.registry.shutdown_token.cancelled() => break,
-                    _ = tick.tick() => Check::Kernel,
-                    _ = cgroup_tick.tick() => Check::TailscaleCgroup,
-                };
-                if daemon.active.load(Ordering::SeqCst) {
-                    match check {
-                        Check::Kernel => daemon.check_exit_kernel_state().await,
-                        Check::TailscaleCgroup => {
-                            // Only stat the cgroup on this faster tick. Invoke
-                            // firewall tools when its kernel identity changes.
-                            // A failed read leaves existing protection in place;
-                            // the full reconcile reports the error on its tick.
-                            let Ok(Ok(cgroup)) =
-                                tokio::task::spawn_blocking(ServiceCgroup::current).await
-                            else {
-                                continue;
-                            };
-                            if cgroup == last_cgroup {
-                                continue;
-                            }
-                            last_cgroup = cgroup;
+                    _ = tick.tick() => {
+                        if daemon.active.load(Ordering::SeqCst) {
+                            daemon.check_exit_kernel_state().await;
                         }
-                    }
-                    if let Some(warning) = daemon.reassert_tailscale_path_exclusion().await {
-                        tracing::debug!(warning, "Tailscale path exclusion unavailable");
                     }
                 }
             }
@@ -1664,25 +1604,6 @@ impl Daemon {
 
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn spawn_exit_kernel_watch(self: &Arc<Self>) {}
-
-    /// Serialize with standby cleanup so a reload repair cannot reinstall the
-    /// guard after `ray down`. Firewall commands stay off runtime workers.
-    #[cfg(target_os = "linux")]
-    async fn reassert_tailscale_path_exclusion(&self) -> Option<String> {
-        let _guard = self.exit_reconcile.lock().await;
-        if !self.active.load(Ordering::SeqCst) {
-            return None;
-        }
-        let tun_name = self.registry.tun_name.load().as_str().to_owned();
-        match tokio::task::spawn_blocking(move || crate::hostfw::tailscale::ensure(&tun_name)).await
-        {
-            Ok(Ok(())) => None,
-            Ok(Err(error)) => Some(format!(
-                "failed to exclude Tailscale from mesh paths: {error}"
-            )),
-            Err(error) => Some(format!("Tailscale path exclusion task failed: {error}")),
-        }
-    }
 
     /// One pass of [`spawn_exit_kernel_watch`](Self::spawn_exit_kernel_watch).
     /// The read-only probe runs without the reconcile lock, so a clean pass
@@ -2065,11 +1986,6 @@ impl Daemon {
         // forwarding gates drop traffic in both directions; removing the route
         // would let mesh addresses fall back to the physical default route.
 
-        // Remove the macOS packet-filter exception when entering standby,
-        // including paths where lowering the interface fails.
-        #[cfg(target_os = "macos")]
-        crate::hostfw::remove_tun_passthrough();
-
         #[cfg(not(embedded_tun))]
         if let Err(e) = tun::set_link_down(&tun_name).await {
             tracing::warn!(error = %format!("{e:#}"), "failed to bring TUN interface down");
@@ -2083,10 +1999,6 @@ impl Daemon {
         // could otherwise re-enable what this is tearing down, or worse, snapshot
         // the half-torn-down sysctls as "original".
         let _guard = self.exit_reconcile.lock().await;
-        #[cfg(target_os = "linux")]
-        if let Err(error) = tokio::task::spawn_blocking(crate::hostfw::tailscale::remove).await {
-            tracing::warn!(%error, "Tailscale path exclusion cleanup task failed");
-        }
         self.registry.exit_server.clear();
         let _ = apply_exit_server_os(&self.registry.exit_server, &tun_name).await;
 

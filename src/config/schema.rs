@@ -736,13 +736,6 @@ pub struct AppConfig {
     /// `crate::v4bridge`.
     #[serde(default = "default_true")]
     pub v4_bridge: bool,
-    /// macOS only: load a pf anchor that passes traffic on the mesh interface
-    /// (`ray config set pf-passthrough off`). On by default. Another VPN's kill
-    /// switch ends in a catch-all block and its allow-list names private ranges
-    /// the overlay is not in, so without this the mesh dies the moment that VPN
-    /// connects. See `crate::hostfw`.
-    #[serde(default = "default_true")]
-    pub pf_passthrough: bool,
     /// On-demand connection mode (battery-minimizing, Tailscale-style). When on,
     /// the node does not eagerly dial peers at startup: it restores memberships and
     /// the roster locally, dials a peer lazily on the first outgoing packet that
@@ -844,7 +837,6 @@ impl Default for AppConfig {
             quic_window_mib: QuicWindowMiB::default(),
             endpoint_hints: Vec::new(),
             v4_bridge: true,
-            pf_passthrough: true,
             on_demand: true,
             idle_timeout_secs: None,
             file_auto_accept_peers: Vec::new(),

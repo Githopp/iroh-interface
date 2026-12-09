@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 
-use crate::hostfw::{self, Manager};
+use super::host_cmd::{self, Manager};
 
 const COMMENT_IN: &str = "rayfish-exit-in";
 const COMMENT_OUT: &str = "rayfish-exit-out";
@@ -47,7 +47,7 @@ pub(super) struct ForwardReport {
 /// them, skipping any already present. Idempotent. Rules of ours left for
 /// another TUN name (a rename, or a crash before teardown) are removed.
 pub(super) fn allow(tun: &str) -> ForwardReport {
-    allow_with(tun, &mut hostfw::run)
+    allow_with(tun, &mut host_cmd::run)
 }
 
 /// The two dumps the exceptions are decided from.
@@ -61,8 +61,8 @@ impl ForwardDumps {
     /// Reads both iptables dumps; `nft` is the ruleset the caller already holds.
     pub(super) fn read(nft: Option<String>) -> Self {
         Self {
-            iptables: hostfw::run(&IPTABLES_DUMP),
-            ip6tables: hostfw::run(&IP6TABLES_DUMP),
+            iptables: host_cmd::run(&IPTABLES_DUMP),
+            ip6tables: host_cmd::run(&IP6TABLES_DUMP),
             nft,
         }
     }
@@ -93,7 +93,7 @@ pub(super) fn needs_reassert(tun: &str, dumps: &ForwardDumps) -> bool {
 /// [`allow`] for the periodic check, from fresh dumps. Remembers a failure so
 /// [`needs_reassert`] stays quiet until something changes.
 pub(super) fn reassert(tun: &str, dumps: &ForwardDumps) -> Option<String> {
-    let report = allow_from(tun, dumps, &mut hostfw::run);
+    let report = allow_from(tun, dumps, &mut host_cmd::run);
     let failed = report.manual_fix.is_some().then(|| dumps.key(tun));
     FAILED_ON.store(failed.unwrap_or(0), Ordering::Relaxed);
     report.manual_fix
@@ -143,7 +143,7 @@ fn needs_allow(tun: &str, dumps: &ForwardDumps) -> bool {
 
 /// Remove every rule [`allow`] ever inserted, by comment. Best-effort.
 pub fn remove() {
-    remove_with(&mut hostfw::run)
+    remove_with(&mut host_cmd::run)
 }
 
 /// The two iptables rule specs, after the chain name.
@@ -284,10 +284,9 @@ fn allow_from(
         );
     }
     if !failed.is_empty() {
-        report.manual_fix = Some(match hostfw::detect_manager(run) {
-            Some(manager @ (Manager::Ufw | Manager::Firewalld)) => manager_fix(manager, tun),
+        report.manual_fix = Some(match host_cmd::detect_manager(run) {
+            Some(manager) => manager_fix(manager, tun),
             None => failed.join(" && "),
-            Some(Manager::Iptables | Manager::Nftables) => failed.join(" && "),
         });
     }
     report
@@ -304,7 +303,6 @@ fn manager_fix(manager: Manager, tun: &str) -> String {
              firewall-cmd --permanent --policy rayfish-exit --add-ingress-zone=trusted \
              --add-egress-zone=ANY --set-target=ACCEPT && firewall-cmd --reload"
         ),
-        Manager::Iptables | Manager::Nftables => unreachable!("handled by the caller"),
     }
 }
 

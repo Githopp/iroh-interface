@@ -208,9 +208,8 @@ pub(super) fn pf_running() -> bool {
         .unwrap_or(true)
 }
 
-/// Replace `anchor`'s ruleset with `rules`. Shared with [`crate::hostfw`], which
-/// loads a second anchor of ours for a different job; the pf primitives live
-/// here because this module is where the rest of them already are.
+/// Replace `anchor`'s ruleset with `rules`. The pf primitives live here because
+/// the exit node's anchors are what this module loads.
 pub(crate) fn pf_load_anchor(anchor: &str, rules: &str) -> Result<()> {
     use std::io::Write as _;
     use std::process::Stdio;

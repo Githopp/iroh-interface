@@ -87,7 +87,6 @@ pub mod endpoint_hints;
 pub mod exit_node;
 pub mod firewall;
 pub mod forward;
-pub mod hostfw;
 pub mod hostname;
 pub mod identity;
 // Linux init-system abstraction (systemd / OpenRC / SysV) behind the service

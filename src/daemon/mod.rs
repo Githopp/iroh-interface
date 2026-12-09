@@ -179,14 +179,11 @@ pub use mesh::{CleanupOutcome, cleanup_after_exit};
 ///   is not left an open router.
 /// - Remove the client full-tunnel rules, which would otherwise outlive the TUN
 ///   they point at.
-/// - Remove the Tailscale path exclusion from the host firewall.
 pub fn restore_host_state() {
     crate::dns::config::emergency_restore_resolv_conf();
     crate::dns::config::emergency_withdraw_resolvconf();
     crate::exit_node::disable();
     crate::exit_node::teardown_client_routing(None);
-    #[cfg(target_os = "linux")]
-    crate::hostfw::tailscale::remove();
 }
 
 /// Legacy name for [`Daemon`], kept so embedders (`ray-mobile`) that were
@@ -736,8 +733,7 @@ pub struct Daemon {
     /// snapshot, the pf enable token): two interleaved runs can snapshot each
     /// other's intermediate state, after which teardown "restores" forwarding to
     /// on. One reconcile at a time. Tokio's mutex because the critical section
-    /// awaits (blocking-pool `ip`/`nft`/`pfctl` children, offer broadcasts). Also
-    /// serializes the Linux Tailscale path exclusion with standby cleanup.
+    /// awaits (blocking-pool `ip`/`nft`/`pfctl` children, offer broadcasts).
     pub(crate) exit_reconcile: AsyncMutex<()>,
     /// Prometheus metrics-server guard. Owned so it lives for the daemon's whole
     /// lifetime (dropping it stops the export); `None` if the server failed to bind.
@@ -1309,14 +1305,12 @@ fn global_set_message(cfg: &AppConfig, key: GlobalKey, reset: bool) -> String {
         // Spelled out rather than caught by `_`, so a new global key cannot
         // inherit this generic wording (and its "Restart the daemon" claim) by
         // default. `V4Bridge` never reaches here (`config_apply` routes it to its
-        // own setter, as does `PfPassthrough`); they are listed only to keep the
-        // match exhaustive.
+        // own setter); they are listed only to keep the match exhaustive.
         k @ (GlobalKey::Relay
         | GlobalKey::DiscoveryDns
         | GlobalKey::DnsUpstreams
         | GlobalKey::OnDemand
-        | GlobalKey::V4Bridge
-        | GlobalKey::PfPassthrough) => {
+        | GlobalKey::V4Bridge) => {
             if reset {
                 format!("Reset {k} to default. {restart}")
             } else {

@@ -294,11 +294,6 @@ impl Daemon {
             NodeKey::Global(GlobalKey::Mdns) => return self.mdns_config_set(value).await,
             // Likewise: the bridge's listeners follow the setting live.
             NodeKey::Global(GlobalKey::V4Bridge) => return self.v4_bridge_config_set(value),
-            // Likewise: the pf anchor follows the setting live, and on this key
-            // a write that waits for a restart leaves the mesh dead meanwhile.
-            NodeKey::Global(GlobalKey::PfPassthrough) => {
-                return self.pf_passthrough_config_set(value);
-            }
             // Spelled out rather than caught by `_`, so a new global key cannot
             // land here by default. Falling through silently is precisely a
             // key whose write needs a live side effect getting none, with

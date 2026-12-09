@@ -671,15 +671,17 @@ fn v4_bridge_defaults_on_and_preserves_explicit_off() {
 }
 
 /// A `settings.toml` written by a build that still had remote machine
-/// management keeps loading: neither `AppConfig` nor `NetworkConfig` has
-/// `deny_unknown_fields`, so the removed `machines` / `controllers` entries and
-/// the `managed_ssh_allow` network key are ignored rather than failing the
-/// whole file.
+/// management or the pf passthrough keeps loading: neither `AppConfig` nor
+/// `NetworkConfig` has `deny_unknown_fields`, so the removed `machines` /
+/// `controllers` entries, the `pf_passthrough` setting and the
+/// `managed_ssh_allow` network key are ignored rather than failing the whole
+/// file.
 #[test]
 fn config_with_removed_management_keys_still_loads() {
     let text = format!(
         "\
 mdns_enabled = false
+pf_passthrough = true
 
 [[machines]]
 identity = '{}'
@@ -835,7 +837,6 @@ fn fresh_install_matches_an_empty_settings_file() {
     let fresh = load_in(fresh.path()).expect("load fresh install");
     let empty = load_in(empty.path()).expect("load empty settings");
     assert!(fresh.on_demand && empty.on_demand);
-    assert!(fresh.pf_passthrough && empty.pf_passthrough);
 }
 
 #[test]
