@@ -15,19 +15,28 @@
 #                                (`lib.meshAddress`, `lib.meshAddressFull`), so
 #                                a declarative peer list can name a peer's
 #                                address at evaluation time, without a daemon.
+#   nixosModules.default         `services.rayfish`: the mesh, its peers and its
+#                                node settings declared in `configuration.nix`,
+#                                with this flake's binary as the default
+#                                package. Also exposed as
+#                                `nixosModules.rayfish`.
 #   checks.<system>.mesh-address pins those helpers to the vectors the Rust
 #                                derivation is tested against.
+#   checks.x86_64-linux.vm-mesh  three NixOS VMs on a test VLAN: two peers that
+#                                must reach each other over the mesh and by
+#                                name, a port open on the mesh interface and
+#                                nowhere else, and an intruder that must not get
+#                                in.
 #
-# Supports x86_64-linux and aarch64-linux only. A NixOS module that runs the
-# daemon with its peers declared in `configuration.nix` follows in a later
-# change.
+# Supports x86_64-linux and aarch64-linux only; the VM test is wired for
+# x86_64-linux, the one system its driver is sure to run on here.
 {
   description = "rayfish: declarative peer-to-peer mesh VPN over iroh";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       inherit (nixpkgs) lib;
 
@@ -41,11 +50,36 @@
       # One instance, shared by the `lib` output and the checks, so both read
       # the same derivation of an address.
       meshLib = import ./nix/lib.nix { inherit lib; };
+
+      # `services.rayfish`, with the helpers above so a peer list can name the
+      # addresses the daemon will use, and this flake's binary as the default
+      # `package`: a consumer importing `nixosModules.default` gets the mesh
+      # running on this flake's build without also having to wire the overlay.
+      #
+      # The package default is resolved here, inside the module system, because
+      # the module itself is system-agnostic while `self.packages` is not: this
+      # lookup is what makes the two systems below the ones a NixOS
+      # configuration can be built for.
+      nixosModule =
+        { pkgs, lib, ... }:
+        {
+          imports = [ (import ./nix/module.nix { rayfishLib = meshLib; }) ];
+
+          services.rayfish.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        };
     in
     {
       # `lib`: the mesh address helpers, usable from any flake without a
       # system, e.g. when a peer list is built once per deploy.
       lib = meshLib;
+
+      # `nixosModules.default`: `services.rayfish`, the module above. `rayfish`
+      # is the same module under its own name, for a configuration that spells
+      # every module out instead of taking the default.
+      nixosModules = {
+        default = nixosModule;
+        rayfish = nixosModule;
+      };
 
       # `overlays.default`: `rayfish` in the consumer's package set, so
       # `pkgs.rayfish` works after importing the overlay.
@@ -120,6 +154,17 @@
 
             touch $out
           '';
+        }
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          # `vm-mesh`: three VMs, the module under test on each, and the peers
+          # and expected addresses declared in Nix. It is the only check that
+          # runs the daemon at all, and the only one that needs a hypervisor, so
+          # it lives where the driver is known to run and is left out of
+          # `nix flake check` elsewhere.
+          vm-mesh = import ./nix/tests/mesh.nix {
+            inherit pkgs lib meshLib;
+            rayfishModule = nixosModule;
+          };
         }
       );
 

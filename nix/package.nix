@@ -8,8 +8,8 @@
 rustPlatform.buildRustPackage {
   pname = "rayfish";
 
-  # `ray version` and `ray report` print the manifest's version, so take it from
-  # there rather than keeping a second copy here that can drift.
+  # `ray version` prints the manifest's version, so take it from there rather
+  # than keeping a second copy here that can drift.
   version = (lib.importTOML ../Cargo.toml).package.version;
 
   src = lib.fileset.toSource {

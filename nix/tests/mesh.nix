@@ -1,0 +1,198 @@
+# A three-node VM test of the declarative mesh.
+#
+# alpha and beta are one mesh: each lists itself and the other, so each reaches
+# the other's mesh address over the TUN, by `<peer>.home.ray`, and through a port
+# the module opened. mallory is an intruder: it runs the same module in a mesh of
+# the same name and lists itself, alpha and beta, but their peer lists do not
+# contain mallory, so a static mesh — which has no coordinator to admit anyone —
+# must not let it in.
+#
+# What the test also pins is the module's shape rather than the daemon's
+# behaviour: the interface is the one the `interface` option names, the address
+# `ray addr` prints for a key is the address Nix computed for that key, a port in
+# `firewall.allowedTCPPorts` is reachable over the mesh and closed on the LAN.
+#
+# The keys under `keys/` are throwaway test vectors, committed on purpose: they
+# identify three VMs that exist only inside this test.
+#
+# Both peers are passed in: the module under test (`rayfishModule`, i.e.
+# `nixosModules.default` of the flake) and the pure-Nix address helpers
+# (`meshLib`, i.e. `lib`), so the expected addresses come from the same code the
+# module's `mesh.peers.<name>.address` does.
+{
+  pkgs,
+  lib,
+  meshLib,
+  rayfishModule,
+}:
+let
+  # Every node of the test, and every node's public key installed on every node.
+  nodeNames = [
+    "alpha"
+    "beta"
+    "mallory"
+  ];
+
+  # A node's public key line without the newline the file ends with: this string
+  # goes into the TOML peer list and is what `ray addr` is handed.
+  keyOf = node: lib.removeSuffix "\n" (builtins.readFile (./keys + "/${node}.pub"));
+
+  # The address the daemon will use for `node`, derived at evaluation time in
+  # Nix, the same way the module derives `mesh.peers.<name>.address`.
+  addressOf = node: meshLib.meshAddress (keyOf node);
+
+  alphaAddress = addressOf "alpha";
+  betaAddress = addressOf "beta";
+
+  # A node of the test mesh: the module under test, its own key as the node
+  # identity, the peers it knows about, and the key files the test script reads.
+  meshNode =
+    { key, peers }:
+    {
+      imports = [ rayfishModule ];
+
+      services.rayfish = {
+        enable = true;
+        identityFile = "/etc/rayfish-test/key";
+        mesh = {
+          name = "home";
+          peers = lib.genAttrs peers (peer: {
+            key = keyOf peer;
+          });
+        };
+
+        # The direct connection between two VMs needs iroh's UDP port open on
+        # the test VLAN: without it the peers would fall back to the public
+        # relay, and a test builds in a sandbox with no way to reach it.
+        openFirewall = true;
+      };
+
+      # mDNS is multicast straight onto the VLAN, and it is how the two find
+      # each other before the mesh exists — so their own firewalls have to let
+      # it in. This is the harness's requirement, not the module's: a real
+      # network usually has mDNS permitted already, or a relay to fall back on.
+      networking.firewall.allowedUDPPorts = [ 5353 ];
+
+      # The node identity, readable by root and nothing else; the public keys of
+      # every node, so the script can ask `ray addr` about a key it also knows
+      # the Nix-computed address of.
+      environment.etc = {
+        "rayfish-test/key" = {
+          source = key;
+          mode = "0400";
+        };
+      }
+      // lib.listToAttrs (
+        map (node: {
+          name = "rayfish-test/${node}.pub";
+          value.source = ./keys + "/${node}.pub";
+        }) nodeNames
+      );
+    };
+in
+pkgs.testers.runNixOSTest {
+  name = "rayfish-mesh";
+
+  nodes = {
+    alpha = meshNode {
+      key = ./keys/alpha;
+      peers = [
+        "alpha"
+        "beta"
+      ];
+    };
+
+    beta = lib.mkMerge [
+      (meshNode {
+        key = ./keys/beta;
+        peers = [
+          "alpha"
+          "beta"
+        ];
+      })
+
+      {
+        # A service only the mesh may reach: the module opens 8080 on the mesh
+        # interface, and the NixOS firewall keeps it closed everywhere else.
+        services.rayfish.firewall.allowedTCPPorts = [ 8080 ];
+
+        systemd.services.mesh-http = {
+          description = "the file the mesh test fetches";
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            ExecStart = "${pkgs.python3}/bin/python3 -m http.server 8080 --bind ::";
+            WorkingDirectory = pkgs.writeTextDir "hello" "mesh-ok";
+          };
+        };
+      }
+    ];
+
+    # The intruder: it is a member of its own roster and knows about the other
+    # two, which is exactly what a node that was never admitted looks like.
+    mallory = meshNode {
+      key = ./keys/mallory;
+      peers = [
+        "mallory"
+        "alpha"
+        "beta"
+      ];
+    };
+  };
+
+  testScript =
+    { nodes, ... }:
+    let
+      # The file the daemon on alpha is started with, from the module.
+      alphaConfigFile = nodes.alpha.services.rayfish.configFile;
+    in
+    ''
+      import datetime as dt
+
+      # Three slow VMs, a mesh that has to converge over mDNS and a relay the
+      # sandbox cannot reach: every wait here is generous, so a failure means the
+      # mesh did not come up rather than that it was not given the time.
+      timeout = dt.timedelta(seconds=180)
+
+      start_all()
+
+      for machine in (alpha, beta, mallory):
+          machine.wait_for_unit("rayfish.service", timeout=timeout)
+          # The daemon creates the TUN interface at startup: this checks the data
+          # plane, not just that the unit is active.
+          machine.wait_until_succeeds("ip link show rayfish0", timeout=timeout)
+
+      # `ray addr` on a public key file prints the address derived from that key,
+      # which has to be the address Nix computed from the same key: this is what
+      # keeps `mesh.peers.<name>.address` honest.
+      printed = alpha.succeed("ray addr /etc/rayfish-test/alpha.pub")
+      assert "${alphaAddress}" in printed, f"alpha's own address is not in {printed!r}"
+
+      # The mesh itself, in both directions, over the TUN.
+      alpha.wait_until_succeeds("ping -6 -c1 -W2 ${betaAddress}", timeout=timeout)
+      beta.wait_until_succeeds("ping -6 -c1 -W2 ${alphaAddress}", timeout=timeout)
+
+      # A port the module opened on the mesh interface, reached over the mesh.
+      alpha.wait_until_succeeds(
+          "curl -sf --max-time 5 http://[${betaAddress}]:8080/hello | grep mesh-ok",
+          timeout=timeout,
+      )
+
+      # The same port on beta's LAN address is closed: the interface option
+      # narrows the rule, it does not open the port to the network.
+      alpha.fail("curl -sf --max-time 5 http://beta:8080/hello")
+
+      # Magic DNS: `<peer>.<mesh>.ray`, answered by systemd-resolved.
+      alpha.wait_until_succeeds("ping -6 -c1 -W2 beta.home.ray", timeout=timeout)
+
+      # The intruder: mallory lists alpha and beta, they do not list mallory, and
+      # a static mesh has nobody to admit it, so its packets go nowhere.
+      mallory.fail("ping -6 -c1 -W3 ${alphaAddress}")
+
+      # The interface is the one the `interface` option names, in the file the
+      # daemon is actually started with.
+      generated = alpha.succeed("cat ${alphaConfigFile}")
+      assert 'interface = "rayfish0"' in generated, (
+          f"no interface line in the generated mesh file:\n{generated}"
+      )
+    '';
+}
