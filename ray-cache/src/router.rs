@@ -1,0 +1,545 @@
+//! The HTTP surface Nix talks to.
+//!
+//! Nix sends three kinds of request to a substituter: `/nix-cache-info` once, a
+//! narinfo per path it wants, and a NAR for each narinfo it accepts. The router
+//! answers the first itself and forwards the other two, so the shape of the
+//! upstream caches never leaks into the URLs Nix has to remember.
+//!
+//! Three decisions are load-bearing:
+//!
+//! - A narinfo is asked of every live upstream at once and the first `200`
+//!   wins. Sequentially, a single slow peer would add its latency to every
+//!   build step.
+//! - A narinfo that no peer has, or that no peer could answer, is a `404`, never
+//!   a `5xx`. Nix treats `404` as "not here", which lets the next substituter
+//!   answer, and treats an error as a failed build. That is the whole point of
+//!   the router: the mesh coming and going is invisible to Nix.
+//! - A narinfo's `URL:` line is rewritten to `/peer/<name>/<url>` and the NAR is
+//!   proxied, because a NAR exists only in the store of the peer that announced
+//!   it. The proxy streams the upstream body instead of buffering it: NARs are
+//!   the large part of a cache and buffering one per request would turn a small
+//!   router into a memory multiplier.
+
+use std::convert::Infallible;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use bytes::Bytes;
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
+use http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt as _, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+
+use crate::config::Config;
+
+/// One reachable binary cache.
+#[derive(Debug, Clone)]
+pub struct Upstream {
+    /// The peer name. It names the peer in `/peer/<name>/...` URLs, so it has
+    /// to be stable for as long as Nix may hold a rewritten narinfo.
+    pub name: String,
+    /// The cache server's base URL, e.g. `http://[2d4::1]:5000`.
+    pub base: Uri,
+}
+
+/// Where the live upstreams come from.
+///
+/// The source is consulted per request rather than cached, so a peer that drops
+/// off the mesh stops being asked without a restart. Tests and the no-daemon
+/// fallback use [`StaticPeers`]; the daemon-backed source is a separate task.
+pub trait PeerSource: Send + Sync + 'static {
+    fn live_peers(&self) -> impl Future<Output = Vec<Upstream>> + Send;
+}
+
+/// A fixed peer list.
+#[derive(Debug, Clone, Default)]
+pub struct StaticPeers(pub Vec<Upstream>);
+
+impl PeerSource for StaticPeers {
+    async fn live_peers(&self) -> Vec<Upstream> {
+        self.0.clone()
+    }
+}
+
+/// Errors a response body can carry: the upstream stream, or a mapped error.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Every response, buffered or streamed, in one type so handlers can return
+/// either without a generic body parameter.
+type ResBody = BoxBody<Bytes, BoxError>;
+
+/// A narinfo is a handful of lines. A peer that streams more than this is
+/// either broken or hostile; buffering it would be a memory leak per request.
+const MAX_NARINFO: usize = 1024 * 1024;
+
+/// The always-up substituter in front of the mesh.
+pub struct Router<S: PeerSource> {
+    config: Config,
+    source: S,
+    client: Client<HttpConnector, Full<Bytes>>,
+    timeout: Duration,
+}
+
+impl<S: PeerSource> Router<S> {
+    /// Build a router. The client's connect timeout is the narinfo budget: a
+    /// peer that is not accepting connections within it is as useful as one
+    /// that answers too late.
+    pub fn new(config: Config, source: S) -> Self {
+        let timeout = config.narinfo_timeout();
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(timeout));
+        let client = Client::builder(TokioExecutor::new()).build(connector);
+        Self {
+            config,
+            source,
+            client,
+            timeout,
+        }
+    }
+
+    /// Serve until the listener fails.
+    ///
+    /// Each connection gets its own task: a slow NAR download must not hold up
+    /// the narinfo lookups Nix is blocking on.
+    pub async fn serve(self, listener: TcpListener) -> anyhow::Result<()> {
+        let router = Arc::new(self);
+        loop {
+            let (stream, peer) = listener.accept().await.context("accepting a connection")?;
+            let router = Arc::clone(&router);
+            tokio::spawn(async move {
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let router = Arc::clone(&router);
+                    async move { router.handle(request).await }
+                });
+                if let Err(err) = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                {
+                    tracing::debug!(%peer, error = %err, "connection ended");
+                }
+            });
+        }
+    }
+
+    async fn handle(&self, request: Request<Incoming>) -> Result<Response<ResBody>, Infallible> {
+        let method = request.method().clone();
+        let path = request.uri().path().to_owned();
+        let query = request.uri().query().map(str::to_owned);
+
+        let response = if method != Method::GET && method != Method::HEAD {
+            tracing::debug!(%method, %path, "method not allowed");
+            plain(StatusCode::METHOD_NOT_ALLOWED, Bytes::new())
+        } else if path == "/nix-cache-info" {
+            self.cache_info(&method)
+        } else if let Some(hash) = narinfo_hash(&path) {
+            self.narinfo(&method, hash).await
+        } else if let Some(rest) = path.strip_prefix("/peer/") {
+            self.proxy_request(&method, rest, query.as_deref()).await
+        } else {
+            tracing::debug!(%path, "not found");
+            plain(StatusCode::NOT_FOUND, Bytes::new())
+        };
+        Ok(response)
+    }
+
+    /// `/nix-cache-info` is answered locally and never forwarded: it is what Nix
+    /// probes to decide the substituter is healthy, so the answer cannot depend
+    /// on a peer being up.
+    fn cache_info(&self, method: &Method) -> Response<ResBody> {
+        let text = format!(
+            "StoreDir: /nix/store\nWantMassQuery: 1\nPriority: {}\n",
+            self.config.priority
+        );
+        let body = if *method == Method::HEAD {
+            Bytes::new()
+        } else {
+            Bytes::from(text)
+        };
+        let mut response = plain(StatusCode::OK, body);
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/x-nix-cache-info"),
+        );
+        response
+    }
+
+    async fn narinfo(&self, method: &Method, hash: &str) -> Response<ResBody> {
+        let peers = self.live_peers().await;
+        if peers.is_empty() {
+            tracing::debug!(hash, "narinfo miss: no live peers to ask");
+            return plain(StatusCode::NOT_FOUND, Bytes::new());
+        }
+
+        // Racing the lookups means one dead peer costs nothing beyond its own
+        // budget: the first `200` returns, the rest are dropped.
+        let mut lookups = FuturesUnordered::new();
+        for upstream in &peers {
+            lookups.push(self.lookup(upstream, hash));
+        }
+        while let Some(found) = lookups.next().await {
+            let Some((peer, body)) = found else {
+                continue;
+            };
+            tracing::debug!(hash, peer = %peer, "narinfo hit");
+            let text = rewrite_narinfo(&body, &peer);
+            let body = if *method == Method::HEAD {
+                Bytes::new()
+            } else {
+                Bytes::from(text)
+            };
+            let mut response = plain(StatusCode::OK, body);
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/x-nix-narinfo"),
+            );
+            return response;
+        }
+        tracing::debug!(
+            hash,
+            asked = peers.len(),
+            "narinfo miss: no peer returned it"
+        );
+        plain(StatusCode::NOT_FOUND, Bytes::new())
+    }
+
+    /// Ask one peer for one narinfo, giving up after the configured budget. Any
+    /// failure — timeout, refused connection, `404` — is the same as no answer.
+    async fn lookup(&self, upstream: &Upstream, hash: &str) -> Option<(String, String)> {
+        match timeout(self.timeout, self.fetch_narinfo(upstream, hash)).await {
+            Ok(Ok(body)) => Some((upstream.name.clone(), body)),
+            Ok(Err(err)) => {
+                tracing::debug!(peer = %upstream.name, error = %err, "narinfo lookup failed");
+                None
+            }
+            Err(_) => {
+                tracing::debug!(peer = %upstream.name, "narinfo lookup timed out");
+                None
+            }
+        }
+    }
+
+    async fn fetch_narinfo(&self, upstream: &Upstream, hash: &str) -> anyhow::Result<String> {
+        let uri = join_uri(&upstream.base, &format!("{hash}.narinfo"))?;
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .body(Full::new(Bytes::new()))
+            .context("building a narinfo request")?;
+        let response = self
+            .client
+            .request(request)
+            .await
+            .context("requesting a narinfo")?;
+        if response.status() != StatusCode::OK {
+            anyhow::bail!("upstream answered {}", response.status());
+        }
+        let body = read_narinfo(response.into_body()).await?;
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// Serve `/peer/<name>/<rest>`: look the peer up, then stream its response
+    /// back. The name is resolved against the *current* live peers, so a peer
+    /// that left the mesh stops serving its NARs even if Nix still has the URL.
+    async fn proxy_request(
+        &self,
+        method: &Method,
+        rest: &str,
+        query: Option<&str>,
+    ) -> Response<ResBody> {
+        let Some((name, path)) = rest.split_once('/') else {
+            tracing::debug!("peer request without a path");
+            return plain(StatusCode::NOT_FOUND, Bytes::new());
+        };
+        if name.is_empty() || path.is_empty() || has_dot_segment(path) {
+            tracing::debug!(path = %rest, "refusing a peer path");
+            return plain(StatusCode::NOT_FOUND, Bytes::new());
+        }
+
+        let peers = self.live_peers().await;
+        let Some(upstream) = peers.iter().find(|upstream| upstream.name == name) else {
+            tracing::debug!(peer = %name, "peer request for an unknown peer");
+            return plain(StatusCode::NOT_FOUND, Bytes::new());
+        };
+
+        let target = match query {
+            Some(query) => format!("{path}?{query}"),
+            None => path.to_owned(),
+        };
+        let uri = match join_uri(&upstream.base, &target) {
+            Ok(uri) => uri,
+            Err(err) => {
+                tracing::warn!(peer = %name, error = %err, "bad upstream url");
+                return plain(StatusCode::BAD_GATEWAY, Bytes::new());
+            }
+        };
+        let request = match Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .body(Full::new(Bytes::new()))
+        {
+            Ok(request) => request,
+            Err(err) => {
+                tracing::warn!(peer = %name, error = %err, "bad upstream request");
+                return plain(StatusCode::BAD_GATEWAY, Bytes::new());
+            }
+        };
+
+        match self.client.request(request).await {
+            Ok(response) => stream_upstream(method, response),
+            Err(err) => {
+                // A NAR the peer announced and cannot deliver: `502` lets Nix
+                // fall back to another substituter instead of failing outright.
+                tracing::warn!(peer = %name, error = %err, "proxy request failed");
+                plain(StatusCode::BAD_GATEWAY, Bytes::new())
+            }
+        }
+    }
+
+    /// The live peers, narrowed to the configured names. The filter applies to
+    /// both the fan-out and the `/peer/<name>/` path, so a filtered peer is
+    /// unreachable even by URL.
+    async fn live_peers(&self) -> Vec<Upstream> {
+        let live = self.source.live_peers().await;
+        if self.config.peers.is_empty() {
+            return live;
+        }
+        live.into_iter()
+            .filter(|upstream| self.config.peers.contains(&upstream.name))
+            .collect()
+    }
+}
+
+/// Pass an upstream response through, streaming the body. A `HEAD` gets the
+/// same status and headers with no body.
+fn stream_upstream(method: &Method, upstream: Response<Incoming>) -> Response<ResBody> {
+    let (parts, body) = upstream.into_parts();
+    let body = if *method == Method::HEAD {
+        full(Bytes::new())
+    } else {
+        body.map_err(|err| -> BoxError { Box::new(err) }).boxed()
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = parts.status;
+    for name in [header::CONTENT_TYPE, header::CONTENT_LENGTH] {
+        if let Some(value) = parts.headers.get(&name) {
+            response.headers_mut().insert(name, value.clone());
+        }
+    }
+    response
+}
+
+/// Read a narinfo body, refusing one larger than [`MAX_NARINFO`].
+async fn read_narinfo(body: Incoming) -> anyhow::Result<Vec<u8>> {
+    let mut body = body;
+    let mut out = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.context("reading a narinfo body")?;
+        let Some(data) = frame.data_ref() else {
+            continue;
+        };
+        if out.len() + data.len() > MAX_NARINFO {
+            anyhow::bail!("narinfo larger than {MAX_NARINFO} bytes");
+        }
+        out.extend_from_slice(data);
+    }
+    Ok(out)
+}
+
+/// Point a narinfo's `URL:` line at this router.
+///
+/// A relative URL is what caches write, and it is relative to the cache that
+/// served the narinfo, so it has to be rewritten to name that peer; an absolute
+/// URL already resolves somewhere and is left alone. Every other line is copied
+/// verbatim: signatures cover the store path, not the URL, but Nix compares
+/// narinfos field by field when it queries several substituters.
+fn rewrite_narinfo(text: &str, peer: &str) -> String {
+    let mut out = String::with_capacity(text.len() + peer.len() + 16);
+    for line in text.split_inclusive('\n') {
+        let (content, ending) = match line.strip_suffix('\n') {
+            Some(rest) => match rest.strip_suffix('\r') {
+                Some(rest) => (rest, "\r\n"),
+                None => (rest, "\n"),
+            },
+            None => (line, ""),
+        };
+        let Some(url) = content.strip_prefix("URL:") else {
+            out.push_str(line);
+            continue;
+        };
+        let url = url.trim();
+        out.push_str("URL: ");
+        if url.is_empty() || url.contains("://") {
+            out.push_str(url);
+        } else {
+            out.push_str("peer/");
+            out.push_str(peer);
+            out.push('/');
+            out.push_str(url.trim_start_matches('/'));
+        }
+        out.push_str(ending);
+    }
+    out
+}
+
+/// The narinfo hash for a path like `/<32 chars of Nix base32>.narinfo`.
+fn narinfo_hash(path: &str) -> Option<&str> {
+    let hash = path.strip_prefix('/')?.strip_suffix(".narinfo")?;
+    if hash.len() == 32 && hash.bytes().all(is_nix_base32) {
+        Some(hash)
+    } else {
+        None
+    }
+}
+
+/// Nix's base32 alphabet, `0123456789abcdfghijklmnpqrsvwxyz`. It is not RFC 4648
+/// base32, and `e`, `o`, `t` and `u` are left out so they cannot be read as
+/// digits. A hash using any other byte cannot be a store path.
+fn is_nix_base32(byte: u8) -> bool {
+    matches!(byte,
+        b'0'..=b'9'
+        | b'a'..=b'd'
+        | b'f'..=b'n'
+        | b'p'..=b's'
+        | b'v'..=b'z'
+    )
+}
+
+/// Whether any segment of a proxied path is `.` or `..`. The path is forwarded
+/// to a peer's store, so a traversal must not get that far.
+fn has_dot_segment(path: &str) -> bool {
+    path.split('/')
+        .any(|segment| segment == "." || segment == "..")
+}
+
+/// Join a base URL and a path into an absolute URI.
+fn join_uri(base: &Uri, path: &str) -> anyhow::Result<Uri> {
+    let base = base.to_string();
+    let joined = format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    );
+    joined
+        .parse()
+        .with_context(|| format!("building an upstream url from {joined}"))
+}
+
+/// A response with a buffered body.
+fn plain(status: StatusCode, body: Bytes) -> Response<ResBody> {
+    let mut response = Response::new(full(body));
+    *response.status_mut() = status;
+    response
+}
+
+fn full(bytes: Bytes) -> ResBody {
+    Full::new(bytes)
+        .map_err(|never: Infallible| -> BoxError { match never {} })
+        .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn narinfo_hashes_are_validated() {
+        assert_eq!(
+            narinfo_hash(&format!("/{HASH}.narinfo")),
+            Some(HASH),
+            "a 32 character Nix base32 hash is a narinfo path"
+        );
+        assert!(
+            narinfo_hash(&format!("/{HASH}n.narinfo")).is_none(),
+            "33 characters is not a hash"
+        );
+        assert!(
+            narinfo_hash(&format!("/{}.narinfo", &HASH[1..])).is_none(),
+            "31 characters is not a hash"
+        );
+        assert!(
+            narinfo_hash("/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.narinfo").is_none(),
+            "uppercase is not Nix base32"
+        );
+        assert!(
+            narinfo_hash("/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae.narinfo").is_none(),
+            "`e` is not in the alphabet"
+        );
+        assert!(
+            narinfo_hash("/1g8j1x9m5k3h7q2w4r6y1a3b5c7d1g8j.narinfo").is_some(),
+            "a real store hash uses the whole alphabet"
+        );
+        assert!(narinfo_hash("/log/xyz.narinfo").is_none(), "wrong shape");
+        assert!(
+            narinfo_hash(&format!("{HASH}.narinfo")).is_none(),
+            "no slash"
+        );
+    }
+
+    #[test]
+    fn a_relative_url_is_rewritten_to_the_peer() {
+        let body =
+            format!("StorePath: /nix/store/{HASH}-xyz\nURL: nar/xyz.nar.xz\nCompression: xz\n");
+        let rewritten = rewrite_narinfo(&body, "b");
+        assert_eq!(
+            rewritten,
+            format!(
+                "StorePath: /nix/store/{HASH}-xyz\nURL: peer/b/nar/xyz.nar.xz\nCompression: xz\n"
+            ),
+            "only the URL line changes"
+        );
+    }
+
+    #[test]
+    fn a_leading_slash_is_dropped_from_the_url() {
+        let body = "URL: /nar/xyz.nar.xz\n";
+        assert_eq!(rewrite_narinfo(body, "b"), "URL: peer/b/nar/xyz.nar.xz\n");
+    }
+
+    #[test]
+    fn an_absolute_url_is_left_alone() {
+        let body = "URL: https://cache.nixos.org/nar/xyz.nar.xz\n";
+        assert_eq!(rewrite_narinfo(body, "b"), body);
+    }
+
+    #[test]
+    fn a_body_without_a_url_line_is_unchanged() {
+        let body = "StorePath: /nix/store/xyz\nNarHash: sha256:abc\n";
+        assert_eq!(rewrite_narinfo(body, "b"), body);
+    }
+
+    #[test]
+    fn traversal_segments_are_recognised() {
+        assert!(has_dot_segment("../etc/passwd"));
+        assert!(has_dot_segment("nar/../x"));
+        assert!(has_dot_segment("./x"));
+        assert!(!has_dot_segment("nar/xyz.nar.xz"));
+        assert!(!has_dot_segment("nar/..x"));
+    }
+
+    #[test]
+    fn urls_join_without_doubling_slashes() {
+        let base: Uri = "http://[2d4::1]:5000".parse().unwrap();
+        assert_eq!(
+            join_uri(&base, "/nar/x.nar.xz").unwrap(),
+            "http://[2d4::1]:5000/nar/x.nar.xz"
+        );
+        let base: Uri = "http://[2d4::1]:5000/".parse().unwrap();
+        assert_eq!(
+            join_uri(&base, "nar/x.nar.xz").unwrap(),
+            "http://[2d4::1]:5000/nar/x.nar.xz"
+        );
+    }
+}

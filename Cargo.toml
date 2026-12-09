@@ -15,7 +15,7 @@ categories = ["network-programming", "command-line-utilities"]
 # The repo root is both the `rayfish` package (binary `ray`) and the workspace
 # root. `ray-proto` is a member crate holding the shared IPC wire protocol.
 [workspace]
-members = ["ray-proto"]
+members = ["ray-proto", "ray-cache"]
 
 # Strip debug symbols from release builds.
 # Fat LTO with one codegen unit makes the daemon's data path about 12% faster

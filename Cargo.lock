@@ -3709,6 +3709,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ray-cache"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clap",
+ "futures",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ray-proto"
 version = "0.1.22"
 dependencies = [
