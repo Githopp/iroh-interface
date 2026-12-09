@@ -273,6 +273,18 @@ pub struct StaticPeer {
     /// read from and written to the local config tree, never the wire.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exit_node: bool,
+    /// The peer also offers Tor egress (`exit_tor = true` in the declarative
+    /// file): it runs a Tor client with a TransPort and a DNSPort, and a client
+    /// that selects it with `[exit] tor` has its internet traffic leave through
+    /// Tor instead of the gateway's own uplink. Meaningless without
+    /// `exit_node`, which the file's validation enforces.
+    ///
+    /// Like `exit_node`, the file is the only authority for this, and for the
+    /// same reason: there is no coordinator to record it and no signed roster
+    /// to carry it. The gateway's own `NetworkConfig::exit_tor_offer` is what
+    /// its daemon checks a client's request against.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exit_tor: bool,
 }
 
 /// A single saved network membership.
@@ -410,6 +422,22 @@ pub struct NetworkConfig {
     /// default-route install and forward-loop routing on `ray up`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_node_use: Option<String>,
+    /// The selected exit node must send this node's traffic through its Tor
+    /// client rather than out of its own uplink (`[exit] tor = true`, or
+    /// `ray exit-node use --tor`). Client side only, and meaningless without
+    /// `exit_node_use`; the daemon tells the gateway with
+    /// [`ControlMsg::ExitTor`](crate::control::ControlMsg::ExitTor) and only
+    /// accepts the selection on a static mesh whose file says the gateway
+    /// offers Tor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exit_node_tor: bool,
+    /// This node offers Tor egress on this network: its own entry in the
+    /// declarative file carries `exit_tor = true`, so it runs a Tor client with
+    /// a TransPort and a DNSPort for the clients that route through it.
+    /// Gateway side only, and moved here by `declarative::apply` on every
+    /// daemon start, which is where a client's request is checked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exit_tor_offer: bool,
     /// Local folder/group name for organizing this network in UIs and CLI.
     /// Stored on this device only, never shared over the mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -600,6 +628,8 @@ pub(crate) fn empty_network_config(name: &str) -> NetworkConfig {
         ephemeral_ttl_secs: None,
         exit_allow: vec![],
         exit_node_use: None,
+        exit_node_tor: false,
+        exit_tor_offer: false,
         group: None,
         created_at: None,
         static_peers: vec![],

@@ -178,13 +178,11 @@ fn apply_finalized_join_config(
 /// Whether the mesh version a network's record advertises is one this build can speak.
 ///
 /// An absent version means a record published before the field existed: not a
-/// refusal, just unknown, so the ALPN gate decides for those.
+/// refusal, just unknown, so the ALPN gate decides for those. Otherwise the
+/// record has to name exactly ours: [`transport::MESH_BACKWARDS_COMPAT`] is
+/// empty, and a record naming another version is a peer this build cannot dial.
 pub(super) fn mesh_version_is_speakable(record_version: Option<u32>, ours: u32) -> bool {
-    record_version.is_none_or(|v| {
-        v == ours
-            || (ours == transport::MESH_PROTOCOL_VERSION
-                && transport::MESH_BACKWARDS_COMPAT.contains(&v))
-    })
+    record_version.is_none_or(|v| v == ours)
 }
 
 /// Compare the mesh version a network's signed record advertises against ours,
@@ -1308,6 +1306,9 @@ impl NetworkRegistry {
                 dial,
                 key_claim,
                 static_roster: false,
+                // Tor egress is declared by the declarative file, which a
+                // joined network does not have.
+                exit_tor_offer: false,
             })
             .await;
         if !installed {
@@ -1683,17 +1684,28 @@ mod tests {
         assert!(mesh_version_is_speakable(Some(4), 4));
     }
 
+    /// Nothing older than ours is speakable: the version gate now refuses
+    /// every record but this build's, which is what makes a mesh running mixed
+    /// builds fail loudly at the join instead of half-working.
     #[test]
-    fn v5_and_v6_records_are_speakable_by_v7() {
-        for older in [5, 6] {
-            assert!(mesh_version_is_speakable(Some(older), 7));
+    fn only_this_builds_version_is_speakable() {
+        let ours = 8;
+        for older in [5, 6, 7] {
+            assert!(!mesh_version_is_speakable(Some(older), ours));
+            let refused = gate_mesh_version(Some(older), ours, VersionGate::Refuse)
+                .expect_err("an unspoken version is refused");
+            // The gate's wording: "this network runs v5, this build speaks v8".
+            let refused = format!("{refused:#}");
             assert!(
-                gate_mesh_version(Some(older), 7, VersionGate::Refuse)
-                    .unwrap()
-                    .is_none()
+                refused.contains(&format!("this network runs v{older}")),
+                "{refused}"
+            );
+            assert!(
+                refused.contains(&format!("this build speaks v{ours}")),
+                "{refused}"
             );
         }
-        assert!(!mesh_version_is_speakable(Some(4), 7));
+        assert!(mesh_version_is_speakable(Some(ours), ours));
     }
 
     #[tokio::test]

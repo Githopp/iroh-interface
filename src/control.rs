@@ -467,6 +467,20 @@ pub enum ControlMsg {
     NotSupported {
         msg_kind: String,
     },
+    /// A client tells its selected gateway whether its exit traffic must go
+    /// through Tor. Sent on selection and re-sent periodically, so a gateway
+    /// that restarted, missed the frame, or has just become reachable converges
+    /// without an acknowledgement: the message is idempotent, and a gateway
+    /// that offers no Tor egress ignores it (see
+    /// `NetworkRegistry::record_exit_tor`). Scoped to the enclosing
+    /// [`ControlFrame`]'s `net`.
+    ///
+    /// Appended at the end, and with it the mesh ALPN moves to 8: nothing below
+    /// that version is spoken any more, so this is the whole of the change a
+    /// peer has to make.
+    ExitTor {
+        enabled: bool,
+    },
 }
 
 fn default_receive_mtu() -> u16 {
@@ -786,6 +800,21 @@ mod tests {
         let bytes = encode_msg(None, &msg);
         let decoded = decode_msg(&bytes).unwrap();
         assert_eq!(msg, decoded.msg);
+    }
+
+    /// The Tor flag a client sends its gateway rides the same frame encoding as
+    /// every other control message, both ways, and carries its network with it:
+    /// the gateway is a member of several networks and only one of them has the
+    /// exit selection.
+    #[test]
+    fn test_roundtrip_exit_tor() {
+        for enabled in [true, false] {
+            let msg = ControlMsg::ExitTor { enabled };
+            let bytes = encode_msg(Some(test_id(4)), &msg);
+            let decoded = decode_msg(&bytes).unwrap();
+            assert_eq!(decoded.net, Some(test_id(4)));
+            assert_eq!(decoded.msg, msg);
+        }
     }
 
     /// A frame from a newer build, encoded the way that build would actually

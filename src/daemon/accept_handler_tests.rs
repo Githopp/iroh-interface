@@ -303,6 +303,7 @@ async fn firewall_test_matches_the_identity_the_data_path_sees() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     let tcp_22_rule = |direction, action, peer, network: Option<&str>| firewall::FirewallRule {
@@ -486,6 +487,7 @@ pub(crate) fn hold_network(
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     state
@@ -1592,6 +1594,7 @@ mod disconnect_recovery_tests {
                 invite_lock: Arc::new(AsyncMutex::new(())),
                 incompatible: None,
                 static_roster: false,
+                exit_tor_offer: false,
             },
         );
         let code = match reason {
@@ -2165,6 +2168,7 @@ async fn exit_offer_is_recorded_by_every_handler_role() {
                 invite_lock: Arc::new(AsyncMutex::new(())),
                 incompatible: None,
                 static_roster: false,
+                exit_tor_offer: false,
             },
         );
         assert!(
@@ -2311,6 +2315,7 @@ async fn exit_offer_over_the_wire_reaches_the_coordinator_roster() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
 
@@ -2440,6 +2445,7 @@ async fn sync_exit_offers_delivers_over_the_retained_connection() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     let accept = serve_coordinator(
@@ -2479,6 +2485,7 @@ async fn sync_exit_offers_delivers_over_the_retained_connection() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     // Offering an exit, and the data plane is up so sync is enabled.
@@ -2551,6 +2558,7 @@ async fn set_hostname_reports_a_failed_save() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     // A directory where the network's file belongs makes the save fail.
@@ -2612,6 +2620,7 @@ async fn status_counts_only_join_requests_waiting_for_approval() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     for expected in [2, 1, 0] {
@@ -2662,6 +2671,7 @@ async fn denied_request_is_delivered_on_retry_instead_of_being_queued_again() {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     let accepting = serve_coordinator(
@@ -2883,6 +2893,7 @@ impl RevokedElsewhere {
                     invite_lock: Arc::new(AsyncMutex::new(())),
                     incompatible: None,
                     static_roster: false,
+                    exit_tor_offer: false,
                 },
             );
         }

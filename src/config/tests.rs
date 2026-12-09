@@ -400,11 +400,13 @@ fn static_peers_roundtrip_and_default_empty() {
             name: "vec1".to_string(),
             identity: test_id(1),
             exit_node: false,
+            exit_tor: false,
         },
         StaticPeer {
             name: "vec2".to_string(),
             identity: test_id(2),
             exit_node: true,
+            exit_tor: false,
         },
     ];
     let text = toml::to_string(&n).unwrap();

@@ -242,6 +242,11 @@ pub(crate) struct NetworkRegistry {
     /// direct call because the kernel plumbing lives on `Daemon`, above the
     /// registry in the service graph.
     pub(crate) exit_reapply: Arc<Notify>,
+    /// The gateway last told whether our exit traffic must go through its Tor
+    /// client, so clearing the selection (or moving it to another gateway) can
+    /// retract it there once. See
+    /// [`NetworkRegistry::announce_exit_tor`].
+    pub(crate) exit_tor_target: arc_swap::ArcSwapOption<ExitTorTarget>,
     /// Whether exit-offer advertisements may be synced to the roster right now:
     /// true only between `activate()` and `deactivate()`. Keeps a reconverge that
     /// fires while the data plane is down (boot, standby) from withdrawing an
@@ -458,6 +463,7 @@ impl NetworkRegistry {
             exit_selection_pending: AtomicBool::new(false),
             exit_install_error: ArcSwapOption::empty(),
             exit_reapply: Arc::new(Notify::new()),
+            exit_tor_target: arc_swap::ArcSwapOption::empty(),
             exit_sync_enabled: AtomicBool::new(false),
             restoring: Arc::new(DashSet::new()),
             joining_keys: Arc::new(DashSet::new()),
@@ -1442,6 +1448,8 @@ impl NetworkRegistry {
             ephemeral_ttl_secs: None,
             exit_allow: vec![],
             exit_node_use: None,
+            exit_node_tor: false,
+            exit_tor_offer: false,
             group: None,
             created_at: Some(config::now_unix_secs()),
             static_peers: vec![],
@@ -1472,6 +1480,9 @@ impl NetworkRegistry {
                 dial: None,
                 key_claim: &key_claim,
                 static_roster: false,
+                // Tor egress is the declarative file's to declare; a created
+                // network has none.
+                exit_tor_offer: false,
             })
             .await;
         anyhow::ensure!(installed, "network '{name}' is already active");

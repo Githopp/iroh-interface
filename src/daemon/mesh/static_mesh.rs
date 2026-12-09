@@ -146,6 +146,9 @@ impl NetworkRegistry {
                 }),
                 key_claim: &key_claim,
                 static_roster: true,
+                // The file's own `exit_tor` on this node's entry: what a
+                // client's `ControlMsg::ExitTor` is checked against.
+                exit_tor_offer: net.exit_tor_offer,
             })
             .await;
         anyhow::ensure!(installed, "static network '{name}' is already live");
@@ -165,6 +168,7 @@ mod tests {
             name: name.to_string(),
             identity: crate::membership::test_id(seed),
             exit_node,
+            exit_tor: false,
         }
     }
 

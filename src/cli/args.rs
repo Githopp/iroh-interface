@@ -980,6 +980,13 @@ pub(crate) enum ExitNodeAction {
         /// Exit peer (hostname / mesh IP / short id)
         #[arg(add = complete::exit_peers())]
         peer: String,
+        /// Send this traffic through the peer's Tor client, not its own uplink
+        ///
+        /// Only a static mesh whose file says `exit_tor = true` on that peer
+        /// can do it: it is what tells the gateway a Tor client (TransPort and
+        /// DNSPort) is running there.
+        #[arg(long)]
+        tor: bool,
     },
     /// Stop routing through an exit node
     ///

@@ -895,15 +895,6 @@ async fn prepare_datagrams(
         ctx.stats.record_drop(DropReason::SendFailure);
         return None;
     };
-    let legacy = route.conn.alpn() == crate::transport::MESH_V5_ALPN;
-    if legacy && n + TAG_LEN > max {
-        let inner_mtu = max.saturating_sub(TAG_LEN) as u16;
-        if let Some(reply) = crate::reject::build_packet_too_big(&pkt, info, inner_mtu) {
-            let _ = ctx.tun_tx.send(reply).await;
-        }
-        ctx.stats.record_drop(DropReason::PacketTooBig);
-        return None;
-    }
     if fragment::wire_size(n, max).is_none() {
         ctx.stats.record_drop(DropReason::PacketTooBig);
         return None;
@@ -932,11 +923,7 @@ async fn prepare_datagrams(
         ctx.stats.record_drop(DropReason::NoPeer);
         return None;
     }
-    if legacy {
-        Some(fragment::Encoded::Whole(tag_datagram(route.handle, &pkt)))
-    } else {
-        fragment::encode(route.handle, &pkt, max)
-    }
+    fragment::encode(route.handle, &pkt, max)
 }
 
 /// Firewall-check an outbound packet already routed to `route`, then send it as a
@@ -1044,7 +1031,6 @@ pub fn spawn_peer_reader(
     peers: PeerTable,
     ctx: ForwardCtx,
 ) -> JoinHandle<()> {
-    let legacy = conn.alpn() == crate::transport::MESH_V5_ALPN;
     let ForwardCtx {
         firewall,
         tun_tx,
@@ -1108,10 +1094,6 @@ pub fn spawn_peer_reader(
             };
             for datagram in batch.iter_mut().take(count).map(std::mem::take) {
                 if datagram.len() > MAX_PEER_DATAGRAM {
-                    stats.record_drop(DropReason::Malformed);
-                    continue;
-                }
-                if legacy && datagram.get(TAG_LEN) == Some(&0) {
                     stats.record_drop(DropReason::Malformed);
                     continue;
                 }

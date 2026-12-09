@@ -121,6 +121,7 @@ pub async fn run_daemon(
     daemon.registry.connect_all_networks().await;
     tokio::spawn(Arc::clone(&daemon.registry).run_restore_supervisor());
     daemon.spawn_exit_reapply_listener();
+    daemon.spawn_exit_tor_announce();
     daemon.spawn_exit_kernel_watch();
     #[cfg(target_os = "linux")]
     spawn_resume_watch(Arc::clone(&daemon));
@@ -208,6 +209,7 @@ pub async fn build_headless(on_demand: bool) -> Result<Arc<Daemon>> {
     daemon.registry.connect_all_networks().await;
     tokio::spawn(Arc::clone(&daemon.registry).run_restore_supervisor());
     daemon.spawn_exit_reapply_listener();
+    daemon.spawn_exit_tor_announce();
     daemon.spawn_exit_kernel_watch();
     // Control readers and the join path now run their network ops (promotion,
     // self-unpair) directly via NetworkRegistry, so a headless embedder needs no

@@ -623,6 +623,12 @@ pub struct NetworkHandle {
     /// as an exit-node offer. Kept on the handle so callers that decide whether
     /// to publish can ask without touching the disk.
     static_roster: bool,
+    /// This node offers Tor egress on this network
+    /// ([`NetworkConfig::exit_tor_offer`]: `exit_tor = true` on its own entry in
+    /// the declarative file). Read from the handle rather than the disk by
+    /// every `ControlMsg::ExitTor` a client sends, which is the gateway's whole
+    /// check that it has a Tor client to hand that client's traffic to.
+    exit_tor_offer: bool,
 }
 
 impl NetworkHandle {
@@ -630,6 +636,12 @@ impl NetworkHandle {
     /// signed record.
     pub(crate) fn has_static_roster(&self) -> bool {
         self.static_roster
+    }
+
+    /// Whether this node offers Tor egress on this network. See
+    /// [`NetworkConfig::exit_tor_offer`].
+    pub(crate) fn exit_tor_offer(&self) -> bool {
+        self.exit_tor_offer
     }
 }
 

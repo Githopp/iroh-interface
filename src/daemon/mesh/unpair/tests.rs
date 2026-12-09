@@ -564,7 +564,7 @@ async fn pairing_again_cancels_the_unpair_request() {
         .run(async move {
             let registry = &daemon.registry;
             registry
-                .on_unpaired_notice(primary_id, Some(earlier.generation))
+                .on_unpaired_notice(primary_id, earlier.generation)
                 .await;
             registry.unpair_nullified(earlier).await;
         })
@@ -1103,40 +1103,12 @@ async fn a_notice_stays_until_the_device_confirms_or_pairs_again() {
     primary.stop().await;
 }
 
-/// A device on mesh version 6 is told with the bare `ControlMsg::Unpaired`,
-/// the only notice it knows.
+/// The bare notice names no pairing, and nothing this build speaks sends it:
+/// only the mesh versions below 8 carried it, to a device that knew no other.
+/// A frame that still arrives is ignored rather than taken for a notice about
+/// whatever pairing this device holds now.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_older_device_is_told_with_the_bare_notice() {
-    let relay = Relay::start().await;
-    let mut primary = Node::new(&relay).await;
-    primary.start().await;
-    let device_key = SecretKey::generate();
-    let cert = pair_as(&primary, &device_key, false).await;
-    let (device, mut told, accept) =
-        notice_taker(device_key.clone(), transport::MESH_V6_ALPN).await;
-    listed(&primary, device_key.public(), cert).await;
-    primary
-        .daemon()
-        .transport
-        .warm_lookup
-        .add_endpoint_info(device.addr());
-
-    let daemon = primary.daemon();
-    let target = device_key.public().to_string();
-    let result = primary
-        .run(async move { daemon.unpair(&target).await })
-        .await;
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(next_told(&mut told).await, ControlMsg::Unpaired);
-    accept.abort();
-    device.close().await;
-    primary.stop().await;
-}
-
-/// A notice that names no pairing is acted on only over mesh version 6 or 5,
-/// where an older primary sends it. A primary on version 7 always names one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_bare_notice_counts_only_from_an_older_primary() {
+async fn an_unpair_notice_that_names_no_pairing_is_ignored() {
     let relay = Relay::start().await;
     let mut device = Node::new(&relay).await;
     device.start().await;
@@ -1146,7 +1118,7 @@ async fn a_bare_notice_counts_only_from_an_older_primary() {
     let addr = device.daemon().transport.endpoint.addr();
 
     let link = primary
-        .connect(addr.clone(), &transport::mesh_alpn())
+        .connect(addr, &transport::mesh_alpn())
         .await
         .unwrap();
     send_confirmed(&link, None, &ControlMsg::Unpaired)
@@ -1154,22 +1126,7 @@ async fn a_bare_notice_counts_only_from_an_older_primary() {
         .unwrap();
     pinged(&link, 1).await;
     device.unpair_settled().await;
-    assert_eq!(device.cert().await, Some(cert.clone()));
-    link.close(VarInt::from_u32(0), b"done");
-
-    let link = primary
-        .connect(addr, transport::MESH_V6_ALPN)
-        .await
-        .unwrap();
-    send_confirmed(&link, None, &ControlMsg::Unpaired)
-        .await
-        .unwrap();
-    device
-        .eventually("the device to unpair", move |cfg| {
-            cfg.pending_unpairs == waiting(&cert)
-        })
-        .await;
-    assert_eq!(device.cert().await, None);
+    assert_eq!(device.cert().await, Some(cert));
     link.close(VarInt::from_u32(0), b"done");
     primary.close().await;
     device.stop().await;
@@ -1308,7 +1265,7 @@ async fn an_older_primary_gets_the_earlier_request_and_the_unpair_stays() {
     let primary_key = SecretKey::generate();
     let primary = loopback_peer(
         Some(primary_key.clone()),
-        vec![PAIR_V2_ALPN.to_vec(), transport::MESH_V6_ALPN.to_vec()],
+        vec![PAIR_V2_ALPN.to_vec(), transport::mesh_alpn()],
     )
     .await;
     let (requests, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -1342,7 +1299,7 @@ async fn an_older_primary_gets_the_earlier_request_and_the_unpair_stays() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(alpn, transport::MESH_V6_ALPN);
+    assert_eq!(alpn, transport::mesh_alpn());
     assert!(matches!(msg, ControlMsg::RequestUnpair), "{msg:?}");
     assert!(device.attempt_requests().await);
     assert_eq!(device.settings().await.pending_unpairs, waiting(&cert));

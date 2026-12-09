@@ -32,6 +32,7 @@ fn hold_live(registry: &NetworkRegistry, name: &str, net_pubkey: EndpointId) -> 
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     cancel
@@ -639,6 +640,7 @@ fn member_install<'a>(
         dial: None,
         key_claim,
         static_roster: false,
+        exit_tor_offer: false,
     }
 }
 

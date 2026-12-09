@@ -63,6 +63,13 @@ pub struct PeerSection {
     /// on a static mesh ever probes the gateway's uplinks.
     #[serde(default)]
     pub exit_node: bool,
+    /// This exit node also offers Tor egress: it runs a Tor client with a
+    /// TransPort and a DNSPort, and a client that says `[exit] tor = true`
+    /// leaves the mesh through Tor there instead of through this node's own
+    /// uplink. Only meaningful with `exit_node = true` on the same entry, which
+    /// validation enforces.
+    #[serde(default)]
+    pub exit_tor: bool,
 }
 
 /// Where this node's internet traffic leaves the mesh (`[exit]`).
@@ -77,6 +84,11 @@ pub struct ExitSection {
     /// then wins again.
     #[serde(rename = "use", default)]
     pub use_peer: Option<String>,
+    /// Send this node's exit traffic through the gateway's Tor client instead
+    /// of out of the gateway's own uplink. Needs `use`, and the peer named
+    /// there must say `exit_tor = true`.
+    #[serde(default)]
+    pub tor: bool,
 }
 
 /// A static mesh that passed validation: what the daemon can actually use.
@@ -143,10 +155,20 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
                 peer.name
             );
         }
+        // Tor egress is an exit node's capability, not a mode: a node that
+        // forwards nothing cannot also forward it through Tor, and accepting
+        // the flag alone would leave a client's `[exit] tor` pointing at a
+        // gateway that has nothing to route through.
+        anyhow::ensure!(
+            !peer.exit_tor || peer.exit_node,
+            "peer {:?} in mesh {name}: exit_tor = true needs exit_node = true on the same entry",
+            peer.name
+        );
         peers.push(StaticPeer {
             name: peer.name.clone(),
             identity,
             exit_node: peer.exit_node,
+            exit_tor: peer.exit_tor,
         });
     }
 
@@ -161,10 +183,25 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
             )
         })?;
 
-    // `[exit] use` names a gateway by its peer-list name. All three refusals are
+    // `[exit] tor` is a property of a selection, so there has to be one before
+    // it can mean anything: the file says where traffic leaves, and Tor is how
+    // it leaves *there*.
+    let wants_tor = cfg.exit.as_ref().is_some_and(|exit| exit.tor);
+    anyhow::ensure!(
+        !wants_tor
+            || cfg
+                .exit
+                .as_ref()
+                .is_some_and(|exit| exit.use_peer.is_some()),
+        "exit tor = true in mesh {name} needs `use`: Tor egress goes through an exit node, so \
+         name the one to route through"
+    );
+
+    // `[exit] use` names a gateway by its peer-list name. All four refusals are
     // about what the file itself says, so none of them can heal at runtime: a
-    // name that is not a peer will never be one, and a peer without
-    // `exit_node = true` never offers anything to route through.
+    // name that is not a peer will never be one, a peer without
+    // `exit_node = true` never offers anything to route through, and a peer
+    // without `exit_tor = true` runs no Tor client to hand traffic to.
     let exit_use = match cfg.exit.as_ref().and_then(|exit| exit.use_peer.as_deref()) {
         None => None,
         Some(want) => {
@@ -184,6 +221,11 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
                 want != my_name,
                 "exit use = {want:?} in mesh {name} names this node; a node cannot route its \
                  internet traffic through itself"
+            );
+            anyhow::ensure!(
+                !wants_tor || peer.exit_tor,
+                "exit tor = true in mesh {name}: peer {want:?} does not offer Tor egress; set \
+                 exit_tor = true on its [[mesh.peers]] entry to route through its Tor client"
             );
             Some(peer.identity)
         }
@@ -237,8 +279,11 @@ fn peer_names(peers: &[StaticPeer]) -> String {
 /// Exit nodes are part of the same rule. A node whose own peer entry says
 /// `exit_node = true` offers itself to every peer in the file
 /// (`exit_allow = ["*"]`): the file is the trust boundary, so the allow-list
-/// does not need to enumerate anyone. `[exit] use` becomes `exit_node_use`. Both
-/// are rewritten here on every daemon start, which is what makes a runtime
+/// does not need to enumerate anyone. `[exit] use` becomes `exit_node_use`, and
+/// `[exit] tor` its `exit_node_tor`. Tor egress is the same rule on the other
+/// side: an entry with `exit_tor = true` sets this node's `exit_tor_offer`, the
+/// flag its daemon checks a client's request against. All of them are rewritten
+/// here on every daemon start, which is what makes a runtime
 /// `ray exit-node use` last only until the next start — the file wins again
 /// then.
 pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
@@ -272,10 +317,9 @@ pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
     // Replace whatever was saved under the mesh name: the file, not the store,
     // is the source of truth for this network. `["*"]` rather than the peer
     // identities: every peer in the file may use this node as its exit.
-    let i_offer_exit = mesh
-        .peers
-        .iter()
-        .any(|peer| peer.name == mesh.my_name && peer.exit_node);
+    let mine = mesh.peers.iter().find(|peer| peer.name == mesh.my_name);
+    let i_offer_exit = mine.is_some_and(|peer| peer.exit_node);
+    let i_offer_tor = mine.is_some_and(|peer| peer.exit_tor);
     config::save_network(&NetworkConfig {
         name: mesh.name.clone(),
         my_hostname: Some(mesh.my_name.clone()),
@@ -289,6 +333,8 @@ pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
         // The same string form `ray exit-node use` stores, so the data plane
         // resolves it through the roster identically.
         exit_node_use: mesh.exit_use.map(|id| id.to_string()),
+        exit_node_tor: mesh.exit_use.is_some() && cfg.exit.as_ref().is_some_and(|exit| exit.tor),
+        exit_tor_offer: i_offer_tor,
         ..NetworkConfig::default()
     })?;
     Ok(())
@@ -409,11 +455,13 @@ mdns = "off"
                     name: "vec1".to_string(),
                     identity: id_a(),
                     exit_node: false,
+                    exit_tor: false,
                 },
                 StaticPeer {
                     name: "vec2".to_string(),
                     identity: id_b(),
                     exit_node: false,
+                    exit_tor: false,
                 },
             ]
         );
@@ -533,6 +581,77 @@ exit_node = true
         format!("{}\n[exit]\nuse = {name:?}\n", exit_mesh())
     }
 
+    /// [`exit_mesh`] with vec2's entry also offering Tor egress.
+    fn exit_tor_mesh() -> String {
+        exit_mesh().replace("exit_node = true", "exit_node = true\nexit_tor = true")
+    }
+
+    /// [`exit_tor_mesh`] with a client section that asks for Tor.
+    fn exit_tor_client() -> String {
+        format!("{}\n[exit]\nuse = \"vec2\"\ntor = true\n", exit_tor_mesh())
+    }
+
+    #[test]
+    fn exit_tor_parses_and_validates() {
+        let cfg = parse(&exit_tor_client()).expect("the Tor file parses");
+        assert!(!cfg.mesh.peers[0].exit_tor, "exit_tor defaults to false");
+        assert!(cfg.mesh.peers[1].exit_tor);
+        assert!(
+            cfg.exit.as_ref().expect("an [exit] section").tor,
+            "tor parses"
+        );
+
+        // The client: the gateway it names offers Tor, so the file validates
+        // and the flag reaches the peer list the daemon runs on.
+        let client = validate(&cfg, id_a()).expect("the client's file validates");
+        assert_eq!(client.exit_use, Some(id_b()));
+        assert!(client.peers[1].exit_tor);
+        assert!(!client.peers[0].exit_tor);
+
+        // The gateway's own file has no `[exit]`; it only offers.
+        let gateway = parse(&exit_tor_mesh()).expect("the gateway's file parses");
+        let gateway = validate(&gateway, id_b()).expect("the gateway's file validates");
+        assert!(gateway.peers[1].exit_tor);
+        assert_eq!(gateway.exit_use, None);
+    }
+
+    #[test]
+    fn exit_tor_without_exit_node_is_rejected() {
+        // vec1 offers no exit node at all, so it has nothing to route through
+        // Tor either.
+        let text = example().replace(
+            &format!("key = \"{KEY_A}\""),
+            &format!("key = \"{KEY_A}\"\nexit_tor = true"),
+        );
+        let err = validate_error(&text, id_a());
+        assert!(err.contains("vec1"), "{err}");
+        assert!(
+            err.contains("exit_tor = true needs exit_node = true"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn exit_tor_without_an_exit_node_selected_is_rejected() {
+        // Tor is how traffic leaves the gateway; with no gateway there is no
+        // selection for it to be a property of.
+        let text = format!("{}\n[exit]\ntor = true\n", exit_tor_mesh());
+        let err = validate_error(&text, id_a());
+        assert!(err.contains("exit tor = true"), "{err}");
+        assert!(err.contains("needs `use`"), "{err}");
+    }
+
+    #[test]
+    fn exit_tor_through_a_gateway_that_does_not_offer_it_is_rejected() {
+        // vec2 is an exit node, but its entry says nothing about Tor: the node
+        // would take the traffic and have no Tor client to hand it to.
+        let text = format!("{}\n[exit]\nuse = \"vec2\"\ntor = true\n", exit_mesh());
+        let err = validate_error(&text, id_a());
+        assert!(err.contains("vec2"), "{err}");
+        assert!(err.contains("does not offer Tor egress"), "{err}");
+        assert!(err.contains("exit_tor = true"), "{err}");
+    }
+
     #[test]
     fn exit_node_and_exit_use_parse() {
         let cfg = parse(&exit_mesh_using("vec2")).expect("the exit file parses");
@@ -542,6 +661,7 @@ exit_node = true
             cfg.exit,
             Some(ExitSection {
                 use_peer: Some("vec2".to_string()),
+                ..ExitSection::default()
             })
         );
         // No [exit] at all, and a [exit] without `use`, are both "direct
@@ -701,6 +821,44 @@ key = "{KEY_B}"
         let net = config::load().expect("load").networks.remove(0);
         assert!(net.exit_allow.is_empty());
         assert_eq!(net.exit_node_use, None);
+    }
+
+    /// Both halves of Tor egress land where the rest of the daemon reads them:
+    /// `[exit] tor` on the selection, and the node's own `exit_tor` as the offer
+    /// a client's request is checked against.
+    #[test]
+    fn apply_sets_exit_tor_both_ways() {
+        let _dir = crate::config::TestConfigDir::new();
+
+        // The client: Tor rides the selection.
+        let cfg = parse(&exit_tor_client()).expect("the file parses");
+        let mesh = validate(&cfg, id_a()).expect("the client's file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert_eq!(net.exit_node_use, Some(id_b().to_string()));
+        assert!(net.exit_node_tor, "the selection goes through Tor");
+        assert!(!net.exit_tor_offer, "a client offers no Tor egress");
+
+        // The gateway: the same flag on its own entry is the offer.
+        let cfg = parse(&exit_tor_mesh()).expect("the file parses");
+        let mesh = validate(&cfg, id_b()).expect("the gateway's file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert!(net.exit_tor_offer);
+        assert!(
+            !net.exit_node_tor,
+            "a gateway routes nothing through itself"
+        );
+
+        // A file that says neither turns both off again, so a runtime `--tor`
+        // does not outlive the next `ray up` any more than the selection does.
+        let cfg = parse(&exit_mesh_using("vec2")).expect("the file parses");
+        let mesh = validate(&cfg, id_a()).expect("the client's file validates");
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert!(net.exit_node_use.is_some());
+        assert!(!net.exit_node_tor, "the file does not ask for Tor");
+        assert!(!net.exit_tor_offer);
     }
 
     /// A runtime `ray exit-node use` is overwritten on the next start: the file

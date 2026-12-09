@@ -359,6 +359,9 @@ impl NetworkRegistry {
                 }),
                 key_claim: &key_claim,
                 static_roster: false,
+                // Tor egress is declared per peer entry in the declarative
+                // file, which a coordinated network does not have.
+                exit_tor_offer: false,
             })
             .await;
         anyhow::ensure!(installed, "network '{name}' already active");
@@ -1459,6 +1462,11 @@ impl Daemon {
         // the offers, so this also withdraws a stale advertisement rather than
         // keeping clients routed into a gateway that forwards nothing.
         self.registry.sync_exit_offers().await;
+        // And tell the gateway we route through whether its Tor client is what
+        // our exit traffic needs: the selection just changed, and the message
+        // has no reply, so this is where a fresh selection reaches it instead of
+        // waiting out the announce tick.
+        self.registry.announce_exit_tor().await;
         // This runs inside the IPC request, so anything slow here is time the user
         // spends staring at `ray exit-node use`. Timed per phase because a stall in
         // any of them is indistinguishable from the outside.
@@ -1513,7 +1521,9 @@ impl Daemon {
         peer: Option<String>,
     ) -> IpcMessage {
         let selecting = peer.is_some();
-        let reply = self.registry.exit_node_use(network, peer).await;
+        // The packet tunnel has no Tor half: the selection it makes here never
+        // asks a gateway for Tor egress.
+        let reply = self.registry.exit_node_use(network, peer, false).await;
         if !matches!(reply, IpcMessage::Ok { .. }) {
             return reply;
         }
@@ -1527,7 +1537,7 @@ impl Daemon {
                 .iter()
                 .filter(|n| n.name != network && n.exit_node_use.is_some())
             {
-                let cleared = self.registry.exit_node_use(&other.name, None).await;
+                let cleared = self.registry.exit_node_use(&other.name, None, false).await;
                 if !matches!(cleared, IpcMessage::Ok { .. }) {
                     return cleared;
                 }
@@ -1582,6 +1592,31 @@ impl Daemon {
                 }
                 if let Some(warning) = daemon.apply_exit_node().await {
                     tracing::warn!(warning, "exit-node re-apply after roster update");
+                }
+            }
+        });
+    }
+
+    /// How often this node re-tells its exit gateway whether its traffic must
+    /// go through Tor there. The message has no reply and is idempotent, so a
+    /// periodic repeat is the whole delivery guarantee: it is what reaches a
+    /// gateway that restarted, that we reached after it, or whose connection was
+    /// idle-closed and re-dialed since the selection was made.
+    const EXIT_TOR_ANNOUNCE: Duration = Duration::from_secs(30);
+
+    /// Spawn the daemon-lifetime task that re-sends [`ControlMsg::ExitTor`] every
+    /// [`EXIT_TOR_ANNOUNCE`]. Spawned once, beside the other exit tasks, and it
+    /// reads the current selection each tick, so a cleared selection costs one
+    /// retraction and nothing more.
+    pub(crate) fn spawn_exit_tor_announce(self: &Arc<Self>) {
+        let daemon = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Self::EXIT_TOR_ANNOUNCE);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = daemon.registry.shutdown_token.cancelled() => break,
+                    _ = tick.tick() => daemon.registry.announce_exit_tor().await,
                 }
             }
         });

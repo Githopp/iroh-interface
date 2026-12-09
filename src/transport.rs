@@ -71,9 +71,10 @@ pub const INVITE_ALPN: &[u8] = b"rayfish/invite/1";
 /// ephemeral port (see `create_endpoint_with_alpns`).
 pub const RAYFISH_LISTEN_PORT: u16 = 41383;
 
-/// Latest mesh wire-protocol version. The endpoint also accepts v6 and v5 so old
-/// peers can connect during the rollouts. Bump this on breaking changes; keep
-/// each supported older ALPN bound to its own wire behavior.
+/// The mesh wire-protocol version this build speaks, and the only one it
+/// accepts: [`MESH_BACKWARDS_COMPAT`] is empty. Bump this on breaking changes;
+/// an older peer then fails the ALPN handshake instead of decoding frames it
+/// half understands.
 ///
 /// Bumped to 2 for the single-connection-per-identity change: one mesh ALPN carries
 /// every shared network (network selection is now in-band, a `ControlFrame.net`
@@ -105,28 +106,25 @@ pub const RAYFISH_LISTEN_PORT: u16 = 41383;
 /// for anything an old peer would *misinterpret* (removed or repurposed fields
 /// and variants, changed semantics of existing ones).
 ///
-/// Version 6 adds fragmentation below IP so a 1280-byte IPv6 packet survives
-/// paths whose QUIC datagram budget is smaller. A v5 connection sends whole
-/// packets only; its reader cannot decode fragment framing.
-///
 /// Version 7 tells a device which pairing an unpair notice ends
 /// (`ControlMsg::PairingRevoked`), so a notice read after the device paired
-/// again is not taken for one about the new pairing. A v6 or v5 connection
-/// carries the bare `ControlMsg::Unpaired` instead; nothing else differs from
-/// v6.
-pub const MESH_PROTOCOL_VERSION: u32 = 7;
-/// Older mesh versions this build speaks, newest first. Add a version here only
-/// after its connection-scoped wire behavior is implemented and tested.
-pub const MESH_BACKWARDS_COMPAT: &[u32] = &[6, 5];
-/// Keep the signed network record readable by v5 clients during the rollout.
-/// Once v5 support is removed, this can advance with the mesh ALPN.
-pub const MESH_RECORD_VERSION: u32 = if MESH_BACKWARDS_COMPAT.is_empty() {
-    MESH_PROTOCOL_VERSION
-} else {
-    MESH_BACKWARDS_COMPAT[MESH_BACKWARDS_COMPAT.len() - 1]
-};
-pub const MESH_V6_ALPN: &[u8] = b"rayfish/mesh/6";
-pub const MESH_V5_ALPN: &[u8] = b"rayfish/mesh/5";
+/// again is not taken for one about the new pairing.
+///
+/// Version 8 adds `ControlMsg::ExitTor`, by which a client tells its selected
+/// gateway that its exit traffic must go through the gateway's Tor client. The
+/// variant alone would not force a bump (its tag is a name, so an older reader
+/// skips and nacks it); the bump is the point at which the compatibility window
+/// closes, and nothing older than this is spoken any more.
+pub const MESH_PROTOCOL_VERSION: u32 = 8;
+/// Older mesh versions this build speaks, newest first. Empty: a static mesh
+/// runs one build on every node, so there is no rollout left to straddle, and
+/// the fragmentation, pairing-notice and exit-egress paths below version 8 are
+/// gone with their ALPNs.
+pub const MESH_BACKWARDS_COMPAT: &[u32] = &[];
+/// The mesh version a signed network record advertises (`m,<v>`). It is what a
+/// joiner reads *before* dialing, so it must name a version this build speaks,
+/// and with no backwards compatibility left that is exactly ours.
+pub const MESH_RECORD_VERSION: u32 = MESH_PROTOCOL_VERSION;
 
 /// Capability bits a peer advertises in its `MeshHello.features`. These are
 /// negotiated inside each mesh connection, so adding one needs no version bump:
@@ -1341,53 +1339,64 @@ mod tests {
 
     #[test]
     fn test_mesh_alpn() {
-        // The mesh ALPN is a single node-wide protocol id, no per-network suffix.
+        // The mesh ALPN is a single node-wide protocol id, no per-network suffix,
+        // and this build speaks exactly one version of it.
+        assert_eq!(MESH_PROTOCOL_VERSION, 8);
         let expected = format!("rayfish/mesh/{MESH_PROTOCOL_VERSION}");
         assert_eq!(mesh_alpn(), expected.as_bytes());
-        assert_eq!(mesh_alpns()[1..], [MESH_V6_ALPN, MESH_V5_ALPN]);
+        assert_eq!(mesh_alpns(), vec![expected.into_bytes()]);
+        assert!(MESH_BACKWARDS_COMPAT.is_empty());
+        // The record version is what a joiner reads before dialing, so it cannot
+        // name a version this build refuses at the handshake.
+        assert_eq!(MESH_RECORD_VERSION, MESH_PROTOCOL_VERSION);
     }
 
+    /// The version gate is the ALPN: a peer left on an older build shares no
+    /// protocol with this one, and the dial reports that as a version mismatch
+    /// rather than as an unreachable peer.
     #[tokio::test]
-    async fn mesh_dial_falls_back_to_older_versions() {
+    async fn mesh_dial_refuses_a_version_this_build_does_not_speak() {
         use iroh::endpoint::presets;
         use std::time::Duration;
         use tokio::time::timeout;
 
-        for version in [MESH_V6_ALPN, MESH_V5_ALPN] {
-            let lookup = MemoryLookup::new();
-            let newer = Endpoint::builder(presets::N0)
-                .alpns(mesh_alpns())
-                .address_lookup(lookup.clone())
-                .relay_mode(RelayMode::Disabled)
-                .bind()
-                .await
-                .unwrap();
-            let older = Endpoint::builder(presets::N0)
-                .alpns(vec![version.to_vec()])
-                .relay_mode(RelayMode::Disabled)
-                .bind()
-                .await
-                .unwrap();
-            lookup.add_endpoint_info(older.addr());
-            let preferred = mesh_alpn();
-            let dial = connect_to_peer_with_alpn(&newer, older.id(), &preferred);
-            let accept = async {
-                loop {
-                    let incoming = older.accept().await.unwrap();
-                    if let Ok(conn) = incoming.await {
-                        return conn;
-                    }
-                }
-            };
-            let (dialed, accepted) =
-                timeout(Duration::from_secs(5), async { tokio::join!(dial, accept) })
-                    .await
-                    .unwrap();
-            assert_eq!(dialed.unwrap().alpn(), version);
-            assert_eq!(accepted.alpn(), version);
-            newer.close().await;
-            older.close().await;
-        }
+        let lookup = MemoryLookup::new();
+        let newer = Endpoint::builder(presets::N0)
+            .alpns(mesh_alpns())
+            .address_lookup(lookup.clone())
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        // What the release before this one offers, and the last version that was
+        // ever listed in `MESH_BACKWARDS_COMPAT`.
+        let older = Endpoint::builder(presets::N0)
+            .alpns(vec![b"rayfish/mesh/7".to_vec()])
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        lookup.add_endpoint_info(older.addr());
+        let acceptor = older.clone();
+        let accept = tokio::spawn(async move {
+            while let Some(incoming) = acceptor.accept().await {
+                let _ = incoming.await;
+            }
+        });
+        let preferred = mesh_alpn();
+        let err = timeout(
+            Duration::from_secs(5),
+            connect_to_peer_with_alpn(&newer, older.id(), &preferred),
+        )
+        .await
+        .expect("the dial finishes")
+        .expect_err("a v7 peer is not dialable");
+        let err = format!("{err:#}");
+        assert!(is_alpn_mismatch(&err), "{err}");
+        assert!(err.contains("update rayfish"), "{err}");
+        accept.abort();
+        newer.close().await;
+        older.close().await;
     }
 
     #[test]

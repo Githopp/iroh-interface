@@ -193,7 +193,9 @@ pub(crate) fn stranger_may_send(msg: &ControlMsg) -> bool {
         ControlMsg::MemberSync | ControlMsg::BlobUpdated => false,
 
         // A member's statements about itself, and its departure.
-        ControlMsg::ExitNodeOffer { .. } | ControlMsg::LeaveNetwork => false,
+        ControlMsg::ExitNodeOffer { .. }
+        | ControlMsg::ExitTor { .. }
+        | ControlMsg::LeaveNetwork => false,
 
         // Connection-level: the demux handles these before it ever resolves a
         // per-network handler, so they never reach this decision. Listed rather
@@ -1899,6 +1901,25 @@ impl StaticAcceptState {
                 }
                 None
             }
+            // A client of this gateway says whether its exit traffic must go
+            // through the Tor client this node runs. Only a peer the file lists
+            // may ask (the roster wall already refuses strangers, and this
+            // keeps the answer the same if that ever changes), and the answer
+            // itself is the gateway's to give. No reply: the message is
+            // idempotent and re-sent on a tick.
+            ControlMsg::ExitTor { enabled } => {
+                if !self.state.read().unwrap().group.members.is_member(&peer_id) {
+                    tracing::debug!(
+                        network = %self.network_name,
+                        peer = %peer_id.fmt_short(),
+                        "ignoring a Tor egress request from a peer the file does not list"
+                    );
+                    return None;
+                }
+                self.registry
+                    .record_exit_tor(&self.network_name, peer_id, enabled);
+                None
+            }
             // Everything else (`SignedRecord`, `AdminGrant`, `MemberApproved`,
             // `KickedFromNetwork`, the reconverge triggers, exit offers, the
             // invite gossip) exists to carry a signed roster or its side
@@ -2011,6 +2032,21 @@ impl AcceptHandler {
                     return true;
                 }
                 false
+            }
+            // Tor egress through an exit node is a static mesh's, and its
+            // dispatch never reaches here: the file says which gateway runs a
+            // Tor client (`exit_tor = true`) and the gateway's own config holds
+            // the offer, so a coordinated network has nowhere to keep either.
+            // Consumed rather than dropped silently, so a client pointed at the
+            // wrong kind of network says so in the log.
+            ControlMsg::ExitTor { enabled } => {
+                tracing::debug!(
+                    network = %self.network_name(),
+                    peer = %peer_id.fmt_short(),
+                    enabled,
+                    "ignoring a Tor egress request on a coordinated network"
+                );
+                true
             }
             // A member tells us it does (or no longer does) offer itself as an
             // exit node. Only a network-key holder records it on the sender's

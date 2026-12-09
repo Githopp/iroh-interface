@@ -183,9 +183,17 @@ pub enum IpcMessage {
     /// routes all non-mesh traffic through (`ray exit-node use|none <net>`).
     /// `peer` is a hostname / mesh IP / short id, validated against the roster
     /// (must advertise `exit_node`). Mutating; takes effect on the next `ray up`.
+    ///
+    /// `tor` (`--tor`) asks that gateway to send this node's traffic through its
+    /// Tor client instead of its own uplink. Only a static mesh can: the flag it
+    /// needs is the gateway's `exit_tor` in the declarative file. Clearing
+    /// (`peer = None`) clears it too. Additive field: IPC frames are named maps,
+    /// so a daemon that predates it reads the same request as "no Tor".
     ExitNodeUse {
         network: String,
         peer: Option<String>,
+        #[serde(default)]
+        tor: bool,
     },
     /// Read exit-node state: this node's own offer (allow list) and selection per
     /// network, plus which roster peers advertise `exit_node` (open read).
@@ -727,6 +735,11 @@ pub struct ExitNodeStatusView {
     pub tunnel_v4: bool,
     #[serde(default)]
     pub tunnel_v6: bool,
+    /// This selection must leave through the gateway's Tor client
+    /// (`exit_node_tor`: `[exit] tor`, or `ray exit-node use --tor`). Always
+    /// false when `using` is `None`.
+    #[serde(default)]
+    pub tor: bool,
     /// Gateways whose roster entry explicitly claims IPv4 egress. Together with
     /// `available_v6`, distinguishes single-family offers from dual-stack ones.
     #[serde(default)]
@@ -2040,16 +2053,73 @@ mod tests {
             IpcMessage::ExitNodeUse {
                 network: "n".into(),
                 peer: Some("host".into()),
+                tor: true,
             },
             IpcMessage::ExitNodeUse {
                 network: "n".into(),
                 peer: None,
+                tor: false,
             },
             IpcMessage::ExitNodeStatus { network: None },
             IpcMessage::V4BridgeShow,
         ] {
             let decoded = roundtrip(&req);
             assert_eq!(format!("{req:?}"), format!("{decoded:?}"));
+        }
+    }
+
+    /// `tor` is additive: a request written by a CLI that predates it decodes
+    /// as "no Tor" on a newer daemon, and the flag survives one that sets it.
+    #[test]
+    fn exit_node_use_tor_is_an_additive_field() {
+        // Encoded exactly as `IpcMessage` encodes it — externally tagged, named
+        // fields — so the only difference from a request written today is the
+        // missing `tor` key.
+        #[derive(Serialize)]
+        enum OldMessage {
+            ExitNodeUse {
+                network: String,
+                peer: Option<String>,
+            },
+        }
+        let bytes = rmp_serde::to_vec_named(&OldMessage::ExitNodeUse {
+            network: "mesh".into(),
+            peer: Some("gw".into()),
+        })
+        .unwrap();
+        match rmp_serde::from_slice::<IpcMessage>(&bytes).unwrap() {
+            IpcMessage::ExitNodeUse { network, peer, tor } => {
+                assert_eq!(network, "mesh");
+                assert_eq!(peer.as_deref(), Some("gw"));
+                assert!(!tor, "an older request asks for no Tor");
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+
+        let selecting = IpcMessage::ExitNodeUse {
+            network: "mesh".into(),
+            peer: Some("gw".into()),
+            tor: true,
+        };
+        match roundtrip(&selecting) {
+            IpcMessage::ExitNodeUse { tor, peer, .. } => {
+                assert!(tor);
+                assert_eq!(peer.as_deref(), Some("gw"));
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+        // Clearing a selection clears the flag with it, so `none` never asks a
+        // gateway for Tor egress it is no longer selected for.
+        match roundtrip(&IpcMessage::ExitNodeUse {
+            network: "mesh".into(),
+            peer: None,
+            tor: false,
+        }) {
+            IpcMessage::ExitNodeUse { tor, peer, .. } => {
+                assert!(!tor);
+                assert_eq!(peer, None);
+            }
+            other => panic!("wrong variant: {other:?}"),
         }
     }
 
@@ -2067,6 +2137,7 @@ mod tests {
                 not_in_effect: Some("the peer is not in this network's roster".into()),
                 tunnel_v4: false,
                 tunnel_v6: true,
+                tor: true,
             }],
         };
         let decoded = roundtrip(&resp);

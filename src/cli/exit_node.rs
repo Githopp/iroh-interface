@@ -23,6 +23,7 @@ struct ExitNodeRow<'a> {
     not_in_effect: &'a Option<String>,
     tunnel_v4: bool,
     tunnel_v6: bool,
+    tor: bool,
 }
 
 impl<'a> ExitNodeOutput<'a> {
@@ -42,6 +43,7 @@ impl<'a> ExitNodeOutput<'a> {
                     not_in_effect: &n.not_in_effect,
                     tunnel_v4: n.tunnel_v4,
                     tunnel_v6: n.tunnel_v6,
+                    tor: n.tor,
                 })
                 .collect(),
             status,
@@ -66,13 +68,15 @@ pub(crate) async fn ipc_exit_node(action: ExitNodeAction) -> Result<()> {
             peer,
             allow: false,
         },
-        ExitNodeAction::Use { network, peer } => ipc::IpcMessage::ExitNodeUse {
+        ExitNodeAction::Use { network, peer, tor } => ipc::IpcMessage::ExitNodeUse {
             network,
             peer: Some(peer),
+            tor,
         },
         ExitNodeAction::None { network } => ipc::IpcMessage::ExitNodeUse {
             network: network.expect("bare `none` handled above"),
             peer: None,
+            tor: false,
         },
         ExitNodeAction::Status { network } => ipc::IpcMessage::ExitNodeStatus { network },
     };
@@ -110,6 +114,7 @@ async fn clear_all_exit_selections() -> Result<()> {
         let reply = ipc_request(ipc::IpcMessage::ExitNodeUse {
             network: network.clone(),
             peer: None,
+            tor: false,
         })
         .await?;
         match reply {
@@ -164,13 +169,21 @@ impl DisplayOut for ExitNodeOutput<'_> {
                 (Some(peer), Some(why)) => {
                     println!("  using: {peer} (NOT in effect: {why})")
                 }
-                // Unsupported families stay captured and blocked.
-                (Some(peer), None) => match (n.tunnel_v4, n.tunnel_v6) {
-                    (true, true) => println!("  using: {peer}"),
-                    (false, true) => println!("  using: {peer} (IPv6 only; IPv4 blocked)"),
-                    (true, false) => println!("  using: {peer} (IPv4 only; IPv6 blocked)"),
-                    (false, false) => println!("  using: {peer} (carries neither family)"),
-                },
+                // Unsupported families stay captured and blocked. `through Tor`
+                // is how the traffic leaves the gateway, so it rides beside the
+                // families the tunnel carries rather than replacing them.
+                (Some(peer), None) => {
+                    let families = match (n.tunnel_v4, n.tunnel_v6) {
+                        (true, true) => "",
+                        (false, true) => " (IPv6 only; IPv4 blocked)",
+                        (true, false) => " (IPv4 only; IPv6 blocked)",
+                        (false, false) => " (carries neither family)",
+                    };
+                    match n.tor {
+                        true => println!("  using: {peer} (through Tor){families}"),
+                        false => println!("  using: {peer}{families}"),
+                    }
+                }
                 (None, _) => println!("  using: direct egress"),
             }
             if n.available.is_empty() {
@@ -222,6 +235,7 @@ mod tests {
             not_in_effect: None,
             tunnel_v4: false,
             tunnel_v6: false,
+            tor: false,
         };
         for (peer, expected) in [
             ("dual", "dual (IPv4, IPv6)"),

@@ -616,7 +616,7 @@ impl Daemon {
                 // plumbing now; otherwise `activate()` picks it up on `ray up`.
                 self.reconcile_exit_node(resp).await
             }
-            IpcMessage::ExitNodeUse { network, peer } => {
+            IpcMessage::ExitNodeUse { network, peer, tor } => {
                 // The packet tunnel installs the capture routes for a selection
                 // it makes itself, and never hears of one made here.
                 #[cfg(target_os = "macos")]
@@ -625,7 +625,7 @@ impl Daemon {
                         "the Rayfish app owns exit routing here: select the exit node from its menu",
                     );
                 }
-                let resp = self.registry.exit_node_use(&network, peer).await;
+                let resp = self.registry.exit_node_use(&network, peer, tor).await;
                 self.reconcile_exit_node(resp).await
             }
             IpcMessage::ExitNodeStatus { network } => self.registry.exit_node_status(network),

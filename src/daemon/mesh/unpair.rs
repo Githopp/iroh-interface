@@ -45,9 +45,7 @@
 //! revokes nothing for a certificate older than the latest one the device
 //! confirmed. An unconfirmed replacement does not count, since the reply
 //! carrying it can be lost and leave the device on its earlier certificate,
-//! whose unpair must still revoke it. Over mesh version 6 or 5 the notice is
-//! the bare `ControlMsg::Unpaired`, which names no pairing: an older device
-//! knows no other, and an older primary signs every pairing of a device alike.
+//! whose unpair must still revoke it.
 //!
 //! A nullifier names no pairing either: the signed blob lists the device's
 //! key, and a device that finds itself there unpairs. So the primary lifts the
@@ -240,21 +238,13 @@ pub(crate) fn save_unpair_notice(cfg: &mut config::AppConfig, device: EndpointId
         .push(PendingUnpairNotice { device, generation });
 }
 
-/// Whether a mesh link speaks version 6 or 5, which predate
-/// `ControlMsg::PairingRevoked`: a device is told over it with the bare
-/// `ControlMsg::Unpaired`.
-pub(crate) fn predates_pairing_generations(alpn: &[u8]) -> bool {
-    alpn == transport::MESH_V6_ALPN || alpn == transport::MESH_V5_ALPN
-}
-
-/// The notice that a device's pairing up to `generation` is revoked, in the
-/// form `link` speaks.
-fn unpair_notice(link: &Connection, generation: u64) -> ControlMsg {
-    if predates_pairing_generations(link.alpn()) {
-        ControlMsg::Unpaired
-    } else {
-        ControlMsg::PairingRevoked { generation }
-    }
+/// The notice that a device's pairing up to `generation` is revoked.
+///
+/// Every build this one speaks sends the notice that names the pairing, so the
+/// generation always rides it: the bare `ControlMsg::Unpaired` belonged to the
+/// mesh versions below 8, which are no longer offered or accepted.
+fn unpair_notice(generation: u64) -> ControlMsg {
+    ControlMsg::PairingRevoked { generation }
 }
 
 /// Run `attempt` at once, whenever `nudge` fires, and, while it reports work
@@ -343,26 +333,21 @@ impl NetworkRegistry {
     }
 
     /// The primary's notice that this device is unpaired, from `sender`:
-    /// `ControlMsg::PairingRevoked`, whose generation is `revoked`, or, over
-    /// mesh version 6 or 5, the bare `Unpaired`, which names none. Judged here,
-    /// under the unpair lock, against the certificate stored now rather than
-    /// when the notice was read: it may have waited on the link behind another
-    /// stream while this device paired again, which signs the new certificate
-    /// at a higher generation. Unpairs this device when `sender` signed its
-    /// certificate and the certificate is no newer than the notice. A device
-    /// that already unpaired from `sender` and still waits for it to confirm
-    /// asks again at once, since the primary is reachable now.
-    pub(crate) async fn on_unpaired_notice(
-        self: &Arc<Self>,
-        sender: EndpointId,
-        revoked: Option<u64>,
-    ) {
+    /// `ControlMsg::PairingRevoked`, and the pairing it ends is `generation`.
+    /// Judged here, under the unpair lock, against the certificate stored now
+    /// rather than when the notice was read: it may have waited on the link
+    /// behind another stream while this device paired again, which signs the
+    /// new certificate at a higher generation. Unpairs this device when
+    /// `sender` signed its certificate and the certificate is no newer than the
+    /// notice. A device that already unpaired from `sender` and still waits for
+    /// it to confirm asks again at once, since the primary is reachable now.
+    pub(crate) async fn on_unpaired_notice(self: &Arc<Self>, sender: EndpointId, generation: u64) {
         let _guard = self.unpair_lock.lock().await;
         if let Some(cert) = self
             .current_device_cert()
             .filter(|cert| cert.user_identity == sender)
         {
-            if revoked.is_some_and(|generation| cert.generation > generation) {
+            if cert.generation > generation {
                 tracing::info!(primary = %sender.fmt_short(), "ignoring an unpair notice about an earlier pairing");
                 return;
             }
@@ -599,7 +584,7 @@ impl NetworkRegistry {
         for &PendingUnpairNotice { device, generation } in &notices {
             match tokio::time::timeout(
                 UNPAIR_NOTICE_TIMEOUT,
-                self.deliver_control(device, |link| unpair_notice(link, generation)),
+                self.deliver_control(device, |_link| unpair_notice(generation)),
             )
             .await
             {

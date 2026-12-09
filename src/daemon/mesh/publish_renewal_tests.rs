@@ -283,6 +283,7 @@ async fn renewal_scenario(scenario: Scenario) {
             invite_lock: Arc::new(AsyncMutex::new(())),
             incompatible: None,
             static_roster: false,
+            exit_tor_offer: false,
         },
     );
     if matches!(scenario, Scenario::UnavailableCanonical) {

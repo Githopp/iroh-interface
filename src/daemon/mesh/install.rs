@@ -46,6 +46,10 @@ pub(crate) struct NetworkInstall<'a> {
     /// handler instead of the member one. Implies no authority: a static
     /// network has no record to sign.
     pub(crate) static_roster: bool,
+    /// This node offers Tor egress here (`exit_tor = true` on its own entry in
+    /// the file). Only a static mesh can: it is the file that says a Tor client
+    /// is running, and it only ever says so per peer entry.
+    pub(crate) exit_tor_offer: bool,
 }
 
 pub(crate) struct MemberDial {
@@ -76,6 +80,7 @@ impl NetworkRegistry {
             dial,
             key_claim,
             static_roster,
+            exit_tor_offer,
         } = install;
         debug_assert!(
             !static_roster || authority.is_none(),
@@ -169,6 +174,7 @@ impl NetworkRegistry {
                     invite_lock: Arc::clone(&invite_lock),
                     incompatible,
                     static_roster,
+                    exit_tor_offer,
                 });
                 (dht_notify, fresh_member_notify)
             }

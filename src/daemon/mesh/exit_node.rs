@@ -60,6 +60,41 @@ fn gateway_unverified(m: &Member) -> bool {
     m.exit_node && m.exit_families.is_unknown()
 }
 
+/// Why `ray exit-node use --tor` cannot select `peer` on `net`, or `None` when
+/// it can.
+///
+/// Tor egress is declared by the gateway's own entry in the declarative file
+/// (`exit_tor = true`), and that file is the only place it can be declared: a
+/// coordinated network's roster has no field for it, and a gateway with no Tor
+/// client would take the client's traffic and have nowhere to send it. So the
+/// answer is read from the saved `NetworkConfig`, which is what
+/// `declarative::apply` wrote on the last daemon start.
+///
+/// Pure, so the wording of each refusal is pinned by a test rather than by a
+/// running daemon and a real config directory.
+fn tor_refusal(net: &config::NetworkConfig, peer: EndpointId) -> Option<String> {
+    if net.static_peers.is_empty() {
+        return Some(format!(
+            "Tor egress through an exit node needs a static mesh: network '{}' has no \
+             declarative peer list, so no gateway can say it offers Tor",
+            net.name
+        ));
+    }
+    match net.static_peers.iter().find(|entry| entry.identity == peer) {
+        Some(entry) if entry.exit_tor => None,
+        Some(entry) => Some(format!(
+            "{} does not offer Tor egress on '{}'; set exit_tor = true on its [[mesh.peers]] \
+             entry in the declarative mesh file",
+            entry.name, net.name
+        )),
+        None => Some(format!(
+            "{} is not in the declarative peer list of '{}'",
+            peer.fmt_short(),
+            net.name
+        )),
+    }
+}
+
 /// The reason half of [`NetworkRegistry::exit_selection_problem`], pure so the
 /// wording of each case is pinned by a test rather than by a running daemon.
 ///
@@ -300,7 +335,16 @@ impl NetworkRegistry {
     }
 
     /// Select an advertised gateway with at least one usable address family.
-    pub(crate) async fn exit_node_use(&self, network: &str, peer: Option<String>) -> IpcMessage {
+    ///
+    /// `tor` (`ray exit-node use --tor`) asks that gateway to send our traffic
+    /// through its Tor client. See [`tor_refusal`] for what it takes, and
+    /// [`Self::announce_exit_tor`] for how the gateway is told.
+    pub(crate) async fn exit_node_use(
+        &self,
+        network: &str,
+        peer: Option<String>,
+        tor: bool,
+    ) -> IpcMessage {
         // Validate the selection against the live roster before persisting.
         // Set when the gateway is allowed on an absent IPv6 claim rather than a
         // positive one, so the reply can say so: a log line is not where someone
@@ -314,6 +358,24 @@ impl NetworkRegistry {
                 let member = self.roster_member(network, id);
                 if let Some(why) = gateway_refusal(member.as_ref(), name, network) {
                     return ipc_err(why);
+                }
+                // Tor egress is the declarative file's to declare, and the
+                // saved copy of that file's network is what the gateway's own
+                // daemon checks our request against. Refusing here means the
+                // user hears about it from the command rather than from a
+                // gateway that quietly drops what they sent.
+                if tor {
+                    match config::load_network(network) {
+                        Ok(Some(net)) => {
+                            if let Some(why) = tor_refusal(&net, id) {
+                                return ipc_err(why);
+                            }
+                        }
+                        Ok(None) => return ipc_err(format!("no such network: {network}")),
+                        Err(e) => {
+                            return ipc_err(format!("failed to read the network config: {e}"));
+                        }
+                    }
                 }
                 // Allowed, but on no evidence: the roster says nothing about this
                 // gateway's IPv6, which is what a coordinator too old to carry the
@@ -342,6 +404,10 @@ impl NetworkRegistry {
         };
         match config::update_network(network, |net| {
             net.exit_node_use = selection;
+            // `tor` belongs to the selection, so clearing the selection clears
+            // it: a stale flag would have the next `ray up` ask a gateway that
+            // is no longer selected for Tor egress.
+            net.exit_node_tor = net.exit_node_use.is_some() && tor;
             Ok(())
         }) {
             Ok(Some(_)) => {}
@@ -351,7 +417,8 @@ impl NetworkRegistry {
         let message = match &peer {
             Some(name) => {
                 format!(
-                    "exit node {name} selected on {network}{}",
+                    "exit node {name} selected on {network}{}{}",
+                    if tor { " through Tor" } else { "" },
                     if unverified {
                         ". Gateway capabilities are unknown; using IPv6 only"
                     } else {
@@ -442,6 +509,134 @@ impl NetworkRegistry {
         }
         self.exit_client.set(selection);
         Ok(warning)
+    }
+
+    /// Tell the selected gateway whether this node's exit traffic must go
+    /// through its Tor client ([`ControlMsg::ExitTor`]).
+    ///
+    /// Runs right after an exit reconcile and every 30 seconds
+    /// ([`Daemon::spawn_exit_tor_announce`]): the message has no reply, so a
+    /// gateway that restarted, missed the frame, or appeared after us learns the
+    /// flag from the next announcement. Idempotent, and the selection itself is
+    /// untouched by a gateway that cannot be reached — the reconnect loop and
+    /// the next tick retry it.
+    ///
+    /// A selection that was cleared or moved to another gateway is retracted
+    /// there once, since the old gateway has no other way of learning that its
+    /// Tor client is no longer wanted.
+    pub(crate) async fn announce_exit_tor(&self) {
+        let target = self.exit_tor_intent();
+        let previous = self.exit_tor_target.swap(target.clone().map(Arc::new));
+        if let Some(previous) = previous
+            && target
+                .as_ref()
+                .is_none_or(|target| !target.same_place(&previous))
+        {
+            let retracted = ExitTorTarget {
+                enabled: false,
+                ..(*previous).clone()
+            };
+            self.deliver_exit_tor(&retracted).await;
+        }
+        if let Some(target) = target {
+            self.deliver_exit_tor(&target).await;
+        }
+    }
+
+    /// What this node should tell its gateway right now, or `None` when there is
+    /// nothing to tell.
+    ///
+    /// Nothing to tell is the common case: no exit selection at all, a selection
+    /// on a network that is not a static mesh (the flag is the declarative
+    /// file's, and a coordinated roster has nowhere to keep it), or a selection
+    /// whose network is not live right now.
+    fn exit_tor_intent(&self) -> Option<ExitTorTarget> {
+        let selection = self.exit_client.selection()?;
+        let network = {
+            let handle = self.networks.get(&*selection.network)?;
+            if !handle.has_static_roster() {
+                return None;
+            }
+            handle.state.read().unwrap().network_public_key
+        };
+        let enabled = config::load_network(&selection.network)
+            .ok()
+            .flatten()
+            .is_some_and(|net| net.exit_node_tor);
+        Some(ExitTorTarget {
+            network,
+            gateway: selection.ipv6,
+            enabled,
+        })
+    }
+
+    /// Send one [`ControlMsg::ExitTor`] to the gateway over the **retained**
+    /// mesh connection to it, the way [`Self::deliver_self_flag`] does and for
+    /// the same reason: a connection this function dialed and owned would be
+    /// dropped before its stream flushed, and the sender would see a clean `Ok`
+    /// the gateway never received.
+    ///
+    /// No live connection is not an error: an idle-closed on-demand link is
+    /// re-established by the reconnect loop, and the announce tick retries. A
+    /// gateway that offers no Tor egress simply ignores the frame, so nothing
+    /// here has to know which of the two it is talking to.
+    async fn deliver_exit_tor(&self, target: &ExitTorTarget) {
+        let Some(conn) = self.peers.conn_for_ip(&target.gateway) else {
+            tracing::debug!(
+                net = %target.network.fmt_short(),
+                gateway = %target.gateway,
+                enabled = target.enabled,
+                "no live connection to the exit gateway; the Tor flag will be re-sent"
+            );
+            return;
+        };
+        let msg = ControlMsg::ExitTor {
+            enabled: target.enabled,
+        };
+        if let Err(error) = open_and_send(&conn, Some(target.network), &msg).await {
+            tracing::warn!(
+                net = %target.network.fmt_short(),
+                gateway = %target.gateway,
+                enabled = target.enabled,
+                %error,
+                "could not tell the exit gateway about Tor egress; will retry"
+            );
+        }
+    }
+
+    /// Gateway side: a client says whether its exit traffic must go through
+    /// this node's Tor client.
+    ///
+    /// Nothing acts on it here yet: what it should change is kernel state, which
+    /// is the next task's. What it does do is refuse clients this node never told
+    /// anyone it serves: `exit_tor_offer` is the declarative file's
+    /// `exit_tor = true` on this node's own entry, and a gateway without it runs
+    /// no Tor client, so a stale or mistaken request must not look like it
+    /// worked.
+    pub(crate) fn record_exit_tor(&self, network: &str, client: EndpointId, enabled: bool) {
+        let offers = self
+            .networks
+            .get(network)
+            .is_some_and(|handle| handle.exit_tor_offer());
+        if !offers {
+            tracing::debug!(
+                network = %network,
+                client = %client.fmt_short(),
+                enabled,
+                "client asked for Tor egress on a network where this node offers none; ignoring"
+            );
+            return;
+        }
+        tracing::info!(
+            network = %network,
+            client = %client.fmt_short(),
+            enabled,
+            "client asked for Tor egress"
+        );
+        // Gateway nftables: next task. It applies the per-client kernel state
+        // this message reports — this client's forwarded traffic into the
+        // local TransPort, its DNS into the DNSPort — and takes it back out
+        // when `enabled` is false or the client leaves.
     }
 
     /// Reconcile the advertised `Member.exit_node` flag with what this node
@@ -637,6 +832,7 @@ impl NetworkRegistry {
                 not_in_effect,
                 tunnel_v4: carries.carries_v4(),
                 tunnel_v6: carries.carries_v6(),
+                tor: n.exit_node_tor,
             });
         }
         IpcMessage::ExitNodeState { networks }
@@ -824,6 +1020,31 @@ impl NetworkRegistry {
     }
 }
 
+/// What one [`ControlMsg::ExitTor`] announcement went to.
+///
+/// Kept on the registry so a selection that is cleared, or moved to another
+/// gateway, can retract the flag once where it was set. The message has no
+/// reply, so nothing else would tell the old gateway that this client stopped
+/// wanting Tor egress from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExitTorTarget {
+    /// The network the gateway shares with us, i.e. the frame's `net` scope.
+    pub(crate) network: EndpointId,
+    /// The gateway's mesh address: how the live connection to it is found
+    /// ([`PeerTable::conn_for_ip`](crate::peers::PeerTable::conn_for_ip)).
+    pub(crate) gateway: Ipv6Addr,
+    /// Whether the gateway was told to send this client's traffic through Tor.
+    pub(crate) enabled: bool,
+}
+
+impl ExitTorTarget {
+    /// Whether the other target names the same gateway on the same network, so
+    /// no retraction is owed there.
+    fn same_place(&self, other: &Self) -> bool {
+        self.network == other.network && self.gateway == other.gateway
+    }
+}
+
 /// The first selection whose peer can carry traffic now. With none, the first
 /// one stays selected so internet traffic remains blocked.
 fn prefer_usable<T>(selections: &[T], usable: impl Fn(&T) -> bool) -> Option<&T> {
@@ -942,6 +1163,51 @@ mod tests {
         // Not on the roster at all while offering is a real disagreement: the
         // delivery missed every coordinator and the backstop is what retries it.
         assert!(super::offer_disagrees((false, Unknown), true, V4));
+    }
+
+    /// `ray exit-node use --tor` is refused unless the gateway's own entry in
+    /// the declarative file says it runs a Tor client.
+    ///
+    /// The refusal is the whole check the daemon does before persisting the
+    /// flag, and it reads the saved network config, so it is tested on one
+    /// rather than through a live registry and a real config directory.
+    #[test]
+    fn tor_egress_needs_the_gateways_own_claim() {
+        let gateway = crate::membership::test_id(1);
+        let plain = crate::membership::test_id(2);
+        let stranger = crate::membership::test_id(3);
+
+        // A coordinated network saves no peer list, so nothing on it can say it
+        // runs a Tor client.
+        let mut net = crate::config::empty_network_config("mesh");
+        let why = super::tor_refusal(&net, gateway).expect("no file, no Tor");
+        assert!(why.contains("static mesh"), "{why}");
+
+        // The file lists both peers; only the gateway offers Tor.
+        net.static_peers = vec![
+            crate::config::StaticPeer {
+                name: "gw".to_string(),
+                identity: gateway,
+                exit_node: true,
+                exit_tor: true,
+            },
+            crate::config::StaticPeer {
+                name: "plain".to_string(),
+                identity: plain,
+                exit_node: true,
+                exit_tor: false,
+            },
+        ];
+        assert!(
+            super::tor_refusal(&net, gateway).is_none(),
+            "the gateway offers Tor egress"
+        );
+        let why = super::tor_refusal(&net, plain).expect("a gateway with no Tor client is refused");
+        assert!(why.contains("plain"), "{why}");
+        assert!(why.contains("does not offer Tor egress"), "{why}");
+        assert!(why.contains("exit_tor = true"), "{why}");
+        let why = super::tor_refusal(&net, stranger).expect("a peer the file does not list");
+        assert!(why.contains("not in the declarative peer list"), "{why}");
     }
 
     /// A static network must never publish an exit offer.

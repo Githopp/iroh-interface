@@ -550,20 +550,20 @@ impl MeshConnection {
                     // waited behind another stream while this device paired
                     // again. Leaving every network is heavy, so spawn it off the
                     // demux loop rather than awaiting inline.
-                    let revoked = match frame.msg {
+                    let Some(generation) = (match frame.msg {
                         ControlMsg::PairingRevoked { generation } => Some(generation),
                         _ => None,
-                    };
-                    // A primary on version 7 names the pairing; only an older
-                    // one sends the bare notice.
-                    if revoked.is_none() && !predates_pairing_generations(self.conn.alpn()) {
+                    }) else {
+                        // The bare notice names no pairing, and only the mesh
+                        // versions below 8 carried it; they are no longer
+                        // spoken, so this is a frame worth nothing here.
                         tracing::debug!(peer = %self.peer_id.fmt_short(), "ignoring an unpair notice that names no pairing");
                         continue;
-                    }
+                    };
                     let registry = Arc::clone(&self.registry);
                     let sender = self.peer_id;
                     tokio::spawn(async move {
-                        registry.on_unpaired_notice(sender, revoked).await;
+                        registry.on_unpaired_notice(sender, generation).await;
                     });
                     continue;
                 }
