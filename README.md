@@ -505,7 +505,8 @@ of being ignored.
 The remaining commands — `create`, `join`, `leave`, `invite`, `invitations`,
 `kick`, `admin`, `connect`, `pair` — belong to the original dynamic membership
 and are not used by a static mesh. A node's membership is its line in the peer
-list, and nothing in a running mesh can change it.
+list, and nothing in a running mesh can change it. They are hidden from
+`ray --help` and from tab completion, but they are still present and still run.
 
 ## Limitations
 

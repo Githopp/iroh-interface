@@ -32,38 +32,12 @@ type Groups = &'static [(&'static str, &'static [&'static str])];
 /// Every visible subcommand must appear exactly once. `tests::every_command_is_grouped`
 /// fails otherwise, so a newly added command cannot silently go missing from
 /// `-h`, and a renamed or deleted one cannot leave a dangling entry here.
+///
+/// The dynamic-membership commands are absent because they are `hide = true`:
+/// this build's mesh is declared in a config file, so `create`, `join`, `invite`
+/// and their kin are kept for old scripts and left out of the listing.
 const ROOT: Groups = &[
-    (
-        "Networks",
-        &[
-            "create",
-            "join",
-            "leave",
-            "nuke",
-            "status",
-            "group",
-            "rename",
-            "hostname",
-            "ephemeral",
-            "dns",
-        ],
-    ),
-    (
-        "Members & access",
-        &[
-            "invite",
-            "invitations",
-            "requests",
-            "kick",
-            "block",
-            "unblock",
-            "blocked",
-            "admin",
-            "alias",
-            "identityof",
-        ],
-    ),
-    ("Devices & links", &["connect", "pair", "unpair"]),
+    ("Networks", &["status", "dns"]),
     ("Policy", &["firewall", "exit-node", "v4-bridge"]),
     ("Service", &["up", "down", "set-operator"]),
     ("Diagnostics", &["ping", "netcheck", "mdns"]),
@@ -201,6 +175,42 @@ mod tests {
         let cmd = command();
         let name = "set-operator";
         assert!(cmd.find_subcommand(name).is_some(), "`{name}` is missing");
+    }
+
+    /// The command surface a static mesh presents, pinned name by name.
+    ///
+    /// This branch's mesh is declared in a config file, so the
+    /// dynamic-membership commands are `hide = true` and must not creep back
+    /// into `-h` or completion by accident. They still parse (that is what
+    /// `the_old_spellings_still_parse` and `the_new_spellings_parse` cover);
+    /// re-exposing one is meant to be an edit to this list.
+    #[test]
+    fn the_visible_commands_are_the_static_mesh_surface() {
+        let cmd = Cli::command();
+        let mut visible: Vec<&str> = cmd
+            .get_subcommands()
+            .filter(|s| !s.is_hide_set() && s.get_name() != GENERATED)
+            .map(|s| s.get_name())
+            .collect();
+        visible.sort_unstable();
+        let expected = [
+            "addr",
+            "completions",
+            "config",
+            "dns",
+            "down",
+            "exit-node",
+            "firewall",
+            "mdns",
+            "netcheck",
+            "ping",
+            "set-operator",
+            "status",
+            "up",
+            "v4-bridge",
+            "version",
+        ];
+        assert_eq!(visible, expected);
     }
 
     /// Resolve a page's path against the clap model.

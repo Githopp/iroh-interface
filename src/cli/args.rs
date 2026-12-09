@@ -30,10 +30,18 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
+// Every `ray` command. Kept as a plain comment, not a doc comment: clap reads a
+// doc comment on a `Subcommand` enum as the parent command's `about`, which
+// would replace the one-line description of `ray` itself.
+//
+// The dynamic-membership commands — `create`, `join`, `invite`, `pair` and
+// their kin — are `hide = true`: this build's mesh is declared in a config
+// file rather than created from the CLI, so they still parse for old scripts
+// but no longer appear in `ray --help` or tab completion.
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Create a new network and wait for peers
-    #[command(visible_alias = "new")]
+    #[command(hide = true, visible_alias = "new")]
     Create {
         /// Make the network public: anyone with the room id can join directly.
         /// Without this flag the network is closed (gated by approval/invites).
@@ -56,6 +64,7 @@ pub(crate) enum Command {
         group: Option<String>,
     },
     /// Join an existing network using its room id or an invite code
+    #[command(hide = true)]
     Join {
         /// Network public key or invite code
         network_key: String,
@@ -78,13 +87,14 @@ pub(crate) enum Command {
         group: Option<String>,
     },
     /// Leave a network (remove from saved config)
-    #[command(visible_alias = "rm")]
+    #[command(hide = true, visible_alias = "rm")]
     Leave {
         /// Three-word network name
         #[arg(add = complete::networks())]
         name: String,
     },
     /// Leave a network, destroying it if the last coordinator
+    #[command(hide = true)]
     Nuke {
         /// Three-word network name
         #[arg(add = complete::networks())]
@@ -96,7 +106,7 @@ pub(crate) enum Command {
     /// Remove a member from a network (coordinator only)
     ///
     /// Closed networks only.
-    #[command(visible_alias = "boot")]
+    #[command(hide = true, visible_alias = "boot")]
     Kick {
         /// Network name
         #[arg(add = complete::networks())]
@@ -112,6 +122,7 @@ pub(crate) enum Command {
     ///
     /// Auto-removes members that have been offline longer than the given
     /// duration.
+    #[command(hide = true)]
     Ephemeral {
         /// Network name
         #[arg(add = complete::networks())]
@@ -192,6 +203,7 @@ pub(crate) enum Command {
     ///
     /// Coordinators may deliver these privately. Nothing joins until you
     /// accept; declining also blocks the sender.
+    #[command(hide = true)]
     Invitations {
         #[command(subcommand)]
         action: Option<InvitationAction>,
@@ -202,6 +214,7 @@ pub(crate) enum Command {
     /// Mint and manage invite codes (coordinator only)
     ///
     /// Codes are one-time by default; `--reusable` mints a multi-use key.
+    #[command(hide = true)]
     Invite {
         /// Network name to issue/manage invites for
         #[arg(add = complete::networks())]
@@ -216,6 +229,7 @@ pub(crate) enum Command {
     ///
     /// Coordinator only, and closed networks only. With no action, lists who is
     /// waiting; `accept <name>` admits one and `deny <name>` turns it away.
+    #[command(hide = true)]
     Requests {
         /// Network name
         #[arg(add = complete::networks())]
@@ -252,6 +266,7 @@ pub(crate) enum Command {
     /// with no room id or invite code needed; they run `ray connect approve` to
     /// accept it. Share yours from `ray status`. With no argument, lists the
     /// requests waiting on you.
+    #[command(hide = true)]
     Connect {
         #[command(subcommand)]
         action: Option<ConnectAction>,
@@ -283,18 +298,21 @@ pub(crate) enum Command {
     /// though it can see you are online. Blocking a paired user's identity
     /// also covers their devices that appear in your networks. Membership of
     /// shared networks is unaffected; `ray kick` removes a member.
+    #[command(hide = true)]
     Block {
         /// Identity or hostname of the peer
         #[arg(add = complete::peers())]
         peer: String,
     },
     /// Let a blocked peer reach you again
+    #[command(hide = true)]
     Unblock {
         /// Identity or hostname of the peer
         #[arg(add = complete::peers())]
         peer: String,
     },
     /// List blocked peers
+    #[command(hide = true)]
     Blocked {
         /// Emit machine-readable JSON instead of styled text
         #[arg(long, global = true)]
@@ -332,6 +350,7 @@ pub(crate) enum Command {
     ///
     /// Coordinator only. A grantee holds the network key: it can publish the
     /// signed blob and suggest firewall rules. Trusted-network multi-admin.
+    #[command(hide = true)]
     Admin {
         /// Network name
         #[arg(add = complete::networks())]
@@ -346,6 +365,7 @@ pub(crate) enum Command {
     ///
     /// Groups act like folders for your own view in the CLI and UIs; they are
     /// never shared with other peers.
+    #[command(hide = true)]
     Group {
         #[command(subcommand)]
         action: Option<GroupAction>,
@@ -357,6 +377,7 @@ pub(crate) enum Command {
     ///
     /// A friendly name for a user identity. Node-local and display-only: shown
     /// inline in `ray status`. Never published to the network.
+    #[command(hide = true)]
     Alias {
         /// Network name
         #[arg(add = complete::networks())]
@@ -399,6 +420,7 @@ pub(crate) enum Command {
         json: bool,
     },
     /// Change your hostname on a network
+    #[command(hide = true)]
     Hostname {
         /// Network name
         #[arg(add = complete::networks())]
@@ -411,6 +433,7 @@ pub(crate) enum Command {
     /// The name is what `ray` commands and Magic DNS use for the network here:
     /// its hosts resolve as `<host>.<new-name>.ray` afterwards. Other members keep
     /// their own name for it. A live network reconnects under the new name.
+    #[command(hide = true)]
     Rename {
         /// Network name
         #[arg(add = complete::networks())]
@@ -425,7 +448,7 @@ pub(crate) enum Command {
     /// are listed in a table. The older `identityof <network> <hostname>` form
     /// limits the lookup to one network. The identity is also what `ray
     /// connect` takes. Requires a running daemon.
-    #[command(visible_alias = "whois")]
+    #[command(hide = true, visible_alias = "whois")]
     Identityof {
         /// Hostname to look up across all networks
         #[arg(add = complete::peers())]
@@ -472,6 +495,7 @@ pub(crate) enum Command {
         user: String,
     },
     /// Pair this device with another device (share user identity)
+    #[command(hide = true)]
     Pair {
         #[command(subcommand)]
         action: Option<PairAction>,
@@ -484,6 +508,7 @@ pub(crate) enum Command {
     /// Revoke a paired device (primary only)
     ///
     /// Invalidates the device's certificate mesh-wide.
+    #[command(hide = true)]
     Unpair {
         /// Device to revoke: hostname, mesh IP, short id, or full endpoint id
         /// (see `ray pair list`)

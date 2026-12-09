@@ -1221,6 +1221,11 @@ pub enum NetworkRole {
     /// node is structurally still the coordinator or a member, but `ray status`
     /// surfaces these as `direct` and hides the (non-shareable) room id.
     Direct,
+    /// The roster comes from the declarative file rather than a signed record.
+    /// Nobody admits anyone, so there is no coordinator to be and nothing to
+    /// join with: `ray status` surfaces these as `static`, with no group mode
+    /// and no join code.
+    Static,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1891,6 +1896,7 @@ mod tests {
     #[test]
     fn status_enums_display_their_status_words() {
         assert_eq!(NetworkRole::Coordinator.to_string(), "coordinator");
+        assert_eq!(NetworkRole::Static.to_string(), "static");
         assert_eq!(PeerState::Offline.to_string(), "offline");
         assert_eq!(ConnectionQuality::Degraded.to_string(), "degraded");
         assert_eq!(ConnType::Relay.to_string(), "relay");

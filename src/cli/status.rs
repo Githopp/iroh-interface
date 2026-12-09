@@ -436,17 +436,7 @@ pub(crate) async fn ipc_status(with_ips: bool) -> Result<()> {
             // deliberately does not load (the daemon is down and the config is
             // all we have). The name and member count are what the listing is
             // for; `ray status --with-ips` with the daemon up prints the address.
-            let mode = net
-                .network_secret_key
-                .as_ref()
-                .map(|_| mode_label(Some(net.group_mode)))
-                .unwrap_or("mode unknown");
-            println!(
-                "    {}  {}  {}",
-                style::value(&net.name),
-                style::marker(mode),
-                style::faint(&format!("{} members", net.members.len()))
-            );
+            println!("{}", saved_network_line(net));
         }
         println!();
         return Ok(());
@@ -657,6 +647,32 @@ fn mode_label(mode: Option<GroupMode>) -> &'static str {
     }
 }
 
+/// One line of the listing `ray status` prints when the daemon is not running:
+/// everything the saved config alone can say about a network.
+///
+/// A static network's roster is the declarative file, so its own peer list is
+/// the honest count. It has no admission mode either (the file admits everyone
+/// in it) and no join code, so the whole line is the name, the role and the
+/// file's size.
+fn saved_network_line(net: &config::NetworkConfig) -> String {
+    let (marker, roster) = if net.static_peers.is_empty() {
+        let mode = net
+            .network_secret_key
+            .as_ref()
+            .map(|_| mode_label(Some(net.group_mode)))
+            .unwrap_or("mode unknown");
+        (mode, format!("{} members", net.members.len()))
+    } else {
+        ("static", format!("{} peers", net.static_peers.len()))
+    };
+    format!(
+        "    {}  {}  {}",
+        style::value(&net.name),
+        style::marker(marker),
+        style::faint(&roster),
+    )
+}
+
 fn network_header(net: &ipc::NetworkStatus, live: Liveness, with_ips: bool) -> String {
     use std::fmt::Write as _;
 
@@ -672,12 +688,13 @@ fn network_header(net: &ipc::NetworkStatus, live: Liveness, with_ips: bool) -> S
         _ => style::faint(&net.name),
     };
     let mode = mode_label(net.mode);
-    let mut out = format!(
-        "  {}  {}  {}",
-        name,
-        style::marker(&role),
-        style::marker(mode)
-    );
+    let mut out = format!("  {}  {}", name, style::marker(&role));
+    // A static mesh has no admission mode: the declarative file *is* the
+    // admission, so `mode unknown` would name a question nobody can answer.
+    // The marker occupies the same column on every other network.
+    if !net.role.is_static() {
+        let _ = write!(out, "  {}", style::marker(mode));
+    }
     match live {
         Liveness::Live => {}
         Liveness::Connecting => {
@@ -804,10 +821,12 @@ fn network_block(
         let _ = writeln!(out, "{}", indent(&layout::columns(&rows, 3), 4));
     }
 
-    // join code. Direct (`ray connect`) networks have no shareable room id, so
-    // the join code is suppressed for them.
+    // join code. Direct (`ray connect`) networks have no shareable room id, and a
+    // static mesh has no join code at all (its roster is a local file, not
+    // something another node redeems), so both suppress the line.
     if let Some(ref key) = net.network_key
         && !net.role.is_direct()
+        && !net.role.is_static()
     {
         let _ = writeln!(out, "    {} {}", style::label("join"), style::rose(key));
     }
@@ -1594,6 +1613,61 @@ mod grouping_tests {
         n.role = ipc::NetworkRole::Member;
         n.mode = None;
         assert!(network_header(&n, Liveness::Live, false).contains("unknown"));
+    }
+
+    /// A static mesh has no coordinator and no admission step: the declarative
+    /// file is the roster, so there is no mode to report and no code anyone
+    /// could redeem. Rendering it like a member network named a role, a question
+    /// and a `join` line that all led nowhere.
+    #[test]
+    fn a_static_network_header_shows_neither_a_mode_nor_a_join_code() {
+        let mut n = net("laptop", vec![peer("srv", None, false, true, false)]);
+        n.role = ipc::NetworkRole::Static;
+        n.mode = None;
+        // A stale key on the wire must still print nothing to `join`.
+        n.network_key = Some("ray1abcd".to_string());
+
+        let header = network_header(&n, Liveness::Live, false);
+        assert!(header.contains("static"), "{header}");
+        assert!(!header.contains("unknown"), "{header}");
+        assert!(!header.contains("·member·"), "{header}");
+
+        let block = network_block(&n, Liveness::Live, None, false);
+        assert!(!block.contains("join"), "{block}");
+        assert!(!block.contains("ray1abcd"), "{block}");
+    }
+
+    /// With the daemon down the saved config is all there is: a static network's
+    /// roster is the declarative file, so its size is the honest count. Before,
+    /// the listing borrowed the coordinated network's line and reported a mode
+    /// nobody set and a member list that was never filled.
+    #[test]
+    fn a_static_network_lists_its_file_size_without_a_mode() {
+        let net = config::NetworkConfig {
+            name: "homelab".to_string(),
+            static_peers: vec![
+                config::StaticPeer {
+                    name: "gateway".to_string(),
+                    identity: iroh::SecretKey::generate().public(),
+                    exit_node: true,
+                    exit_tor: false,
+                },
+                config::StaticPeer {
+                    name: "laptop".to_string(),
+                    identity: iroh::SecretKey::generate().public(),
+                    exit_node: false,
+                    exit_tor: false,
+                },
+            ],
+            ..Default::default()
+        };
+
+        let line = saved_network_line(&net);
+        assert!(line.contains("homelab"), "{line}");
+        assert!(line.contains("static"), "{line}");
+        assert!(line.contains("2 peers"), "{line}");
+        assert!(!line.contains("unknown"), "{line}");
+        assert!(!line.contains("members"), "{line}");
     }
 
     /// A saved network the daemon never registered still has to appear. The

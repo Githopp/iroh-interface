@@ -519,12 +519,25 @@ impl Daemon {
         hostname_snapshot: Option<&HashMap<String, HashMap<String, dns::HostnameEntry>>>,
         direct_names: &HashSet<String>,
     ) -> NetworkStatus {
-        // Direct-connection networks are tagged `[direct]` regardless of role.
-        let role = if direct_names.contains(&h.name) {
+        // A declarative network is its own role: the file is the roster, so
+        // there is no coordinator to be and no member to become. Checked before
+        // `direct`, since a static mesh is never a `ray connect` link.
+        let static_roster = h.has_static_roster();
+        let role = if static_roster {
+            NetworkRole::Static
+        } else if direct_names.contains(&h.name) {
             NetworkRole::Direct
         } else {
             h.role.clone()
         };
+        // No join code either: a static network is joined by naming it in the
+        // declarative file, and its id signs nothing. Reporting one would print
+        // a `join <key>` line that no `ray join` can redeem.
+        let network_key = (!static_roster).then(|| h.network_key.to_string());
+        // The admission mode belongs to a coordinator. A static roster admits
+        // everyone already in it, so there is nobody deciding it and nothing to
+        // report.
+        let reported_mode = |mode: Option<GroupMode>| if static_roster { None } else { mode };
         // Node-local aliases (display-only) come straight from config; status is
         // not a hot path, so a per-network read is fine.
         let net_cfg = config::load_network(&h.name).ok().flatten();
@@ -556,12 +569,14 @@ impl Daemon {
                     return NetworkStatus {
                         name: h.name.clone(),
                         role,
-                        mode: net_cfg
-                            .as_ref()
-                            .and_then(|n| n.network_secret_key.as_ref().map(|_| n.group_mode)),
+                        mode: reported_mode(
+                            net_cfg
+                                .as_ref()
+                                .and_then(|n| n.network_secret_key.as_ref().map(|_| n.group_mode)),
+                        ),
                         my_ipv6: derive_ipv6(&my_id),
                         my_hostname: None,
-                        network_key: Some(h.network_key.to_string()),
+                        network_key,
                         member_count: 0,
                         peers: vec![],
                         pending_suggestions: 0,
@@ -583,7 +598,7 @@ impl Daemon {
                 count,
                 s.pending_suggestions.len(),
                 s.pending.values().filter(|request| !request.denied).count(),
-                s.network_secret_key.as_ref().map(|_| s.mode),
+                reported_mode(s.network_secret_key.as_ref().map(|_| s.mode)),
             )
         };
         // Index live connections by endpoint id for a fast lookup.
@@ -672,7 +687,7 @@ impl Daemon {
             mode,
             my_ipv6: derive_ipv6(&self.transport.identity.local_identity()),
             my_hostname: lookup_hostname(self.transport.identity.local_identity()),
-            network_key: Some(h.network_key.to_string()),
+            network_key,
             member_count,
             peers,
             pending_suggestions,

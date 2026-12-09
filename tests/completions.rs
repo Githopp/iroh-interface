@@ -42,8 +42,17 @@ fn complete(words: &[&str]) -> Vec<String> {
 #[test]
 fn a_bare_tab_offers_the_commands() {
     let found: HashSet<String> = complete(&[""]).into_iter().collect();
-    for expected in ["create", "join", "leave", "firewall", "up"] {
+    // Names without a visible alias, so the listing cannot show an alias
+    // instead (see the next test). The dynamic-membership commands are hidden
+    // on this branch and deliberately absent.
+    for expected in ["up", "down", "dns", "completions", "v4-bridge"] {
         assert!(found.contains(expected), "missing {expected}: {found:?}");
+    }
+    for hidden in ["create", "join", "leave", "kick", "pair", "invite"] {
+        assert!(
+            !found.contains(hidden),
+            "{hidden} should be hidden: {found:?}"
+        );
     }
 }
 
@@ -76,15 +85,20 @@ fn typing_narrows_to_what_still_matches() {
 fn every_command_completes_from_its_canonical_name() {
     for name in [
         "status",
-        "kick",
-        "leave",
         "firewall",
         "exit-node",
         "set-operator",
-        "identityof",
         "completions",
         "config",
         "addr",
+        "dns",
+        "up",
+        "down",
+        "ping",
+        "netcheck",
+        "mdns",
+        "v4-bridge",
+        "version",
     ] {
         let found = complete(&[name]);
         assert!(
@@ -185,7 +199,9 @@ fn a_settings_value_completes_when_the_key_has_a_fixed_domain() {
 #[test]
 fn a_tab_that_needs_the_daemon_still_returns_promptly() {
     let started = Instant::now();
-    let _ = complete(&["leave", ""]);
+    // `ping` completes its peer from the daemon's network list, so this is the
+    // path that would hang without the budget in `cli::complete`.
+    let _ = complete(&["ping", ""]);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(5),
