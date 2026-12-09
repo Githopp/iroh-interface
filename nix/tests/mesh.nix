@@ -73,6 +73,21 @@ let
       # network usually has mDNS permitted already, or a relay to fall back on.
       networking.firewall.allowedUDPPorts = [ 5353 ];
 
+      # Each VM has two NICs: eth0 is QEMU's user-mode network and owns the
+      # default route (10.0.2.2), eth1 is the shared test VLAN that only these
+      # VMs can see. iroh's mDNS sends its multicast query to 224.0.0.251 by
+      # route lookup, so without this route it leaves through eth0, where no
+      # other VM can hear it, and every node only ever receives its own
+      # looped-back query — the peers never find each other. On a real host the
+      # default route and the LAN are the same interface, so this route is a
+      # fact of the two-NIC test harness, not something a deployment needs.
+      networking.interfaces.eth1.ipv4.routes = [
+        {
+          address = "224.0.0.0";
+          prefixLength = 4;
+        }
+      ];
+
       # The node identity, readable by root and nothing else; the public keys of
       # every node, so the script can ask `ray addr` about a key it also knows
       # the Nix-computed address of.
@@ -147,6 +162,7 @@ pkgs.testers.runNixOSTest {
     in
     ''
       import datetime as dt
+      import json
 
       # Three slow VMs, a mesh that has to converge over mDNS and a relay the
       # sandbox cannot reach: every wait here is generous, so a failure means the
@@ -187,6 +203,18 @@ pkgs.testers.runNixOSTest {
       # The intruder: mallory lists alpha and beta, they do not list mallory, and
       # a static mesh has nobody to admit it, so its packets go nowhere.
       mallory.fail("ping -6 -c1 -W3 ${alphaAddress}")
+
+      # And mallory never got a connection either: alpha's roster is alpha and
+      # beta, so the only peer `ray status` can list on the mesh is beta — a peer
+      # it had admitted. Asking for the JSON keeps this independent of the
+      # table's columns.
+      status = json.loads(alpha.succeed("ray status --json"))
+      home = [net for net in status["networks"] if net["name"] == "home"]
+      assert len(home) == 1, f"alpha has no single home network: {status['networks']!r}"
+      peers = [peer["ipv6"] for peer in home[0]["peers"]]
+      assert peers == ["${betaAddress}"], (
+          f"beta should be alpha's only peer on the mesh, not {peers!r}"
+      )
 
       # The interface is the one the `interface` option names, in the file the
       # daemon is actually started with.

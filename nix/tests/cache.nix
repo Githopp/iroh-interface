@@ -73,6 +73,20 @@ let
       # requirement, not the module's.
       networking.firewall.allowedUDPPorts = [ 5353 ];
 
+      # Each VM has two NICs: eth0 is QEMU's user-mode network and owns the
+      # default route (10.0.2.2), eth1 is the shared test VLAN that only these
+      # VMs can see. iroh's mDNS sends its multicast query to 224.0.0.251 by
+      # route lookup, so without this route it leaves through eth0, where the
+      # other VM cannot hear it, and the two never find each other. On a real
+      # host the default route and the LAN are the same interface, so this
+      # route is a fact of the two-NIC test harness, not of a deployment.
+      networking.interfaces.eth1.ipv4.routes = [
+        {
+          address = "224.0.0.0";
+          prefixLength = 4;
+        }
+      ];
+
       # The node identity, readable by root and nothing else.
       environment.etc."rayfish-test/key" = {
         source = key;

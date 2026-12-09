@@ -378,6 +378,19 @@ in
     # fails at startup, and the mesh never comes up.
     boot.kernelModules = [ "tun" ];
 
+    # The daemon is what configures the mesh interface: it brings the TUN up and
+    # assigns the address derived from this node's key. A DHCP client or
+    # NetworkManager that also claimed the interface would race it — dhcpcd logs
+    # "rayfish0: waiting for 3rd party to configure IP address", and
+    # NetworkManager would put its own addressing and routes on a link it does
+    # not own — so both are told to leave the interface alone. Each rule is
+    # inert unless that daemon is enabled, so nothing changes on a host that
+    # runs neither.
+    networking.dhcpcd.denyInterfaces = lib.mkIf config.networking.dhcpcd.enable [ cfg.interface ];
+    networking.networkmanager.unmanaged = lib.mkIf config.networking.networkmanager.enable [
+      "interface-name:${cfg.interface}"
+    ];
+
     networking.firewall = {
       # iroh's QUIC endpoint: a fixed port so that a rule can name it.
       allowedUDPPorts = lib.mkIf cfg.openFirewall [ 41383 ];
