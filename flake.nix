@@ -9,8 +9,15 @@
 #   formatter.<system>           nixfmt, so `nix fmt` formats the Nix sources.
 #   packages.<system>.rayfish    the `ray` daemon/CLI binary, also exposed as
 #                                `packages.<system>.default`.
-#   overlays.default             the same package as an overlay, for a consumer
-#                                that wants it in its own package set.
+#                                `packages.<system>.rayfish-tor` is the same
+#                                version built with the `tor` Cargo feature: the
+#                                mesh transport over onion services, and an exit
+#                                node that offers Tor egress. The package takes
+#                                `withTor`, so any build of it becomes that one
+#                                with `.override { withTor = true; }`.
+#   overlays.default             the same packages as an overlay, for a consumer
+#                                that wants them in its own package set
+#                                (`rayfish` and `rayfish-tor`).
 #   lib                          pure-Nix mesh address helpers
 #                                (`lib.meshAddress`, `lib.meshAddressFull`), so
 #                                a declarative peer list can name a peer's
@@ -40,7 +47,10 @@
 #                                routes its internet traffic through it, and an
 #                                internet host behind a router that reports who
 #                                it sees. Also drives the runtime switch, away
-#                                from the exit node and back.
+#                                from the exit node and back, and asks the same
+#                                gateway for Tor egress: no Tor network is
+#                                needed, because a fake TransPort on the gateway
+#                                is what the daemon's redirect has to reach.
 #
 # Supports x86_64-linux and aarch64-linux only; the VM test is wired for
 # x86_64-linux, the one system its driver is sure to run on here.
@@ -104,13 +114,19 @@
       };
 
       # `overlays.default`: `rayfish` in the consumer's package set, so
-      # `pkgs.rayfish` works after importing the overlay.
+      # `pkgs.rayfish` works after importing the overlay — and `rayfish-tor`,
+      # the same package built with the `tor` Cargo feature, for a consumer that
+      # wants that build without the module's `tor.transport` overriding it
+      # first.
       overlays.default = final: prev: {
         rayfish = final.callPackage ./nix/package.nix { };
+        rayfish-tor = final.callPackage ./nix/package.nix { withTor = true; };
       };
 
       # `packages.<system>`: the built binary. `default` is the same derivation
-      # under the name `nix build .` looks for.
+      # under the name `nix build .` looks for. `rayfish-tor` is that derivation
+      # overridden into the Tor build: one version, two feature sets, and the
+      # same `ray` in both.
       packages = forAllSystems (
         system:
         let
@@ -119,6 +135,7 @@
         in
         {
           inherit rayfish;
+          rayfish-tor = rayfish.override { withTor = true; };
           default = rayfish;
         }
       );
@@ -199,7 +216,9 @@
           # `vm-exit`: the same module with an exit node. Three VMs on two
           # VLANs — a gateway on both, a client that routes its internet traffic
           # through it, and an internet host behind a router that answers with
-          # the address it saw — plus the runtime switch away and back.
+          # the address it saw — plus the runtime switch away and back, and then
+          # the gateway's Tor egress, which a fake TransPort stands in for
+          # because the sandbox has no Tor network.
           vm-exit = import ./nix/tests/exit.nix {
             inherit pkgs lib meshLib;
             rayfishModule = nixosModule;

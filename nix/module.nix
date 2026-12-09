@@ -3,9 +3,9 @@
 # The module writes one file — `services.rayfish.configFile` — and runs
 # `ray daemon --config <file>` on it. That file is the daemon's whole
 # configuration: the node identity, the mesh name, the peer list with each
-# peer's exit-node flag, the exit selection and the node settings. Everything
-# around it is NixOS configuration: the firewall rules, the systemd unit, the
-# TUN module, and Magic DNS over systemd-resolved.
+# peer's exit-node and Tor-egress flags, the transport, the exit selection and
+# the node settings. Everything around it is NixOS configuration: the firewall
+# rules, the systemd unit, the TUN module, and Magic DNS over systemd-resolved.
 #
 # The peer list is written once and copied to every node. A static mesh has no
 # coordinator, so each node's roster is that same list and each node appears in
@@ -22,6 +22,13 @@
 # is for an embedder that supplies its own:
 #
 #   imports = [ (import ./nix/module.nix { rayfishLib = ...; }) ];
+#
+# The same file also declares the two Tor halves of the mesh — `tor.transport`
+# carries the mesh's own connections over onion services, `tor.exitEgress` makes
+# an exit node hand its Tor clients' traffic to the local Tor daemon — because
+# both need NixOS configuration beyond the daemon's file: a Tor daemon, the
+# ControlPort or the loopback TransPort/DNSPort it listens on, and firewall rules
+# for the ports the daemon's redirect reaches on the mesh interface.
 {
   rayfishLib,
   defaultPackage ? null,
@@ -84,6 +91,42 @@ let
     || (
       builtins.hasAttr cfg.exitNode.use cfg.mesh.peers && cfg.mesh.peers.${cfg.exitNode.use}.exitNode
     );
+
+  # `exitNode.tor` sends that traffic to the named peer's Tor client, so the
+  # peer has to offer one: `exit_tor = true` on its entry. Checked here for the
+  # same reason — the daemon would refuse the file at the next start. A `null`
+  # selection is left to its own assertion, which says the more useful thing.
+  exitTorValid =
+    !cfg.exitNode.tor
+    || cfg.exitNode.use == null
+    || (builtins.hasAttr cfg.exitNode.use cfg.mesh.peers && cfg.mesh.peers.${cfg.exitNode.use}.exitTor);
+
+  # The loopback ports Tor serves the mesh's egress on: the TransPort the
+  # daemon's nftables rules re-target a Tor client's IPv4 TCP to, and the
+  # DNSPort they send its DNS to. They are Tor's own defaults for
+  # `client.transparentProxy` and `client.dns` in this nixpkgs, checked against
+  # `nixos/modules/services/security/tor.nix`; they are named here because the
+  # firewall has to open them on the mesh interface, and because the daemon is
+  # built with the same two numbers.
+  torTransPort = 9040;
+  torDNSPort = 9053;
+
+  # Whether this node runs a Tor daemon at all: as the client that serves Tor
+  # egress to the mesh, or as the transport that carries the mesh's own
+  # connections over onion services. Either way the daemon has to be started
+  # first, and either way one client half is all it takes.
+  torEnabled = cfg.tor.exitEgress.enable || cfg.tor.transport.enable;
+
+  # The build the unit runs. A mesh carried over Tor needs the `tor` Cargo
+  # feature, which the ordinary build does not have, so the package is rebuilt
+  # through `override` — that is what a package built by `callPackage` is for.
+  # A package that cannot be overridden is taken as given, and the assertion
+  # below asks that whoever supplied it built the feature in.
+  rayfishPackage =
+    if cfg.tor.transport.enable && cfg.package ? override then
+      cfg.package.override { withTor = true; }
+    else
+      cfg.package;
 in
 {
   options.services.rayfish = {
@@ -100,6 +143,12 @@ in
       description = ''
         The `ray` package: the daemon the unit runs, and the CLI that
         `environment.systemPackages` puts on the machine.
+
+        With `tor.transport.enable` the module runs `package.override { withTor
+        = true; }` — the same version built with the `tor` Cargo feature — so
+        the default is enough for either half of the Tor support. A package that
+        offers no `override` is run as it was given, and has to carry the
+        feature itself.
       '';
     };
 
@@ -187,6 +236,27 @@ in
                 '';
               };
 
+              exitTor = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = ''
+                  This exit node also offers Tor egress.
+
+                  The machine this entry names runs a Tor client with a TransPort
+                  and a DNSPort — `tor.exitEgress.enable` on that machine, which
+                  is what configures it — and a peer that selects it with
+                  `exitNode.tor`, or with `ray exit-node use <mesh> <peer>
+                  --tor`, has its IPv4 TCP and its DNS handed to that client
+                  instead of leaving through this node's own uplink. Everything
+                  else is refused, every IPv6 packet included: only what Tor can
+                  carry goes out, and nothing goes out beside it.
+
+                  Only meaningful on a peer that also carries `exitNode = true`,
+                  since a Tor client is a way out through an exit node; the
+                  daemon refuses the file when this flag stands alone.
+                '';
+              };
+
               address = lib.mkOption {
                 type = lib.types.str;
                 readOnly = true;
@@ -236,7 +306,8 @@ in
 
         A peer's `exitNode` says whether it offers internet access: it is what
         makes that node a gateway and what lets `services.rayfish.exitNode.use`
-        name it.
+        name it. Its `exitTor` adds Tor egress to that offer, which is what
+        `services.rayfish.exitNode.tor` selects.
       '';
     };
 
@@ -262,6 +333,32 @@ in
         `ray exit-node none <mesh>` for direct internet again, each followed by
         `ray up`. The file wins on the next start: the configured peer comes
         back.
+      '';
+    };
+
+    exitNode.tor = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Leave through the selected peer's Tor client rather than through its
+        uplink.
+
+        The daemon redirects this machine's IPv4 TCP to that peer's TransPort
+        and its DNS to its DNSPort, and refuses everything else — every IPv6
+        packet included. What leaves the mesh is what Tor carries: TCP, and the
+        names it resolves. It is slower than the same peer's uplink and carries
+        less, but the traffic leaves through the Tor network rather than from
+        the gateway's own address, and what Tor cannot carry is refused instead
+        of leaking past it.
+
+        Needs `exitNode.use`: Tor egress is a way through an exit node. The peer
+        it names has to carry `mesh.peers.<name>.exitTor = true`, since only a
+        machine that runs the Tor client can serve it.
+
+        Like `exitNode.use` this is the choice the daemon starts with;
+        `ray exit-node use <mesh> <peer> --tor` followed by `ray up` switches it
+        at runtime, and `ray exit-node use <mesh> <peer>` switches Tor back off
+        without changing the gateway.
       '';
     };
 
@@ -376,6 +473,33 @@ in
       '';
     };
 
+    tor.exitEgress.enable = lib.mkEnableOption ''
+      Tor egress for the peers that ask this exit node for it: the local Tor
+      client the daemon redirects their traffic to
+
+      Set it on the machine whose own peer entry carries `exitTor = true` — the
+      exit node that offers Tor egress. It turns `services.tor` on as a client
+      with a TransPort on 127.0.0.1:9040 and a DNSPort on 127.0.0.1:9053, and
+      opens those two ports on the mesh interface, where the redirected packets
+      arrive. Both stay on loopback, so neither the LAN nor the internet can
+      reach the Tor daemon through them; only the daemon's redirect puts a
+      packet there.
+    '';
+
+    tor.transport.enable = lib.mkEnableOption ''
+      the Tor mesh transport, which also reaches peers through onion services
+      derived from their keys
+
+      A node then needs no reachable address at all: it publishes an onion
+      service derived from its key and dials the others' through the local Tor
+      daemon, so the mesh works behind any NAT. Slower than a direct connection,
+      which the daemon still prefers when it can get one. The daemon drives Tor
+      over the local ControlPort on 127.0.0.1:9051, authenticated by Tor's
+      cookie file: it runs as root, which is what lets it read the cookie. The
+      module enables `services.tor` and rebuilds `package` with the `tor` Cargo
+      feature, since the ordinary build has no Tor transport.
+    '';
+
     configFile = lib.mkOption {
       type = lib.types.path;
       readOnly = true;
@@ -384,8 +508,9 @@ in
           identity_file = cfg.identityFile;
           mesh = {
             inherit (cfg.mesh) name;
-            # `exit_node` only where it is true: the daemon reads an absent key
-            # as false, and the file stays the signal a human reads.
+            # `exit_node` and `exit_tor` only where they are true: the daemon
+            # reads an absent key as false, and the file stays the signal a
+            # human reads.
             peers = lib.mapAttrsToList (
               name: peer:
               {
@@ -393,17 +518,26 @@ in
                 inherit (peer) key;
               }
               // lib.optionalAttrs peer.exitNode { exit_node = true; }
+              // lib.optionalAttrs peer.exitTor { exit_tor = true; }
             ) cfg.mesh.peers;
-          };
+          }
+          # `[mesh] transport`: how peers reach each other. An absent key is
+          # the direct connection; `"tor"` is onion services through the local
+          # Tor daemon.
+          // lib.optionalAttrs cfg.tor.transport.enable { transport = "tor"; };
           settings = daemonSettings;
         }
         # The `[exit]` table only when a peer is selected: a file with no `use`
-        # is direct egress, which is also what an absent section means.
+        # is direct egress, which is also what an absent section means. `tor`
+        # is the same rule inside it: absent is that gateway's own uplink.
         // lib.optionalAttrs (cfg.exitNode.use != null) {
-          exit.use = cfg.exitNode.use;
+          exit = {
+            use = cfg.exitNode.use;
+          }
+          // lib.optionalAttrs cfg.exitNode.tor { tor = true; };
         }
       );
-      defaultText = lib.literalMD "the mesh file generated from `identityFile`, `mesh`, `exitNode` and `settings`";
+      defaultText = lib.literalMD "the mesh file generated from `identityFile`, `mesh`, `exitNode`, `settings` and `tor`";
       description = ''
         The declarative mesh file the daemon is started with
         (`ray daemon --config`), generated from the options above.
@@ -435,6 +569,21 @@ in
         message = "services.rayfish.exitNode.use = \"${toString cfg.exitNode.use}\" names no peer in services.rayfish.mesh.peers with exitNode = true. Set exitNode = true on that peer's entry — on the gateway itself that flag is what turns it into an exit node — or name a peer that already carries it.";
       }
       {
+        assertion = !cfg.exitNode.tor || cfg.exitNode.use != null;
+        message = "services.rayfish.exitNode.tor = true, but services.rayfish.exitNode.use is null. Tor egress leaves through an exit node, so name the gateway in services.rayfish.exitNode.use — or leave tor off and route directly.";
+      }
+      {
+        assertion = exitTorValid;
+        message = "services.rayfish.exitNode.tor = true, but the peer services.rayfish.exitNode.use names (\"${toString cfg.exitNode.use}\") does not carry mesh.peers.\"${toString cfg.exitNode.use}\".exitTor = true. Only an exit node whose entry offers Tor egress — set exitTor = true on that entry, on every node's copy of the list, plus tor.exitEgress.enable on the gateway itself — runs the Tor client this would route through.";
+      }
+      {
+        # A custom package that no one can `override` is used as it was handed
+        # over, so nothing turns the feature on; the build has to have it.
+        assertion =
+          !cfg.tor.transport.enable || cfg.package ? override || (cfg.package.passthru.withTor or false);
+        message = "services.rayfish.tor.transport.enable = true, but services.rayfish.package is a package without an `override`, so the module cannot rebuild it with the `tor` Cargo feature, and the build it was given does not record carrying it (`passthru.withTor`). Build the package with `withTor = true` — `packages.rayfish-tor` of the rayfish flake is that build — or leave tor.transport off.";
+      }
+      {
         # The daemon needs a private key to be a node at all, and the default
         # is the host key, which only exists when something generates it.
         assertion = cfg.identityFile != defaultIdentityFile || config.services.openssh.enable;
@@ -448,9 +597,13 @@ in
     ++ lib.mapAttrsToList (name: _: {
       assertion = builtins.match hostnameLabel name != null;
       message = "services.rayfish.mesh.peers.\"${name}\": the attribute name is the peer's name, and \"${name}\" is not a hostname-style label. Use 1-63 lowercase ASCII letters, digits or hyphens, not starting or ending with a hyphen: the name becomes the DNS label of <peer>.<mesh>.ray.";
+    }) cfg.mesh.peers
+    ++ lib.mapAttrsToList (name: peer: {
+      assertion = !peer.exitTor || peer.exitNode;
+      message = "services.rayfish.mesh.peers.\"${name}\".exitTor = true needs exitNode = true on the same entry. A peer offers Tor egress as an exit node: the machine that already forwards the mesh's internet traffic is the one that runs the Tor client that traffic is redirected to.";
     }) cfg.mesh.peers;
 
-    environment.systemPackages = [ cfg.package ];
+    environment.systemPackages = [ rayfishPackage ];
 
     # Magic DNS is systemd-resolved's: the daemon registers
     # `<peer>.<mesh>.ray` with it over D-Bus each time the mesh comes up.
@@ -480,8 +633,21 @@ in
       # What the mesh may reach: this list, on the mesh interface, and nothing
       # else. `networking.firewall.interfaces` is what keeps a service published
       # to the mesh off the LAN.
+      #
+      # The two Tor ports an exit node serving Tor egress needs are on this
+      # interface for the same reason. A Tor client's packets reach the
+      # TransPort and the DNSPort only after the daemon has DNAT'd them to
+      # 127.0.0.1 — and a DNAT'd packet is still an input packet on the
+      # interface it arrived on, `rayfish0`, which is the interface the filter
+      # chain sees. (The redirect itself is why the daemon sets
+      # `route_localnet` on the interface: without it the kernel drops a packet
+      # re-targeted at the loopback range as a martian.) Opening the ports on
+      # `lo` would match nothing, and opening them on every interface would put
+      # a Tor proxy in front of the LAN and the internet.
       interfaces.${cfg.interface} = {
-        inherit (cfg.firewall) allowedTCPPorts allowedUDPPorts;
+        allowedTCPPorts =
+          cfg.firewall.allowedTCPPorts ++ lib.optional cfg.tor.exitEgress.enable torTransPort;
+        allowedUDPPorts = cfg.firewall.allowedUDPPorts ++ lib.optional cfg.tor.exitEgress.enable torDNSPort;
       };
 
       # Or everything on the mesh interface, when the mesh is trusted as a
@@ -498,22 +664,52 @@ in
       checkReversePath = lib.mkIf (cfg.exitNode.use != null) (lib.mkDefault "loose");
     };
 
+    # The Tor daemon behind both halves: a client either way, since neither
+    # serving egress nor dialling onion services needs a relay.
+    services.tor.enable = lib.mkIf torEnabled true;
+    services.tor.client.enable = lib.mkIf torEnabled true;
+
+    # Tor egress: the two loopback ports the daemon's DNAT sends a Tor client's
+    # traffic to — IPv4 TCP to the TransPort, DNS to the DNSPort. These NixOS
+    # options default to exactly 127.0.0.1:9040 and 127.0.0.1:9053 in the pinned
+    # nixpkgs, which is what the constants above and the daemon's own build
+    # assume; setting them by hand as well would only let the two disagree.
+    services.tor.client.transparentProxy.enable = lib.mkIf cfg.tor.exitEgress.enable true;
+    services.tor.client.dns.enable = lib.mkIf cfg.tor.exitEgress.enable true;
+
+    # The transport drives Tor over its ControlPort, and the cookie file under
+    # Tor's data directory is the credential: the daemon runs as root, so it can
+    # read it, and the port stays on loopback.
+    services.tor.settings = lib.mkIf cfg.tor.transport.enable {
+      ControlPort = [
+        {
+          port = 9051;
+        }
+      ];
+      CookieAuthentication = true;
+    };
+
     systemd.services.rayfish = {
       description = "rayfish mesh VPN";
       wantedBy = [ "multi-user.target" ];
       # The network has to be up (iroh binds its socket and resolves the relay),
-      # and Magic DNS needs resolved and the node's host key to exist.
+      # and Magic DNS needs resolved and the node's host key to exist. Tor joins
+      # them when either half uses it: the daemon dials its ControlPort, or
+      # hands it the packets a Tor client sends, and neither port is listening
+      # until tor.service is up.
       after = [
         "network-online.target"
         "systemd-resolved.service"
         "sshd-keygen.service"
-      ];
+      ]
+      ++ lib.optional torEnabled "tor.service";
       wants = [
         "network-online.target"
       ]
       ++ lib.optional (
         config.services.openssh.enable && config.services.openssh.generateHostKeys
-      ) "sshd-keygen.service";
+      ) "sshd-keygen.service"
+      ++ lib.optional torEnabled "tor.service";
 
       # A restart picks the new file up: the daemon reads it once, at startup.
       restartTriggers = [ cfg.configFile ];
@@ -530,12 +726,12 @@ in
 
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${lib.getExe cfg.package} daemon --config ${cfg.configFile}";
+        ExecStart = "${lib.getExe rayfishPackage} daemon --config ${cfg.configFile}";
         # A daemon that dies can leave DNS overrides and exit-node routes
         # behind; this hook is what removes them, so it runs whatever stopped
         # the daemon (the leading `-` keeps a failure here from masking the
         # real one).
-        ExecStopPost = "-${lib.getExe cfg.package} daemon --cleanup";
+        ExecStopPost = "-${lib.getExe rayfishPackage} daemon --cleanup";
         Restart = "on-failure";
         RestartSec = 5;
         TimeoutStopSec = 20;

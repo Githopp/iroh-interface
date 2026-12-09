@@ -18,10 +18,24 @@
 # 11.0.0.1 — alpha's uplink — and never beta's address. That is what makes this
 # a test of NAT and not only of routing.
 #
+# The last step is Tor egress, and it runs without a Tor network, which the
+# sandbox has none of. Beta asks alpha for Tor with
+# `ray exit-node use home alpha --tor`, so the daemon DNATs its IPv4 TCP to
+# 127.0.0.1:9040 and its DNS to 127.0.0.1:9053 and refuses the rest; on alpha,
+# `tor.exitEgress.enable` is what opens those two ports on the mesh interface
+# and starts a Tor client. The client here is a fake: a plain HTTP server on
+# 127.0.0.1:9040 that answers every GET with "via-tor". Real Tor would look up
+# the original destination on that socket and open it over a circuit; what the
+# fake pins is the redirect — the request that left beta ends up on alpha's
+# loopback, from alpha's mesh interface, instead of on the internet. The same
+# request through the gateway's uplink answers 11.0.0.1, so the two answers tell
+# the two paths apart.
+#
 # What the test also pins is the module's shape rather than the daemon's
 # behaviour: `mesh.peers.<name>.exitNode` is an `exit_node = true` in the
-# generated file, `exitNode.use` is an `[exit]` section in it, and the choice is
-# a `ray exit-node use` away from being changed at runtime.
+# generated file, `mesh.peers.<name>.exitTor` an `exit_tor = true`,
+# `exitNode.use` an `[exit]` section in it, and the choice is a
+# `ray exit-node use` away from being changed at runtime.
 #
 # The keys under `keys/` are the throwaway test vectors `mesh.nix` uses, so the
 # node identities are the same ones; this test uses alpha and beta.
@@ -95,6 +109,37 @@ let
     DualStack(("::", 8080), Handler).serve_forever()
   '';
 
+  # The fake Tor TransPort, on the port a real Tor client would listen on: the
+  # daemon is supposed to DNAT beta's IPv4 TCP to 127.0.0.1:9040 on alpha, and
+  # this is what is there instead of Tor. Every GET is answered "via-tor", so
+  # the body alone says which path the request took — the internet host would
+  # have answered with an address.
+  fakeTransPort = pkgs.writeText "exit-tor-transport.py" ''
+    import http.server
+
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"via-tor\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+
+    # Loopback only, like the real thing: the socket is reachable because the
+    # daemon re-targeted a packet at it, not because anything routes here.
+    http.server.ThreadingHTTPServer(("127.0.0.1", 9040), Handler).serve_forever()
+  '';
+
+  # The one exit node in this test, and the one that offers Tor egress: the two
+  # flags are separate ones, and this test uses them together.
+  torExitNode = "alpha";
+
   # A node of the test mesh: the module under test, its own key as the node
   # identity, the peers it knows about, and which of them offer an exit node.
   # Both nodes declare the same list; only beta selects one.
@@ -111,6 +156,9 @@ let
           peers = lib.genAttrs nodeNames (peer: {
             key = keyOf peer;
             exitNode = lib.elem peer exitNodes;
+            # Written on both nodes, since the list is the same file on both: a
+            # gateway offers Tor egress to the whole mesh or to nobody.
+            exitTor = peer == torExitNode;
           });
         };
 
@@ -204,6 +252,24 @@ pkgs.testers.runNixOSTest {
 
         # The gateway's nftables table is what the script inspects.
         environment.systemPackages = [ pkgs.nftables ];
+
+        # alpha serves the mesh's Tor egress: the module turns on a Tor client
+        # with a TransPort and a DNSPort on loopback, and opens those two ports
+        # on the mesh interface, which is where a redirected packet arrives.
+        services.rayfish.tor.exitEgress.enable = true;
+
+        # A real Tor client would need the Tor network, and the sandbox has
+        # none. The Tor daemon is therefore forced off and its TransPort is
+        # replaced by a fake one — a plain HTTP server on 127.0.0.1:9040 that
+        # answers "via-tor". Everything else the module configures for egress is
+        # still in place: the firewall rule for 9040 and the unit ordering.
+        services.tor.enable = lib.mkForce false;
+
+        systemd.services.fake-tor-transport = {
+          description = "the fake Tor TransPort the Tor-egress step reaches";
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${fakeTransPort}";
+        };
       }
     ];
 
@@ -296,9 +362,11 @@ pkgs.testers.runNixOSTest {
       beta.wait_until_succeeds("ping -6 -c1 -W2 ${alphaAddress}", timeout=timeout)
 
       # The module's two halves, in the files the daemons were actually started
-      # with: alpha's own entry offers the exit node, beta's `[exit]` selects it.
+      # with: alpha's own entry offers the exit node and Tor egress, beta's
+      # `[exit]` selects the node.
       alphaMesh = alpha.succeed("cat ${alphaConfigFile}")
       assert "exit_node = true" in alphaMesh, alphaMesh
+      assert "exit_tor = true" in alphaMesh, alphaMesh
       betaMesh = beta.succeed("cat ${betaConfigFile}")
       assert 'use = "alpha"' in betaMesh, betaMesh
 
@@ -329,6 +397,36 @@ pkgs.testers.runNixOSTest {
       )
       assert seen.strip() == "${gatewayAddress}", (
           "the internet should see the gateway again: " + repr(seen)
+      )
+
+      # Tor egress, on the same gateway: beta asks for Tor, so the daemon on
+      # alpha re-targets its IPv4 TCP at the TransPort on alpha's loopback and
+      # its DNS at the DNSPort, and refuses everything else. The fake TransPort
+      # is what answers, and "via-tor" is what only that path can answer.
+      #
+      # The choice reaches the gateway asynchronously — beta re-announces it
+      # every 30 s — so a request can still succeed over the uplink while the
+      # switch is in flight. The wait therefore matches the answer itself and
+      # only returns once a request came back from the TransPort.
+      beta.succeed("ray exit-node use home alpha --tor && ray up")
+      beta.wait_until_succeeds(
+          "curl -sf --max-time 5 http://${internetAddress}:8080/ | grep -qxF via-tor",
+          timeout=dt.timedelta(seconds=180),
+      )
+
+      # The table the redirect lives in, on the gateway, while the client is on
+      # Tor: separate from `rayfish_exit`, since only the Tor path uses it.
+      alpha.succeed("nft list table inet rayfish_exit_tor")
+
+      # And back off Tor: the same request leaves through alpha's uplink again,
+      # so the internet host sees the gateway's address, not Tor. The same
+      # asynchrony works in reverse — until beta re-announces, alpha still
+      # redirects the request at its TransPort — so this wait matches the
+      # answer the uplink gives, not merely the first request that succeeds.
+      beta.succeed("ray exit-node use home alpha && ray up")
+      beta.wait_until_succeeds(
+          "curl -sf --max-time 5 http://${internetAddress}:8080/ | grep -qxF ${gatewayAddress}",
+          timeout=timeout,
       )
     '';
 }
