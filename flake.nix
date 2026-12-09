@@ -18,8 +18,11 @@
 #   nixosModules.default         `services.rayfish`: the mesh, its peers and its
 #                                node settings declared in `configuration.nix`,
 #                                with this flake's binary as the default
-#                                package. Also exposed as
-#                                `nixosModules.rayfish`.
+#                                package. Also `services.ray-cache`: the mesh as
+#                                a Nix binary cache, one always-up loopback
+#                                substituter that asks the caches of the peers
+#                                that are online. One import, both modules. Also
+#                                exposed as `nixosModules.rayfish`.
 #   checks.<system>.mesh-address pins those helpers to the vectors the Rust
 #                                derivation is tested against.
 #   checks.x86_64-linux.vm-mesh  three NixOS VMs on a test VLAN: two peers that
@@ -27,6 +30,11 @@
 #                                name, a port open on the mesh interface and
 #                                nowhere else, and an intruder that must not get
 #                                in.
+#   checks.x86_64-linux.vm-cache two NixOS VMs: one serves its store to the mesh
+#                                with harmonia, the other substitutes a path
+#                                from it through `ray-cache`, and the cache
+#                                stays up (as a 404) when the serving peer goes
+#                                away.
 #
 # Supports x86_64-linux and aarch64-linux only; the VM test is wired for
 # x86_64-linux, the one system its driver is sure to run on here.
@@ -55,6 +63,10 @@
       # addresses the daemon will use, and this flake's binary as the default
       # `package`: a consumer importing `nixosModules.default` gets the mesh
       # running on this flake's build without also having to wire the overlay.
+      # `services.ray-cache` comes with it, from `nix/cache-module.nix`: the one
+      # adoption path is a single import, and the cache module is useless
+      # without the daemon beside it (it reads its peer list from the daemon's
+      # socket, and defaults its own `package` to the daemon's).
       #
       # The package default is resolved here, inside the module system, because
       # the module itself is system-agnostic while `self.packages` is not: this
@@ -63,7 +75,10 @@
       nixosModule =
         { pkgs, lib, ... }:
         {
-          imports = [ (import ./nix/module.nix { rayfishLib = meshLib; }) ];
+          imports = [
+            (import ./nix/module.nix { rayfishLib = meshLib; })
+            (import ./nix/cache-module.nix)
+          ];
 
           services.rayfish.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };
@@ -73,9 +88,10 @@
       # system, e.g. when a peer list is built once per deploy.
       lib = meshLib;
 
-      # `nixosModules.default`: `services.rayfish`, the module above. `rayfish`
-      # is the same module under its own name, for a configuration that spells
-      # every module out instead of taking the default.
+      # `nixosModules.default`: the module above — `services.rayfish` and, from
+      # `nix/cache-module.nix`, `services.ray-cache`. `rayfish` is the same
+      # module under its own name, for a configuration that spells every module
+      # out instead of taking the default.
       nixosModules = {
         default = nixosModule;
         rayfish = nixosModule;
@@ -157,11 +173,19 @@
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           # `vm-mesh`: three VMs, the module under test on each, and the peers
-          # and expected addresses declared in Nix. It is the only check that
-          # runs the daemon at all, and the only one that needs a hypervisor, so
-          # it lives where the driver is known to run and is left out of
-          # `nix flake check` elsewhere.
+          # and expected addresses declared in Nix. These two are the checks
+          # that run the daemon and build a store inside a VM, so they need a
+          # hypervisor and live where the driver is known to run: they are left
+          # out of `nix flake check` elsewhere.
           vm-mesh = import ./nix/tests/mesh.nix {
+            inherit pkgs lib meshLib;
+            rayfishModule = nixosModule;
+          };
+
+          # `vm-cache`: the same module plus `services.ray-cache` on two VMs, one
+          # serving its store to the mesh with harmonia and the other
+          # substituting a path from it through the router.
+          vm-cache = import ./nix/tests/cache.nix {
             inherit pkgs lib meshLib;
             rayfishModule = nixosModule;
           };

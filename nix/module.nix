@@ -48,15 +48,27 @@ let
   defaultIdentityFile = "/etc/ssh/ssh_host_ed25519_key";
 
   # The `[settings]` table of the generated file: the user's settings, then the
-  # module's own two.
+  # module's own three.
   #
-  # `"firewall.enabled"` is a default — the NixOS firewall guards the interface,
-  # so rayfish's own is redundant, but a configuration that sets the key in
-  # `settings` keeps what it wrote. `interface` is the module's: the firewall
-  # rules below are written against it and an assertion refuses a setting that
-  # disagrees.
+  # `"firewall.enabled"` and `"on-demand"` are defaults — a configuration that
+  # sets either key in `settings` keeps what it wrote — while `interface` is the
+  # module's: the firewall rules below are written against it and an assertion
+  # refuses a setting that disagrees.
+  #
+  # `"firewall.enabled"` is off because the NixOS firewall guards the interface,
+  # so rayfish's own is redundant.
+  #
+  # `"on-demand"` is off, the opposite of the daemon's own default, because a
+  # static mesh keeps a connection to every peer in its list — and reconnects in
+  # the background when one drops — rather than dialling a peer only once
+  # traffic arrives. That is what makes `ray status` able to say who is online
+  # right now, and it is what `ray-cache` reads to know which peers' binary
+  # caches to ask: with on-demand on, every peer would look idle until something
+  # sent it a packet, so a substituter would find no cache to ask, and the first
+  # packet to a sleeping peer would pay for the dial.
   daemonSettings = {
     "firewall.enabled" = "off";
+    "on-demand" = "off";
   }
   // cfg.settings
   // {
@@ -269,7 +281,7 @@ in
       default = { };
       example = {
         mdns = "off";
-        "firewall.default-out" = "DENY";
+        "firewall.default-out" = "deny";
       };
       description = ''
         Node settings, by the name `ray config` gives them: the `[settings]`
@@ -286,11 +298,16 @@ in
         `firewall.default-in` and `firewall.default-out`. An unknown name is an
         error at startup, not a setting that is ignored.
 
-        Two of those belong to the module: `interface` is the `interface` option
-        (a setting that disagrees with it is refused, because the firewall rules
-        are written against the option), and `firewall.enabled` defaults to
-        `"off"` because the NixOS firewall guards the interface instead of
-        rayfish's own.
+        Three of those belong to the module. `interface` is the `interface`
+        option (a setting that disagrees with it is refused, because the
+        firewall rules are written against the option). `firewall.enabled`
+        defaults to `"off"` because the NixOS firewall guards the interface
+        instead of rayfish's own. `on-demand` defaults to `"off"` — the opposite
+        of the daemon's own default — because a static mesh holds a connection
+        to every peer and reconnects in the background, which is what lets `ray
+        status` (and `services.ray-cache`) tell who is online; with on-demand
+        on, a peer stays idle until traffic arrives and looks offline until
+        then. Override either default here; `interface` has to match the option.
       '';
     };
 
