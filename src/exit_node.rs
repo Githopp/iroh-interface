@@ -21,13 +21,13 @@
 //! bundled for the data path as [`ExitContext`].
 
 use crate::membership::ExitFamilies;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 #[cfg(target_os = "macos")]
 use std::num::NonZeroU32;
 use std::sync::Arc;
-// Only the macOS statics below hold one.
-#[cfg(target_os = "macos")]
+// The gateway's Tor state (Linux) and the macOS statics below hold one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
@@ -352,6 +352,50 @@ pub struct ExitServer {
     /// has to be read from the host rather than derived, which is what this is.
     on_link: Arc<ArcSwap<Vec<Ipv6Prefix>>>,
     on_link_v4: Arc<ArcSwap<Vec<Ipv4Prefix>>>,
+    /// The clients whose exit traffic has to leave through this host's Tor
+    /// client, plus the kernel state last applied for them. See [`TorState`].
+    ///
+    /// Linux only: the rules are nftables DNAT onto a loopback `TransPort` and
+    /// `DNSPort`, which is a Linux gateway implementation detail.
+    #[cfg(target_os = "linux")]
+    tor: Arc<Mutex<TorState>>,
+}
+
+/// The gateway's Tor egress state: the persisted client set and the pair of
+/// address sets it was last written into the kernel from.
+///
+/// Both live behind one lock with the set they describe, so a client joining
+/// while another client's ruleset is being built cannot produce a ruleset for a
+/// set that never existed. The lock therefore covers a short file read, one
+/// `nft` run and one `sysctl` write — the calls the gateway already runs on the
+/// blocking pool — and nothing else. Every method that takes it is blocking, and
+/// every caller is expected to be on that pool; see [`ExitServer::apply_tor`].
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct TorState {
+    /// Read from [`tor::TOR_CLIENTS_FILE`] on first use, and `Some` even when
+    /// that read failed: no client is ever invented from a file nobody can read.
+    /// The empty set it holds then is "no rules to write", not "nothing is owed":
+    /// [`ExitServer::tor_expected`] counts an unreadable set as owed, and the
+    /// `load_error` below is what tells the two apart.
+    clients: Option<tor::TorClients>,
+    /// Why the set could not be read, while it could not. Kept so [`apply_tor`]
+    /// keeps failing instead of writing an empty ruleset over one that may still
+    /// be protecting the clients of a file we simply cannot parse, and cleared by
+    /// [`set_tor_client`], which rewrites the file from what it knows.
+    ///
+    /// It also decides what [`tor_expected`] answers while it is set: a set
+    /// nobody can read may have clients in it, so they are expected.
+    ///
+    /// [`apply_tor`]: ExitServer::apply_tor
+    /// [`set_tor_client`]: ExitServer::set_tor_client
+    /// [`tor_expected`]: ExitServer::tor_expected
+    load_error: Option<String>,
+    /// The `(clients4, clients6)` pair [`tor::TOR_TABLE`] was last built from,
+    /// so a re-announcement of an unchanged set never touches the kernel.
+    /// `None` until something is applied, and again after a teardown, which is
+    /// what makes the next apply unconditional.
+    applied: Option<(BTreeSet<Ipv4Addr>, BTreeSet<Ipv6Addr>)>,
 }
 
 /// An IPv4 network directly attached to the gateway.
@@ -553,6 +597,16 @@ impl ExitServer {
     /// forwards but cannot masquerade would push overlay-sourced packets out its
     /// uplink un-NAT'd, which never gets a reply and looks like source spoofing to
     /// everyone upstream. Returns a user-facing message when that happens.
+    ///
+    /// The Tor egress rules go in at the same point and for the same reason: a
+    /// client that asked for Tor must never have a moment where forwarding carries
+    /// it out directly. That is why they are installed *before* [`enable`] and
+    /// re-installed after it (see [`Self::apply_tor`]): the first pass covers a
+    /// restart, where the persisted set has to be back before forwarding is on,
+    /// and it is built from the IPv4 pool [`enable`] is *about* to accept, since
+    /// on a first activation the stored state is still "no pool". The second pass
+    /// then covers the one case the guess can be wrong in: [`enable`] refusing
+    /// that pool over a route conflict, which only shrinks `clients4`.
     #[must_use]
     pub fn apply_os(&self, tun_name: &str) -> Option<String> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
@@ -569,10 +623,25 @@ impl ExitServer {
                 if let Err(error) = &leases {
                     tracing::warn!(%error, "IPv4 exit leases unavailable; IPv4 transit is off");
                 }
-                enable(
-                    tun_name,
-                    leases.is_ok() && self.v4_uplink.load(Ordering::Relaxed),
-                )
+                let v4_pool = leases.is_ok() && self.v4_uplink.load(Ordering::Relaxed);
+                // Built from the pool `enable` is about to accept, not from
+                // `self.v4_pool`, which is still false on a first activation:
+                // an empty `clients4` would let those clients' IPv4 forward out
+                // directly until the apply below caught up.
+                //
+                // Force: whatever the kernel holds came from another process or
+                // was flushed, so the current set is written unconditionally.
+                if let Err(error) = self.apply_tor(tun_name, true, v4_pool) {
+                    // Owed rules we could not install: `enable` must not run, or
+                    // forwarding would carry those clients out directly. The
+                    // rollback below is the outer error arm's, which reads the
+                    // same as a failed enable because that is what this is.
+                    if self.tor_expected() {
+                        return Err(anyhow::anyhow!("Tor egress rules: {error}"));
+                    }
+                    tracing::warn!(%error, "could not apply exit-node Tor egress rules");
+                }
+                enable(tun_name, v4_pool)
             });
             match enabled {
                 Ok(v4_pool) => self.v4_pool.store(v4_pool, Ordering::Relaxed),
@@ -584,8 +653,30 @@ impl ExitServer {
                     return Some(format!("failed to enable exit node: {e}"));
                 }
             }
+            // `enable` just decided whether the IPv4 pool is on, and the rules
+            // above were built from what it was expected to decide. Unforced, so
+            // an unchanged set costs nothing; when `enable` refused the pool over
+            // a route conflict, this is what drops the leases back out of
+            // `clients4`, which is the safe direction.
+            if let Err(error) =
+                self.apply_tor(tun_name, false, self.v4_pool.load(Ordering::Relaxed))
+            {
+                if self.tor_expected() {
+                    disable();
+                    self.clear();
+                    self.v4_pool.store(false, Ordering::Relaxed);
+                    tracing::warn!(%error, "failed to apply exit-node Tor egress rules");
+                    return Some(format!(
+                        "failed to enable exit node: Tor egress rules: {error}"
+                    ));
+                }
+                tracing::warn!(%error, "could not apply exit-node Tor egress rules");
+            }
         } else {
             disable();
+            // `disable` already dropped the Tor table, so the remembered pair is
+            // stale: forgetting it is what makes the next enable rebuild.
+            self.tear_down_tor(tun_name);
             self.v6_uplink.store(false, Ordering::Relaxed);
             self.v4_uplink.store(false, Ordering::Relaxed);
             self.v4_pool.store(false, Ordering::Relaxed);
@@ -594,6 +685,305 @@ impl ExitServer {
         let _ = tun_name;
         None
     }
+}
+
+/// Tor egress on a gateway, as kernel state: which clients' traffic is redirected
+/// into the local Tor client, and the last ruleset that said so.
+///
+/// Every method here is blocking (a small file read or write, an `nft` run, a
+/// `sysctl` write): callers put them on the blocking pool.
+#[cfg(target_os = "linux")]
+impl ExitServer {
+    /// Whether a Tor client's rules are currently owed: whether the set has a
+    /// client in it, or could not be read, which answers the same.
+    ///
+    /// A file we cannot parse is not an empty set. Its clients are still out
+    /// there and would forward directly, so an unknown set reads as "there are
+    /// clients": [`Self::apply_os`] then refuses to enable the gateway rather
+    /// than install no rules for them. [`Self::set_tor_client`] is the way out,
+    /// and it is one re-announcement away (at most 30 seconds): a client's own
+    /// request rewrites the file and clears the error.
+    ///
+    /// Reads the file on first use, like [`Self::tor_clients_on`], so a daemon
+    /// whose first question is this one still sees the clients it persisted. From
+    /// then on it is a lock and this answer, which is what the periodic kernel
+    /// watch needs to know whether [`tor::TOR_TABLE`] should be there.
+    pub fn tor_expected(&self) -> bool {
+        let mut state = self
+            .tor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The error is not reported from here: `apply_tor_locked` logs it when it
+        // refuses to act on the set. What matters to this question is only that
+        // there might be clients, so it answers yes.
+        match tor_clients(&mut state) {
+            Err(_) => true,
+            Ok(clients) => !clients.is_empty(),
+        }
+    }
+
+    /// The clients this gateway carries through Tor on `network`, for status.
+    ///
+    /// Reads the file on first use, so a gateway that restarted still reports the
+    /// clients it remembered. That read is the same order of work as the config
+    /// read the exit-node status reply already does, which is why it needs no
+    /// blocking pool of its own.
+    pub fn tor_clients_on(&self, network: &str) -> Vec<EndpointId> {
+        let mut state = self
+            .tor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match tor_clients(&mut state) {
+            // A read failure is logged and reads as no clients: status must never
+            // be the thing that takes the daemon down.
+            Err(error) => {
+                tracing::warn!(%error, "could not read the exit Tor client set");
+                Vec::new()
+            }
+            Ok(clients) => clients
+                .iter()
+                .filter(|(name, _)| *name == network)
+                .map(|(_, client)| client)
+                .collect(),
+        }
+    }
+
+    /// Record (`enabled`) or forget one client, persist the set, and — when this
+    /// node is serving — install the rules that follow from it.
+    ///
+    /// The file is written **before** the rules are applied, so a crash between
+    /// the two leaves a file that re-applies the same set on the next start
+    /// rather than a client the gateway has forgotten.
+    ///
+    /// A set that could not be read is reported and then rewritten from what this
+    /// call knows: the client re-announces every 30 seconds, so a corrupt file
+    /// heals instead of blocking the client's protection.
+    pub fn set_tor_client(
+        &self,
+        tun: &str,
+        network: &str,
+        client: EndpointId,
+        enabled: bool,
+    ) -> anyhow::Result<()> {
+        let mut state = self
+            .tor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Err(error) = tor_clients(&mut state) {
+            tracing::warn!(%error, "could not read the exit Tor client set; rewriting it");
+        }
+        let clients = state.clients.as_mut().expect("tor_clients leaves a set");
+        // Re-announcements are the common case and must cost nothing: unchanged
+        // means no write and no new ruleset.
+        if clients.set(network, client, enabled) {
+            clients
+                .save(&tor_clients_path()?)
+                .with_context(|| format!("persisting the exit Tor clients of {network}"))?;
+            // The file is whole again, so an apply may act on it.
+            state.load_error = None;
+        }
+        if self.is_active() {
+            // The gateway is already forwarding, so the pool is whatever `enable`
+            // accepted for it and the stored flag is the answer.
+            self.apply_tor_locked(&mut state, tun, false, self.v4_pool.load(Ordering::Relaxed))?;
+        }
+        Ok(())
+    }
+
+    /// Install [`tor::TOR_TABLE`] for the current client set, or take it away when
+    /// the set is empty.
+    ///
+    /// `force` rebuilds the rules even when the address sets have not changed,
+    /// which is what a reconcile after the kernel lost the table needs; otherwise
+    /// an unchanged set is left alone.
+    ///
+    /// `v4_pool` is the IPv4 pool state the rules are built for: the server's own
+    /// `v4_pool` flag once `enable` has decided it, and, for the pass that runs
+    /// before `enable`, the value being handed to `enable`. The caller owns that
+    /// choice because the stored flag only catches up after `enable` returns —
+    /// reading it there would build the first ruleset with an empty `clients4` on
+    /// a first activation.
+    ///
+    /// Blocking, and holds the state lock across the `nft` and `sysctl` calls, so
+    /// two applies cannot interleave and remember a pair neither of them wrote.
+    /// Callers run it on the blocking pool; nothing else may take that lock from
+    /// an async context.
+    pub fn apply_tor(&self, tun: &str, force: bool, v4_pool: bool) -> anyhow::Result<()> {
+        let mut state = self
+            .tor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.apply_tor_locked(&mut state, tun, force, v4_pool)
+    }
+
+    fn apply_tor_locked(
+        &self,
+        state: &mut TorState,
+        tun: &str,
+        force: bool,
+        v4_pool: bool,
+    ) -> anyhow::Result<()> {
+        // Before anything is written: a file we cannot read is not a set we may
+        // act on. The in-memory set stays empty (fail closed) and whatever table
+        // is already loaded stays as it was, which is the closest to a closed
+        // state we can get without knowing who the clients are.
+        tor_clients(state)?;
+        let sets = tor_address_sets(
+            state.clients.as_ref().expect("tor_clients leaves a set"),
+            v4_pool,
+            |lease| self.ipv4.reserve(lease),
+        );
+        for (client, error) in &sets.unreserved {
+            tracing::warn!(
+                client = %client.fmt_short(),
+                %error,
+                "no IPv4 lease for this Tor client, so its IPv4 has no transit at all"
+            );
+        }
+        if !force && state.applied.as_ref() == Some(&(sets.v4.clone(), sets.v6.clone())) {
+            return Ok(());
+        }
+        load_tor_table(&tor::tor_nft_ruleset(tun, &sets.v4, &sets.v6))?;
+        // Only worth raising while an IPv4 redirect exists: without it the
+        // sysctl would open a path nothing uses.
+        set_route_localnet(tun, !sets.v4.is_empty())?;
+        tracing::info!(
+            tun,
+            clients4 = sets.v4.len(),
+            clients6 = sets.v6.len(),
+            "exit-node Tor egress rules applied"
+        );
+        state.applied = Some((sets.v4, sets.v6));
+        Ok(())
+    }
+
+    /// Forget the applied pair and put `route_localnet` back, for the teardown
+    /// path. [`disable`] has already dropped [`tor::TOR_TABLE`], so the next
+    /// enable must rebuild rather than compare against rules that are gone.
+    fn tear_down_tor(&self, tun: &str) {
+        self.tor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .applied = None;
+        if let Err(error) = set_route_localnet(tun, false) {
+            tracing::debug!(%error, "could not lower route_localnet on the TUN");
+        }
+    }
+}
+
+/// Tor egress is a Linux gateway feature; the other platforms have no rules to
+/// install, so every method succeeds and nothing is ever owed.
+#[cfg(not(target_os = "linux"))]
+impl ExitServer {
+    pub fn tor_expected(&self) -> bool {
+        false
+    }
+
+    pub fn tor_clients_on(&self, _network: &str) -> Vec<EndpointId> {
+        Vec::new()
+    }
+
+    pub fn set_tor_client(
+        &self,
+        _tun: &str,
+        _network: &str,
+        _client: EndpointId,
+        _enabled: bool,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    pub fn apply_tor(&self, _tun: &str, _force: bool, _v4_pool: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn tear_down_tor(&self, _tun: &str) {}
+}
+
+/// `config_dir()/TOR_CLIENTS_FILE`: where the Tor client set is persisted.
+#[cfg(target_os = "linux")]
+fn tor_clients_path() -> Result<PathBuf> {
+    Ok(crate::config::config_dir()?.join(tor::TOR_CLIENTS_FILE))
+}
+
+/// The client set, read from disk on first use.
+///
+/// A read that fails leaves an empty set behind and returns the error: no client
+/// is invented from a file nobody can read, and the caller decides what the
+/// failure costs. The error is kept, so an *apply* stays refused (and touches no
+/// rules) until a client's own request rewrites the file, rather than writing an
+/// empty ruleset over the one still protecting whoever is in it.
+#[cfg(target_os = "linux")]
+fn tor_clients(state: &mut TorState) -> Result<&tor::TorClients> {
+    if state.clients.is_none() {
+        match tor_clients_path().and_then(|path| tor::TorClients::load(&path)) {
+            Ok(clients) => state.clients = Some(clients),
+            Err(error) => {
+                state.clients = Some(tor::TorClients::default());
+                state.load_error = Some(format!("{error:#}"));
+            }
+        }
+    }
+    let clients = state.clients.as_ref().expect("loaded above");
+    match &state.load_error {
+        Some(error) => Err(anyhow::anyhow!(error.clone())),
+        None => Ok(clients),
+    }
+}
+
+/// The `clients4`/`clients6` sets a Tor ruleset is built from, and the clients
+/// that got no IPv4 address.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+struct TorAddressSets {
+    v4: BTreeSet<Ipv4Addr>,
+    v6: BTreeSet<Ipv6Addr>,
+    /// `(client, error)` for each client whose lease could not be reserved.
+    unreserved: Vec<(EndpointId, String)>,
+}
+
+/// Compute the sets [`tor::tor_nft_ruleset`] takes from the client list, asking
+/// `reserve` for each client's IPv4 lease address.
+///
+/// Pure apart from `reserve`, so the rules that matter here are testable without
+/// a NAT, a config dir or a kernel: every client's mesh address is rejected into
+/// Tor in IPv6, and only clients the IPv4 pool is on for get a lease address.
+/// `v4_pool` is the pool state the caller applies for — what `enable` accepted,
+/// or what it is about to be asked for — so a host whose pool never got its route
+/// has no addresses in `clients4` (nothing could translate them).
+///
+/// A client whose lease cannot be reserved is left out of `clients4` with its
+/// error reported rather than dropped quietly. That closes its IPv4 instead of
+/// leaking it: the lease is what the data path translates with, so without one
+/// there is no packet of its to forward in the first place. Its IPv6 entry stays,
+/// so its IPv6 is still rejected.
+#[cfg(target_os = "linux")]
+fn tor_address_sets<E: std::fmt::Display>(
+    clients: &tor::TorClients,
+    v4_pool: bool,
+    mut reserve: impl FnMut(ipv4::Lease) -> std::result::Result<Ipv4Addr, E>,
+) -> TorAddressSets {
+    let mut sets = TorAddressSets {
+        v6: clients.clients6(),
+        ..TorAddressSets::default()
+    };
+    if !v4_pool {
+        return sets;
+    }
+    for (network, client) in clients.iter() {
+        let peer = crate::membership::derive_ipv6(&client);
+        let lease = ipv4::Lease {
+            peer,
+            network: SmolStr::new(network),
+        };
+        match reserve(lease) {
+            Ok(addr) => {
+                sets.v4.insert(addr);
+            }
+            Err(error) => sets.unreserved.push((client, error.to_string())),
+        }
+    }
+    sets
 }
 
 /// Whether an exit node will transit a packet to `dst`. An exit node is an
@@ -1896,5 +2286,199 @@ en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
                 "{carries:?}: {got:?}"
             );
         }
+    }
+
+    /// What the Tor rules are built from: every client's mesh address, and a lease
+    /// address only when the IPv4 pool is on and can give it out.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tor_sets_follow_the_ipv4_pool_and_skip_what_it_refuses() {
+        let served = crate::membership::test_id(1);
+        let refused = crate::membership::test_id(2);
+        let mut clients = tor::TorClients::default();
+        for client in [served, refused] {
+            clients.set("home", client, true);
+        }
+        let both = clients.clients6();
+
+        // Pool off: no IPv4 address at all, and the pool is never asked.
+        let sets = tor_address_sets(
+            &clients,
+            false,
+            |_: ipv4::Lease| -> std::result::Result<Ipv4Addr, ipv4::Error> {
+                panic!("the pool is off; nothing should be reserved")
+            },
+        );
+        assert!(sets.v4.is_empty());
+        assert_eq!(sets.v6, both);
+        assert!(sets.unreserved.is_empty());
+
+        // A pool that takes one client and refuses the other: the refused one keeps
+        // its IPv6 entry (so its IPv6 is still rejected) and gets no `clients4`
+        // entry, which is closed: without a lease nothing translates its IPv4.
+        let sets = tor_address_sets(&clients, true, |lease| {
+            assert_eq!(lease.network, "home", "the lease belongs to the pair");
+            if lease.peer == crate::membership::derive_ipv6(&served) {
+                Ok(Ipv4Addr::new(10, 65, 0, 1))
+            } else {
+                Err(ipv4::Error::Exhausted)
+            }
+        });
+        assert_eq!(sets.v4, BTreeSet::from([Ipv4Addr::new(10, 65, 0, 1)]));
+        assert_eq!(sets.v6, both);
+        assert_eq!(sets.unreserved.len(), 1);
+        assert_eq!(sets.unreserved[0].0, refused);
+        assert!(sets.unreserved[0].1.contains("exhausted"));
+
+        // Both leased: both in the set, and no trouble to report.
+        let sets = tor_address_sets(&clients, true, |lease| {
+            Ok::<_, ipv4::Error>(if lease.peer == crate::membership::derive_ipv6(&served) {
+                Ipv4Addr::new(10, 65, 0, 1)
+            } else {
+                Ipv4Addr::new(10, 65, 0, 2)
+            })
+        });
+        assert_eq!(sets.v4.len(), 2);
+        assert!(sets.unreserved.is_empty());
+    }
+
+    /// A gateway missing its Tor table is missing gateway state, but only while a
+    /// client depends on it: a `nft flush ruleset` would otherwise leave the rules
+    /// gone and nobody forwarding the clients that asked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_tor_table_is_missing_gateway_state_only_while_it_is_owed() {
+        let gateway = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish_exit"}}]}"#;
+        let tor = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish_exit_tor"}}]}"#;
+        let both = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish_exit"}},{"table":{"family":"inet","name":"rayfish_exit_tor"}}]}"#;
+        assert!(server_tables_intact(Some(both), false));
+        assert!(server_tables_intact(Some(both), true));
+        assert!(
+            !server_tables_intact(Some(gateway), true),
+            "a Tor client with no rules is missing state"
+        );
+        assert!(
+            server_tables_intact(Some(gateway), false),
+            "nobody asked for Tor"
+        );
+        // The gateway table is never optional.
+        assert!(!server_tables_intact(Some(tor), false));
+        assert!(!server_tables_intact(Some(tor), true));
+    }
+
+    /// A Tor client outlives the process that learned about it: the request is
+    /// persisted, and a fresh `ExitServer` reads it back without applying anything
+    /// (there is nothing forwarding yet).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tor_client_is_persisted_and_read_back_by_a_fresh_gateway() {
+        let config = crate::config::TestConfigDir::new();
+        let client = crate::membership::test_id(3);
+        let server = ExitServer::new();
+        assert!(!server.is_active(), "nothing offers an exit here");
+        assert!(!server.tor_expected());
+        server
+            .set_tor_client("ray0", "home", client, true)
+            .expect("recording a client persists it");
+        assert!(server.tor_expected());
+        assert_eq!(server.tor_clients_on("home"), vec![client]);
+        assert!(server.tor_clients_on("work").is_empty());
+        assert!(
+            config.dir.path().join(tor::TOR_CLIENTS_FILE).is_file(),
+            "the set is on disk, not only in memory"
+        );
+
+        // A restart: the set is read on the first question about it, and what it
+        // reads is what the rules will be rebuilt from.
+        let restarted = ExitServer::new();
+        assert!(
+            restarted.tor_expected(),
+            "the first question reads the file"
+        );
+        assert_eq!(restarted.tor_clients_on("home"), vec![client]);
+        assert!(restarted.tor_expected());
+
+        // Withdrawing it empties both, so a restart owes nothing.
+        restarted
+            .set_tor_client("ray0", "home", client, false)
+            .expect("forgetting a client rewrites the file");
+        assert!(!restarted.tor_expected());
+        let after = ExitServer::new();
+        assert!(after.tor_clients_on("home").is_empty());
+        assert!(!after.tor_expected());
+    }
+
+    /// A file nobody can read is not an empty set: the clients in it may still be
+    /// forwarding, so their rules stay expected until one of them re-announces and
+    /// rewrites the file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreadable_tor_client_file_still_expects_clients() {
+        let config = crate::config::TestConfigDir::new();
+        let path = config.dir.path().join(tor::TOR_CLIENTS_FILE);
+        let client = crate::membership::test_id(5);
+
+        // A gateway that never had a client has no file, so it owes nothing.
+        assert!(!ExitServer::new().tor_expected());
+
+        std::fs::write(&path, b"not json").unwrap();
+        // That first question is what reads the file, so a fresh daemon cannot
+        // start out believing an unreadable set has no clients in it.
+        let server = ExitServer::new();
+        assert!(
+            server.tor_expected(),
+            "an unreadable set may have clients in it"
+        );
+
+        // A client's own re-announcement is the repair: the file is whole again,
+        // and the set it leaves behind is the one the rules are built from.
+        server
+            .set_tor_client("ray0", "home", client, true)
+            .expect("a request rewrites the file");
+        assert!(server.tor_expected());
+        assert_eq!(server.tor_clients_on("home"), vec![client]);
+        assert!(ExitServer::new().tor_expected(), "the file reads back");
+
+        // Withdrawing it leaves a readable empty set, so nothing is owed.
+        server
+            .set_tor_client("ray0", "home", client, false)
+            .expect("forgetting a client rewrites the file");
+        assert!(!server.tor_expected());
+        assert!(!ExitServer::new().tor_expected());
+    }
+
+    /// A file nobody can read is not an empty set: nothing is invented from it, an
+    /// apply refuses to touch the rules it may still be protecting, and the next
+    /// request rewrites it from what that request knows.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreadable_tor_client_file_refuses_an_apply_and_is_rewritten() {
+        let config = crate::config::TestConfigDir::new();
+        let path = config.dir.path().join(tor::TOR_CLIENTS_FILE);
+        let client = crate::membership::test_id(4);
+        std::fs::write(&path, b"not json").unwrap();
+
+        let server = ExitServer::new();
+        assert!(
+            server.tor_clients_on("home").is_empty(),
+            "no client is invented"
+        );
+        assert!(
+            server.tor_expected(),
+            "a set nobody can read may have clients, so their rules are owed"
+        );
+        // Refused before any `nft` runs, so this is a fair thing to assert in a
+        // unit test: the kernel state stays exactly as it was.
+        assert!(server.apply_tor("ray0", true, true).is_err());
+
+        // The client's own re-announcement is the repair, and it leaves a file the
+        // next start can read.
+        server
+            .set_tor_client("ray0", "home", client, true)
+            .expect("a request rewrites the file");
+        assert_eq!(server.tor_clients_on("home"), vec![client]);
+        let restarted = ExitServer::new();
+        assert_eq!(restarted.tor_clients_on("home"), vec![client]);
+        assert!(restarted.tor_expected());
     }
 }

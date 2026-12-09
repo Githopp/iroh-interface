@@ -607,36 +607,65 @@ impl NetworkRegistry {
     /// Gateway side: a client says whether its exit traffic must go through
     /// this node's Tor client.
     ///
-    /// Nothing acts on it here yet: what it should change is kernel state, which
-    /// is the next task's. What it does do is refuse clients this node never told
-    /// anyone it serves: `exit_tor_offer` is the declarative file's
-    /// `exit_tor = true` on this node's own entry, and a gateway without it runs
-    /// no Tor client, so a stale or mistaken request must not look like it
-    /// worked.
+    /// The request is always honored, including where this node offers no Tor
+    /// egress (`exit_tor_offer` is the declarative file's `exit_tor = true` on this
+    /// node's own entry). Refusing to act on it would be the unsafe answer: the
+    /// client has already stopped trusting its own egress, so leaving it on the
+    /// ordinary forwarding path sends exactly the traffic it meant to hide out
+    /// directly. Redirecting it into a `127.0.0.1:9040` where this node runs no Tor
+    /// client only breaks its connections, which is the failure that fails closed.
+    /// The offer flag is what a client consults before it asks, so this is the
+    /// stale or mistaken request, and the warning is what an operator needs to see.
+    ///
+    /// The kernel work (a file write, an `nft` run, a `sysctl`) goes to the
+    /// blocking pool from a detached task: the accept handler must not wait on it,
+    /// and the frame is idempotent and re-sent every 30 seconds, so a lost update
+    /// is retried by the client rather than reported.
     pub(crate) fn record_exit_tor(&self, network: &str, client: EndpointId, enabled: bool) {
         let offers = self
             .networks
             .get(network)
             .is_some_and(|handle| handle.exit_tor_offer());
-        if !offers {
-            tracing::debug!(
+        if offers {
+            tracing::info!(
                 network = %network,
                 client = %client.fmt_short(),
                 enabled,
-                "client asked for Tor egress on a network where this node offers none; ignoring"
+                "client asked for Tor egress"
+            );
+        } else {
+            tracing::warn!(
+                network = %network,
+                client = %client.fmt_short(),
+                enabled,
+                "client asked for Tor egress where this node offers none; honoring it \
+                 anyway, so its IPv4 TCP is redirected to 127.0.0.1:9040 and DNS to \
+                 127.0.0.1:9053, where this node may run no Tor client: its connections \
+                 fail instead of leaving directly"
+            );
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(
+                network = %network,
+                client = %client.fmt_short(),
+                "no runtime to apply Tor egress on; the client will re-send it"
             );
             return;
-        }
-        tracing::info!(
-            network = %network,
-            client = %client.fmt_short(),
-            enabled,
-            "client asked for Tor egress"
-        );
-        // Gateway nftables: next task. It applies the per-client kernel state
-        // this message reports — this client's forwarded traffic into the
-        // local TransPort, its DNS into the DNSPort — and takes it back out
-        // when `enabled` is false or the client leaves.
+        };
+        let server = self.exit_server.clone();
+        let tun_name = self.tun_name.load().as_str().to_owned();
+        let network = network.to_owned();
+        runtime.spawn_blocking(move || {
+            if let Err(error) = server.set_tor_client(&tun_name, &network, client, enabled) {
+                tracing::warn!(
+                    network = %network,
+                    client = %client.fmt_short(),
+                    enabled,
+                    %error,
+                    "could not apply a Tor egress request; the client will re-send it"
+                );
+            }
+        });
     }
 
     /// Reconcile the advertised `Member.exit_node` flag with what this node
@@ -821,6 +850,15 @@ impl NetworkRegistry {
                         .unwrap_or_default()
                         .tunnelled()
                 });
+            // Who this node carries through Tor on this network. Read before the
+            // struct literal moves `n.name`, and from the persisted set, so a
+            // gateway reports what it would re-apply after a restart.
+            let tor_clients = self
+                .exit_server
+                .tor_clients_on(&n.name)
+                .into_iter()
+                .map(|client| client.fmt_short().to_string())
+                .collect();
             networks.push(ipc::ExitNodeStatusView {
                 network: n.name,
                 allow: n.exit_allow,
@@ -833,6 +871,7 @@ impl NetworkRegistry {
                 tunnel_v4: carries.carries_v4(),
                 tunnel_v6: carries.carries_v6(),
                 tor: n.exit_node_tor,
+                tor_clients,
             });
         }
         IpcMessage::ExitNodeState { networks }

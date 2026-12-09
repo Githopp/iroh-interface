@@ -230,7 +230,6 @@ impl Nat {
     /// previous allocation, and an address idle for [`LEASE_IDLE_EXPIRY`] is handed
     /// to the next new owner, which would silently move a client out of its own
     /// ruleset.
-    #[allow(dead_code)] // the gateway wiring is the next change
     pub fn reserve(&self, lease: Lease) -> Result<Ipv4Addr, Error> {
         let addr = self.allocate(lease.clone())?;
         if let Some(leased) = self.outbound.get(&lease) {

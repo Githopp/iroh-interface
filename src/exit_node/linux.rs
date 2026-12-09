@@ -175,14 +175,25 @@ impl KernelCheck {
 /// Read what the gateway (when `serving`) and the client tunnel (when `using`)
 /// need from the kernel, changing nothing. One `nft list ruleset` answers for
 /// both tables and the forwarding exceptions.
-pub fn check_kernel_state(serving: bool, using: bool, tun_name: &str) -> KernelCheck {
+///
+/// `tor_expected` says a Tor client depends on [`tor::TOR_TABLE`] being there, so
+/// losing it counts as the gateway's own state going missing. It does not say
+/// whether the rest is intact: without it, a flushed table would leave the
+/// clients that asked for Tor forwarding directly, which is the one state the
+/// whole Tor path exists to prevent.
+pub fn check_kernel_state(
+    serving: bool,
+    using: bool,
+    tor_expected: bool,
+    tun_name: &str,
+) -> KernelCheck {
     let ruleset = host_cmd::run(&forward_fw::NFT_RULESET);
     let mut check = KernelCheck::default();
     if using {
         check.client = !client_state_intact(ruleset.as_deref());
     }
     if serving {
-        check.gateway = !server_state_intact(ruleset.as_deref());
+        check.gateway = !server_state_intact(ruleset.as_deref(), tor_expected);
         check.forward_firewall = !check.gateway
             && forward_fw::needs_reassert(tun_name, &forward_fw::ForwardDumps::read(ruleset));
     }
@@ -292,8 +303,16 @@ pub(super) fn ra_interfaces_to_raise(
 /// Whether the gateway's kernel state is still what [`enable`] left: forwarding on
 /// and our table loaded. A firewall reload or `nft flush ruleset` removes the
 /// table, and with it the masquerade, without telling us.
-fn server_state_intact(ruleset: Option<&str>) -> bool {
-    read_sysctl(V6_FORWARD) == "1" && nft_table_exists(ruleset, SERVER_TABLE)
+fn server_state_intact(ruleset: Option<&str>, tor_expected: bool) -> bool {
+    read_sysctl(V6_FORWARD) == "1" && server_tables_intact(ruleset, tor_expected)
+}
+
+/// The nftables half of [`server_state_intact`]: our gateway table, plus the Tor
+/// egress table whenever a client depends on it. Split from the sysctl so it can
+/// be read off a dump alone.
+pub(super) fn server_tables_intact(ruleset: Option<&str>, tor_expected: bool) -> bool {
+    nft_table_exists(ruleset, SERVER_TABLE)
+        && (!tor_expected || nft_table_exists(ruleset, tor::TOR_TABLE))
 }
 
 /// Whether the client full tunnel is still installed: our nft table, and for each
@@ -424,7 +443,6 @@ pub(super) fn server_nft_ruleset(tun_name: &str) -> String {
 /// martian and drops the packet, so the redirect would black-hole every flow it
 /// matched. The setting is per interface and off by default; the gateway turns it
 /// on while a Tor client exists and puts it back on teardown.
-#[allow(dead_code)] // the gateway wiring is the next change
 pub(super) fn set_route_localnet(tun: &str, on: bool) -> Result<()> {
     write_sysctl(
         &format!("net/ipv4/conf/{tun}/route_localnet"),
@@ -434,7 +452,6 @@ pub(super) fn set_route_localnet(tun: &str, on: bool) -> Result<()> {
 
 /// Install the Tor egress table ([`tor::tor_nft_ruleset`]): the gateway's way in,
 /// so the rules loader stays private to this module.
-#[allow(dead_code)] // the gateway wiring is the next change
 pub(super) fn load_tor_table(script: &str) -> Result<()> {
     nft_load(script)
 }

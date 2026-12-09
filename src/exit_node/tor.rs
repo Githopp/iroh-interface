@@ -63,7 +63,6 @@ pub const TOR_DNS_PORT: u16 = 9053;
 pub const TOR_TABLE: &str = "rayfish_exit_tor";
 
 /// The file name the Tor client set is persisted under, in the config dir.
-#[allow(dead_code)] // the gateway wiring is the next change
 pub const TOR_CLIENTS_FILE: &str = "exit-tor-clients.json";
 
 /// Where Tor's `TransPort` and `DNSPort` listen.
@@ -86,7 +85,6 @@ const TOR_LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 ///
 /// Applying the same set twice is idempotent, and an empty pair of sets leaves
 /// only the reset (nft rejects a set with an empty `elements` brace).
-#[allow(dead_code)] // the gateway wiring is the next change
 pub fn tor_nft_ruleset(
     tun: &str,
     clients4: &BTreeSet<Ipv4Addr>,
@@ -159,7 +157,6 @@ pub struct TorClients {
     clients: BTreeSet<TorClient>,
 }
 
-#[allow(dead_code)] // the gateway wiring is the next change
 impl TorClients {
     /// Read the set back from `path`. A missing file is an empty set: a gateway
     /// that never had a Tor client. An unreadable or malformed one is an error, not
@@ -203,6 +200,10 @@ impl TorClients {
 
     /// Forget every client of a network that is no longer live (`live` holds the
     /// networks this gateway currently serves). True when the set changed.
+    ///
+    /// No caller yet: nothing prunes the set today, because a client of a network
+    /// this gateway stopped serving cannot reach it for transit either.
+    #[allow(dead_code)]
     pub fn retain_networks(&mut self, live: &[&str]) -> bool {
         let before = self.clients.len();
         self.clients

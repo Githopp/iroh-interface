@@ -1718,10 +1718,15 @@ impl Daemon {
         }
         let tun_name = self.registry.tun_name.load().as_str().to_owned();
         tokio::task::spawn_blocking(move || {
+            // Reads the client set on the first call (this runs on the blocking
+            // pool for that reason): an unreadable one answers `true`, so a
+            // gateway that cannot see its Tor clients keeps the table expected
+            // instead of quietly ceasing to protect them.
+            let tor_expected = server.tor_expected();
             if serving {
                 server.refresh_host_interfaces();
             }
-            crate::exit_node::check_kernel_state(serving, using, &tun_name)
+            crate::exit_node::check_kernel_state(serving, using, tor_expected, &tun_name)
         })
         .await
         .ok()

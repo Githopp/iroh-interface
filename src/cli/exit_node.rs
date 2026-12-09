@@ -24,6 +24,7 @@ struct ExitNodeRow<'a> {
     tunnel_v4: bool,
     tunnel_v6: bool,
     tor: bool,
+    tor_clients: &'a [String],
 }
 
 impl<'a> ExitNodeOutput<'a> {
@@ -44,6 +45,7 @@ impl<'a> ExitNodeOutput<'a> {
                     tunnel_v4: n.tunnel_v4,
                     tunnel_v6: n.tunnel_v6,
                     tor: n.tor,
+                    tor_clients: &n.tor_clients,
                 })
                 .collect(),
             status,
@@ -186,6 +188,11 @@ impl DisplayOut for ExitNodeOutput<'_> {
                 }
                 (None, _) => println!("  using: direct egress"),
             }
+            // Who this node carries through its own Tor client, which is the
+            // gateway's half of `--tor`: a client only sees its own selection.
+            if !n.tor_clients.is_empty() {
+                println!("  Tor clients: {}", n.tor_clients.join(", "));
+            }
             if n.available.is_empty() {
                 println!("  available: (none advertised)");
             } else {
@@ -236,6 +243,7 @@ mod tests {
             tunnel_v4: false,
             tunnel_v6: false,
             tor: false,
+            tor_clients: vec![],
         };
         for (peer, expected) in [
             ("dual", "dual (IPv4, IPv6)"),

@@ -744,6 +744,13 @@ pub struct ExitNodeStatusView {
     /// `available_v6`, distinguishes single-family offers from dual-stack ones.
     #[serde(default)]
     pub available_v4: Vec<String>,
+    /// This gateway's Tor clients on this network: the ones whose exit traffic it
+    /// redirects into its own Tor client, as short ids. Empty on a node that
+    /// carries nobody through Tor, and on a client that offers no exit node.
+    ///
+    /// Read from the persisted set, so it survives a gateway restart.
+    #[serde(default)]
+    pub tor_clients: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2138,6 +2145,7 @@ mod tests {
                 tunnel_v4: false,
                 tunnel_v6: true,
                 tor: true,
+                tor_clients: vec!["carried".into()],
             }],
         };
         let decoded = roundtrip(&resp);
@@ -2153,6 +2161,10 @@ mod tests {
                 // A selection that is configured but not installed says so, or
                 // `using: gw` reads as a tunnel that is carrying traffic.
                 assert!(networks[0].not_in_effect.is_some());
+                // The gateway's own Tor clients travel with the reply: they are
+                // what `ray exit-node status` lists for a gateway that carries
+                // somebody through Tor.
+                assert_eq!(networks[0].tor_clients, vec!["carried".to_string()]);
             }
             other => panic!("wrong variant: {other:?}"),
         }
