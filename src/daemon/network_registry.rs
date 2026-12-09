@@ -1444,6 +1444,7 @@ impl NetworkRegistry {
             exit_node_use: None,
             group: None,
             created_at: Some(config::now_unix_secs()),
+            static_peers: vec![],
         })?;
         drop(revoking);
         let state = Arc::new(std::sync::RwLock::new(net_state));

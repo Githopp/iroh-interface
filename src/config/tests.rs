@@ -392,6 +392,29 @@ fn last_record_timestamp_roundtrips_and_defaults_none() {
     );
 }
 
+#[test]
+fn static_peers_roundtrip_and_default_empty() {
+    let mut n = net("static");
+    n.static_peers = vec![
+        StaticPeer {
+            name: "vec1".to_string(),
+            identity: test_id(1),
+        },
+        StaticPeer {
+            name: "vec2".to_string(),
+            identity: test_id(2),
+        },
+    ];
+    let text = toml::to_string(&n).unwrap();
+    let back: NetworkConfig = toml::from_str(&text).unwrap();
+    assert_eq!(back.static_peers, n.static_peers);
+
+    // A coordinator network predates the field and omits it entirely.
+    let minimal: NetworkConfig = toml::from_str("name = \"x\"").unwrap();
+    assert!(minimal.static_peers.is_empty());
+    assert!(!toml::to_string(&minimal).unwrap().contains("static_peers"));
+}
+
 fn net(name: &str) -> NetworkConfig {
     NetworkConfig {
         name: name.to_string(),

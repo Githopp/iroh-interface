@@ -258,6 +258,16 @@ pub struct ApprovedConfigEntry {
     pub hostname: Option<String>,
 }
 
+/// A peer of a statically configured mesh, from the NixOS-generated file.
+///
+/// The name is the peer's hostname in the mesh; the identity is the SSH
+/// ed25519 key the peer is configured with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaticPeer {
+    pub name: String,
+    pub identity: EndpointId,
+}
+
 /// A single saved network membership.
 ///
 /// `Default` is for tests that care about two or three fields: the struct has
@@ -401,6 +411,10 @@ pub struct NetworkConfig {
     /// sort networks by creation order by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<UnixTimestampSecs>,
+    /// Non-empty marks a static network, whose roster comes from the
+    /// declarative file instead of a coordinator.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub static_peers: Vec<StaticPeer>,
 }
 
 impl NetworkConfig {
@@ -577,6 +591,7 @@ pub(crate) fn empty_network_config(name: &str) -> NetworkConfig {
         exit_node_use: None,
         group: None,
         created_at: None,
+        static_peers: vec![],
     }
 }
 

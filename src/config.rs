@@ -30,6 +30,7 @@ use crate::membership::GroupMode;
 /// frontends); re-exported here so existing `crate::config::TransportMode` paths work.
 pub use ray_proto::TransportMode;
 
+pub mod declarative;
 pub(crate) mod destruction;
 mod write;
 

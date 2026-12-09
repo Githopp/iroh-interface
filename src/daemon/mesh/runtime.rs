@@ -1049,6 +1049,13 @@ impl NetworkRegistry {
         };
         let mut coordinator_restores = Vec::new();
         for net in &app_config.networks {
+            if !net.static_peers.is_empty() {
+                // A static network has no coordinator and no DHT record to look
+                // up; it is started from its peer list (next task). Starting it
+                // here would have it mistaken for a member network.
+                tracing::info!(network = %net.name, "static network: not started yet");
+                continue;
+            }
             if net.network_secret_key.is_some() {
                 // We hold the secret key, restore as coordinator.
                 coordinator_restores.extend(self.spawn_coordinator_restore(net));

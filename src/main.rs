@@ -214,6 +214,7 @@ async fn run() -> Result<()> {
         Command::Daemon {
             cleanup: true,
             identity_file: _,
+            config: _,
         } => {
             check_root();
             cmd_daemon_cleanup()
@@ -221,6 +222,7 @@ async fn run() -> Result<()> {
         Command::Daemon {
             cleanup: false,
             identity_file,
+            config,
         } => {
             check_root();
             install_panic_hook();
@@ -231,7 +233,7 @@ async fn run() -> Result<()> {
             let token = shutdown::token();
             let stats = Arc::new(stats::ForwardMetrics::default());
             stats.spawn_logger(token.clone());
-            daemon::run_daemon(token, stats, identity_file).await
+            daemon::run_daemon(token, stats, identity_file, config).await
         }
         Command::Up { hostname, settings } => cmd_up(hostname, settings).await,
         Command::Down => ipc_down().await,

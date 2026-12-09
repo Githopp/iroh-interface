@@ -45,14 +45,18 @@ const BLOB_GC_INTERVAL: Duration = Duration::from_secs(600);
 
 /// `identity_file` is the `ray daemon --identity-file` path: an OpenSSH ed25519
 /// private key to take the node identity from instead of the daemon's own
-/// stored key. `None` keeps the stored-key behaviour.
+/// stored key. `None` keeps the stored-key behaviour. `config` is the
+/// `ray daemon --config` path: the declarative mesh file the NixOS module
+/// generates, applied to the config store before anything reads it.
 pub async fn run_daemon(
     token: CancellationToken,
     stats: Arc<ForwardMetrics>,
     identity_file: Option<PathBuf>,
+    config: Option<PathBuf>,
 ) -> Result<()> {
     let overrides = Overrides {
         identity_file,
+        config,
         ..Overrides::default()
     };
     #[cfg(target_os = "linux")]
@@ -174,6 +178,9 @@ struct Overrides {
     /// An OpenSSH ed25519 private key to take the identity from, instead of the
     /// daemon's own stored `secret_key` (the `--identity-file` flag).
     identity_file: Option<PathBuf>,
+    /// The declarative mesh file to read the mesh, its peers and the node
+    /// settings from (the `--config` flag).
+    config: Option<PathBuf>,
 }
 
 /// Construct a headless [`Daemon`] for an embedder (used by `ray-mobile`
@@ -247,10 +254,21 @@ async fn build_daemon_inner(
     finish_interrupted_rename();
 
     // --- Identity (persistent transport key + optional device certificate) ---
+    // The declarative file is read before the identity, because it can name the
+    // identity file the flag did not.
+    let decl = match overrides.config {
+        Some(ref path) => Some((path, config::declarative::load(path)?)),
+        None => None,
+    };
+    let identity_file = overrides.identity_file.or_else(|| {
+        decl.as_ref()
+            .and_then(|(_, decl)| decl.identity_file.clone())
+    });
+
     // With `--identity-file` the node is the SSH host key: nothing is written,
     // so the address a Nix expression derives from `/etc/ssh` is the one this
     // node actually uses. Without it, the daemon keeps its own stored key.
-    let key = match overrides.identity_file {
+    let key = match identity_file {
         Some(ref path) => {
             let key = crate::ssh_key::load_private_key(path)?;
             tracing::info!(
@@ -263,6 +281,22 @@ async fn build_daemon_inner(
         None => identity::load_or_create()?,
     };
     let public_key = key.public();
+    // Apply the declarative file once the identity is known: it must appear in
+    // the peer list, and validating that needs the key. This happens before
+    // anything reads the saved networks or settings (`endpoint_hints::
+    // load_for_startup` below is the first such read), so the rest of the
+    // daemon sees the file's state as ordinary config.
+    if let Some((path, decl)) = &decl {
+        let ctx = || format!("declarative config {}", path.display());
+        let mesh = config::declarative::validate(decl, public_key).with_context(ctx)?;
+        config::declarative::apply(decl, &mesh).with_context(ctx)?;
+        tracing::info!(
+            mesh = %mesh.name,
+            peers = mesh.peers.len(),
+            name = %mesh.my_name,
+            "applied declarative config"
+        );
+    }
     // Before the device cert is read or any network restored, so that an unpair
     // a restart interrupted leaves neither behind.
     super::unpair::finish_interrupted_unpair();
