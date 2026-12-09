@@ -2,8 +2,9 @@
 //! daemon reads at startup.
 //!
 //! It is the whole configuration of a static mesh: the node identity, the mesh
-//! name, the peer list with each peer's SSH ed25519 public key, and node
-//! settings by their `ray config` key names. The daemon only ever reads it;
+//! name, how the mesh is carried, the peer list with each peer's SSH ed25519
+//! public key, and node settings by their `ray config` key names. The daemon
+//! only ever reads it;
 //! every write goes to the ordinary config tree. Unknown fields are errors on
 //! purpose: a typo in Nix must fail the daemon loudly at startup instead of
 //! being silently ignored and quietly halving the mesh.
@@ -16,7 +17,7 @@ use iroh::EndpointId;
 use ray_proto::settings::{FirewallKey, GlobalKey, NetworkKey};
 use serde::Deserialize;
 
-use super::{NetworkConfig, StaticPeer};
+use super::{NetworkConfig, StaticPeer, TransportMode};
 use crate::{config, firewall, hostname, ssh_key};
 
 /// The file as it is written on disk.
@@ -41,6 +42,15 @@ pub struct DeclarativeConfig {
 #[serde(deny_unknown_fields)]
 pub struct MeshSection {
     pub name: String,
+    /// How the mesh is carried: absent (or `"default"`) is iroh's direct paths
+    /// and relays, `"tor"` also carries it over Tor onion services.
+    ///
+    /// It is a property of the mesh, so every node of a static mesh has to say
+    /// the same thing: the value is what turns the Tor transport on when this
+    /// node builds its endpoint, and a peer that cannot reach an onion service
+    /// only meets this node over the default transport.
+    #[serde(default, deserialize_with = "transport_mode")]
+    pub transport: Option<TransportMode>,
     #[serde(default)]
     pub peers: Vec<PeerSection>,
 }
@@ -98,6 +108,10 @@ pub struct ValidatedMesh {
     pub peers: Vec<StaticPeer>,
     pub my_name: String,
     pub network_id: EndpointId,
+    /// How the mesh is carried, from `[mesh] transport`. `None` = the default
+    /// transport, whether the file left the key out or spelled out
+    /// `"default"`.
+    pub transport: Option<TransportMode>,
     /// The exit peer this node routes its internet traffic through, from
     /// `[exit] use`. `None` = direct egress.
     pub exit_use: Option<EndpointId>,
@@ -115,6 +129,28 @@ pub fn load(path: &Path) -> Result<DeclarativeConfig> {
     parse(&text).with_context(|| format!("in the declarative mesh file {}", path.display()))
 }
 
+/// The `[mesh] transport` spellings this file accepts, for an error message.
+const TRANSPORT_NAMES: &str = "\"default\", \"tor\"";
+
+/// Parse the lowercase `transport` value the mesh file carries.
+///
+/// [`TransportMode`]'s own serde form is the one the IPC messages use
+/// (`"Default"`/`"Tor"`), and those messages are stored and versioned by their
+/// names, so the mesh file maps its own spelling instead of borrowing that one.
+fn transport_mode<'de, D>(deserializer: D) -> Result<Option<TransportMode>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    match raw.as_str() {
+        "default" => Ok(Some(TransportMode::Default)),
+        "tor" => Ok(Some(TransportMode::Tor)),
+        other => Err(serde::de::Error::custom(format!(
+            "unknown transport {other:?} (accepted values: {TRANSPORT_NAMES})"
+        ))),
+    }
+}
+
 /// Check every field and turn the file into the roster the daemon runs on.
 ///
 /// `my_id` is this node's identity (from `identity_file`); it must appear in
@@ -127,6 +163,18 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
     anyhow::ensure!(
         hostname::is_valid_hostname(name),
         "invalid mesh name {name:?}: use 1-63 lowercase ASCII letters, digits, or hyphens"
+    );
+
+    // Turning the mesh over to Tor is a build capability, not something to
+    // degrade quietly: a node that runs without it cannot be reached over an
+    // onion service, so refuse at startup the way `ray join --tor` does.
+    // `None` and `Some(Default)` are the same transport, so normalize them.
+    let transport = cfg.mesh.transport.clone().filter(|mode| !mode.is_default());
+    anyhow::ensure!(
+        !transport.as_ref().is_some_and(|mode| mode.is_tor()) || cfg!(feature = "tor"),
+        "mesh {name}: transport = \"tor\" needs a build with Tor support and this build has \
+         none; use a build with the `tor` feature (the Nix package `rayfish-tor`, which \
+         services.rayfish.tor.transport.enable selects)"
     );
 
     let mut peers = Vec::with_capacity(cfg.mesh.peers.len());
@@ -252,6 +300,7 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
         peers,
         my_name,
         network_id: static_network_id(name),
+        transport,
         exit_use,
     })
 }
@@ -286,6 +335,11 @@ fn peer_names(peers: &[StaticPeer]) -> String {
 /// here on every daemon start, which is what makes a runtime
 /// `ray exit-node use` last only until the next start — the file wins again
 /// then.
+///
+/// `[mesh] transport` follows the same rule: it is the saved network's
+/// `transport`, the field `bootstrap` reads to decide whether the endpoint
+/// carries the mesh over Tor, and the whole network is rebuilt from the file on
+/// every start. Dropping the key therefore turns Tor off again.
 pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
     // The value the file gives the setting, or "" to reset it. The settings
     // registry reads "" as "go back to the default" for every key.
@@ -325,6 +379,10 @@ pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
         my_hostname: Some(mesh.my_name.clone()),
         network_public_key: Some(mesh.network_id),
         static_peers: mesh.peers.clone(),
+        // What `bootstrap` reads when it decides whether to build the endpoint
+        // with the Tor transport, so this is the field that carries
+        // `[mesh] transport` into the running daemon.
+        transport: mesh.transport.clone(),
         exit_allow: if i_offer_exit {
             vec!["*".to_string()]
         } else {
@@ -554,6 +612,104 @@ mdns = "off"
         let err = validate_error(&text, id_a());
         assert!(err.contains("net.ephemeral-ttl"), "{err}");
         assert!(err.contains("per-network"), "{err}");
+    }
+
+    /// [`example`] with `[mesh] transport = <mode>`.
+    fn example_with_transport(mode: &str) -> String {
+        example().replace(
+            "name = \"home\"",
+            &format!("name = \"home\"\ntransport = {mode:?}"),
+        )
+    }
+
+    #[test]
+    fn mesh_transport_is_absent_by_default() {
+        let cfg = parse(&example()).expect("the example file parses");
+        assert_eq!(
+            cfg.mesh.transport, None,
+            "an absent transport key is the default transport"
+        );
+    }
+
+    #[test]
+    fn mesh_transport_spellings_parse() {
+        assert_eq!(
+            parse(&example_with_transport("tor"))
+                .expect("the file parses")
+                .mesh
+                .transport,
+            Some(TransportMode::Tor)
+        );
+        // The explicit spelling of the default parses, and validation folds it
+        // back to `None`, which is what the rest of the daemon reads.
+        let cfg = parse(&example_with_transport("default")).expect("the file parses");
+        assert_eq!(cfg.mesh.transport, Some(TransportMode::Default));
+        assert_eq!(
+            validate(&cfg, id_a())
+                .expect("the file validates")
+                .transport,
+            None,
+            "`default` and an absent key are the same transport"
+        );
+    }
+
+    #[test]
+    fn unknown_mesh_transport_is_rejected() {
+        let text = example_with_transport("onion");
+        let err = format!(
+            "{:#}",
+            parse(&text).expect_err("an unknown transport is an error")
+        );
+        assert!(err.contains("unknown transport"), "{err}");
+        assert!(err.contains("onion"), "{err}");
+        // The error lists what the file accepts.
+        assert!(err.contains("\"tor\""), "{err}");
+        assert!(err.contains("\"default\""), "{err}");
+    }
+
+    /// With the feature on, `transport = "tor"` survives validation and lands in
+    /// the saved network, which is the field `bootstrap` reads to build the
+    /// endpoint with the Tor transport.
+    #[cfg(feature = "tor")]
+    #[test]
+    fn tor_transport_reaches_the_validated_mesh_and_the_saved_network() {
+        let _dir = crate::config::TestConfigDir::new();
+        let cfg = parse(&example_with_transport("tor")).expect("the file parses");
+        let mesh = validate(&cfg, id_a()).expect("the file validates");
+        assert_eq!(mesh.transport, Some(TransportMode::Tor));
+
+        apply(&cfg, &mesh).expect("apply succeeds");
+        let net = config::load().expect("load").networks.remove(0);
+        assert_eq!(net.transport, Some(TransportMode::Tor));
+    }
+
+    /// The default transport is saved as `None`, whatever the file calls it.
+    #[test]
+    fn default_transport_is_saved_as_none() {
+        let _dir = crate::config::TestConfigDir::new();
+        for text in [example(), example_with_transport("default")] {
+            let cfg = parse(&text).expect("the file parses");
+            let mesh = validate(&cfg, id_a()).expect("the file validates");
+            assert_eq!(mesh.transport, None);
+            apply(&cfg, &mesh).expect("apply succeeds");
+            let net = config::load().expect("load").networks.remove(0);
+            assert_eq!(net.transport, None);
+        }
+    }
+
+    /// A build without the feature refuses the file at startup instead of
+    /// running a mesh that has no onion service.
+    #[cfg(not(feature = "tor"))]
+    #[test]
+    fn tor_transport_is_refused_without_the_tor_feature() {
+        let err = validate_error(&example_with_transport("tor"), id_a());
+        assert!(err.contains("needs a build with Tor support"), "{err}");
+        assert!(err.contains("`tor` feature"), "{err}");
+        assert!(err.contains("rayfish-tor"), "{err}");
+        assert!(
+            err.contains("services.rayfish.tor.transport.enable"),
+            "{err}"
+        );
     }
 
     /// A file whose `vec2` entry offers an exit node, without any `[exit]`
