@@ -84,6 +84,7 @@ fn every_command_completes_from_its_canonical_name() {
         "identityof",
         "completions",
         "config",
+        "addr",
     ] {
         let found = complete(&[name]);
         assert!(

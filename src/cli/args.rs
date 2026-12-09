@@ -488,6 +488,19 @@ pub(crate) enum Command {
         /// The rayfish:// URI, e.g. rayfish://join/<code> or rayfish://pair/<ticket>
         uri: String,
     },
+    /// Show the node id and mesh address for an SSH ed25519 key
+    ///
+    /// KEY may be an `ssh-ed25519 AAAA... [comment]` line, a bare base64 blob,
+    /// a path to a `.pub` file, or an iroh endpoint id. With no KEY, the host
+    /// key at /etc/ssh/ssh_host_ed25519_key.pub is read. Purely local: the
+    /// daemon is not contacted.
+    Addr {
+        /// The key: an ssh-ed25519 line, a base64 blob, a file path, or an endpoint id
+        key: Vec<String>,
+        /// Emit machine-readable JSON instead of styled text
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Print the rayfish version
     #[command(visible_alias = "ver")]
     Version,

@@ -1,6 +1,6 @@
 //! Network membership management: identity, IP derivation, member/approved lists, and policies.
 //!
-//! Mesh addresses are deterministically derived from [`EndpointId`] via blake3
+//! Mesh addresses are deterministically derived from [`EndpointId`] via SHA-256
 //! into `200::/7`, so they are never carried on the wire: every node computes
 //! every other node's address itself. See [`derive_ipv6`].
 
@@ -11,6 +11,7 @@ use anyhow::{Result, bail};
 use iroh::EndpointId;
 use ray_proto::SuggestedFirewall;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::control::DeviceCert;
 
@@ -487,20 +488,36 @@ pub fn mark_coordinator(members: &mut MemberList, identity: &EndpointId) {
 }
 
 /// Derives a stable IPv6 address from an [`EndpointId`] in the `200::/7` range.
-/// Uses blake3 to hash the identity's lowercase hex form (its `Display`), takes
-/// 15 bytes, and prepends `0x02`. The 120-bit address space makes collisions
-/// practically impossible. The hex is built on the stack, so the per-packet
-/// callers do not allocate.
+///
+/// The address is `0x02` followed by the first 15 bytes of
+/// `SHA-256(b"rayfish-mesh-v1:" ++ <base64 of the OpenSSH public key blob>)`.
+/// The 120-bit space makes collisions practically impossible, and the `0x02`
+/// prefix puts every address in `200::/7`.
+///
+/// The hash input is the key's *OpenSSH* form rather than its raw bytes because
+/// a NixOS configuration has to compute peer addresses at evaluation time, and
+/// Nix has only `builtins.hashString "sha256"` — no base64 decode, no blake3.
+/// The base64 field of the public key line is exactly the string hashed, so
+/// this expression derives the same address:
+///
+/// ```nix
+/// let
+///   base64 = (builtins.elemAt (builtins.split " " keyLine) 2);
+///   digest = builtins.hashString "sha256" ("rayfish-mesh-v1:" + base64);
+///   address = "02" + (builtins.substring 0 30 digest);
+/// in address
+/// ```
+///
+/// Everything is a stack array, so the per-packet callers do not allocate.
 pub fn derive_ipv6(identity: &EndpointId) -> Ipv6Addr {
-    let mut hex = [0u8; 64];
-    hex::encode_to_slice(identity.as_bytes(), &mut hex)
-        .expect("a 32-byte key always encodes to exactly 64 hex digits");
-    let hash = blake3::hash(&hex);
-    let bytes = hash.as_bytes();
-    let octets: [u8; 16] = [
-        0x02, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14],
-    ];
+    let base64 = crate::ssh_key::public_key_base64(identity);
+    let digest = Sha256::new()
+        .chain_update(b"rayfish-mesh-v1:")
+        .chain_update(base64)
+        .finalize();
+    let mut octets = [0u8; 16];
+    octets[0] = 0x02;
+    octets[1..].copy_from_slice(&digest[..15]);
     Ipv6Addr::from(octets)
 }
 
@@ -750,16 +767,26 @@ mod tests {
     /// never change across releases, whatever the derivation's implementation.
     #[test]
     fn derive_ipv6_is_pinned() {
-        let pinned: [(u8, &str); 2] = [
-            (1, "2c0:fecd:7844:6700:a562:1a3b:80ef:2ca3"),
-            (200, "242:9e7a:ab35:a7ff:974b:a076:2d2c:b5b6"),
+        // Computed independently with `ssh-keygen` and
+        // `builtins.hashString "sha256"` in Nix: the key hex and the address
+        // both come out of the OpenSSH public key line, so this pins the
+        // derivation a NixOS configuration has to agree with.
+        let pinned: [(&str, &str, &str); 2] = [
+            (
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C vec1",
+                "b9b0eb7123336b5a3d5f87adb4b10d9456785d8ad67b1245db4d59843b19fe82",
+                "2d4:5111:8b9b:5e30:3557:2cd0:7825:67b",
+            ),
+            (
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEsv+J9Sz0JY7rPvOSJsepnSW8eT147To1llBu95lha4 vec2",
+                "4b2ff89f52cf4258eeb3ef39226c7a99d25bc793d78ed3a3596506ef799616b8",
+                "227:bcb7:9657:d7d6:8c0c:4550:8d9:74e3",
+            ),
         ];
-        for (seed, expected) in pinned {
-            assert_eq!(
-                derive_ipv6(&test_id(seed)).to_string(),
-                expected,
-                "seed {seed}"
-            );
+        for (line, key_hex, expected) in pinned {
+            let id = crate::ssh_key::parse_public_key(line).expect("the test vector parses");
+            assert_eq!(hex::encode(id.as_bytes()), key_hex, "{line}");
+            assert_eq!(derive_ipv6(&id).to_string(), expected, "{line}");
         }
     }
 

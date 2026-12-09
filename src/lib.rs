@@ -112,6 +112,7 @@ pub mod reject;
 #[cfg(target_os = "linux")]
 pub mod rlimit;
 pub mod shutdown;
+pub mod ssh_key;
 pub mod stats;
 #[cfg(target_os = "linux")]
 pub(crate) mod sysctl;

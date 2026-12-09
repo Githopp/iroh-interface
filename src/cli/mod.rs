@@ -18,6 +18,7 @@
 
 use crate::ipc::{self, IpcMessage};
 
+mod addr;
 mod alias;
 mod args;
 mod block;
@@ -36,6 +37,7 @@ mod startup;
 mod status;
 mod v4_bridge;
 
+pub(crate) use addr::*;
 pub(crate) use alias::*;
 pub(crate) use args::*;
 pub(crate) use block::*;

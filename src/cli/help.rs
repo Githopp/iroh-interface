@@ -67,7 +67,7 @@ const ROOT: Groups = &[
     ("Policy", &["firewall", "exit-node", "v4-bridge"]),
     ("Service", &["up", "down", "set-operator"]),
     ("Diagnostics", &["ping", "netcheck", "mdns"]),
-    ("Setup", &["config", "completions", "version"]),
+    ("Setup", &["config", "addr", "completions", "version"]),
 ];
 
 /// `ray firewall`, the one page with enough actions to need headings: rules to

@@ -143,7 +143,8 @@ fn json_requested(command: &Command) -> bool {
         | Command::Identityof { json, .. }
         | Command::Alias { json, .. }
         | Command::Group { json, .. }
-        | Command::Config { json, .. } => *json,
+        | Command::Config { json, .. }
+        | Command::Addr { json, .. } => *json,
         _ => false,
     }
 }
@@ -303,6 +304,7 @@ async fn run() -> Result<()> {
         } => cmd_pair(action, ticket).await,
         Command::Unpair { device } => ipc_unpair(&device).await,
         Command::Open { uri } => cmd_open(&uri).await,
+        Command::Addr { key, json: _ } => cmd_addr(&key),
         Command::Version => {
             println!("ray {FULL_VERSION}");
             Ok(())
