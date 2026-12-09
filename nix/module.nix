@@ -2,9 +2,10 @@
 #
 # The module writes one file — `services.rayfish.configFile` — and runs
 # `ray daemon --config <file>` on it. That file is the daemon's whole
-# configuration: the node identity, the mesh name, the peer list and the node
-# settings. Everything around it is NixOS configuration: the firewall rules, the
-# systemd unit, the TUN module, and Magic DNS over systemd-resolved.
+# configuration: the node identity, the mesh name, the peer list with each
+# peer's exit-node flag, the exit selection and the node settings. Everything
+# around it is NixOS configuration: the firewall rules, the systemd unit, the
+# TUN module, and Magic DNS over systemd-resolved.
 #
 # The peer list is written once and copied to every node. A static mesh has no
 # coordinator, so each node's roster is that same list and each node appears in
@@ -74,6 +75,15 @@ let
   // {
     inherit (cfg) interface;
   };
+
+  # `exitNode.use`, when set, has to name a peer that offers an exit node. The
+  # daemon refuses the file otherwise, and a NixOS configuration should fail at
+  # build time rather than at the next daemon start.
+  exitUseValid =
+    cfg.exitNode.use == null
+    || (
+      builtins.hasAttr cfg.exitNode.use cfg.mesh.peers && cfg.mesh.peers.${cfg.exitNode.use}.exitNode
+    );
 in
 {
   options.services.rayfish = {
@@ -151,6 +161,32 @@ in
                 '';
               };
 
+              exitNode = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = ''
+                  This peer offers internet access to the mesh.
+
+                  Every node carries the same list, so the flag reads two ways.
+                  On the named peer itself it is what turns that machine into a
+                  gateway: the daemon enables forwarding and a NAT masquerade
+                  (the nftables table `rayfish_exit`, and the forwarding
+                  sysctls), and lets every peer in the file use it. On the other
+                  nodes the same flag is what makes the peer *selectable* — by
+                  `exitNode.use` here, or by `ray exit-node use <mesh> <peer>`
+                  at runtime.
+
+                  Setting it asserts that the gateway has both an IPv4 and an
+                  IPv6 uplink. The offer this flag publishes is dual-stack, and
+                  nothing on a static mesh ever probes the gateway's uplinks to
+                  find out otherwise, so a gateway with one family leaves its
+                  clients unable to reach the other.
+
+                  A gateway is not a way onto its own LAN: the daemon refuses to
+                  forward to private, documentation and on-link destinations.
+                '';
+              };
+
               address = lib.mkOption {
                 type = lib.types.str;
                 readOnly = true;
@@ -197,6 +233,35 @@ in
         The attribute name becomes a DNS label (`<peer>.<mesh>.ray`), so it has
         to be a hostname-style label, and a node's name is how the rest of the
         mesh addresses it and the name a firewall rule suggests.
+
+        A peer's `exitNode` says whether it offers internet access: it is what
+        makes that node a gateway and what lets `services.rayfish.exitNode.use`
+        name it.
+      '';
+    };
+
+    exitNode.use = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "alpha";
+      description = ''
+        The peer this machine's internet traffic leaves through: every
+        non-mesh packet goes into the mesh interface and comes out of that
+        peer's uplink. `null` — the default — is direct egress.
+
+        The peer has to carry `mesh.peers.<name>.exitNode = true`, since a
+        static mesh has no coordinator to record an offer and nothing probes the
+        gateway to check one. It cannot be this node.
+
+        LAN traffic stays local: the daemon routes the internet through the
+        peer, not every destination, so a printer, a NAS or another host on the
+        same LAN is still reached directly.
+
+        This is the choice the daemon starts with. It can be changed at runtime
+        with `ray exit-node use <mesh> <peer>` to switch the gateway, or
+        `ray exit-node none <mesh>` for direct internet again, each followed by
+        `ray up`. The file wins on the next start: the configured peer comes
+        back.
       '';
     };
 
@@ -314,18 +379,31 @@ in
     configFile = lib.mkOption {
       type = lib.types.path;
       readOnly = true;
-      default = (pkgs.formats.toml { }).generate "rayfish.toml" {
-        identity_file = cfg.identityFile;
-        mesh = {
-          inherit (cfg.mesh) name;
-          peers = lib.mapAttrsToList (name: peer: {
-            inherit name;
-            inherit (peer) key;
-          }) cfg.mesh.peers;
-        };
-        settings = daemonSettings;
-      };
-      defaultText = lib.literalMD "the mesh file generated from `identityFile`, `mesh` and `settings`";
+      default = (pkgs.formats.toml { }).generate "rayfish.toml" (
+        {
+          identity_file = cfg.identityFile;
+          mesh = {
+            inherit (cfg.mesh) name;
+            # `exit_node` only where it is true: the daemon reads an absent key
+            # as false, and the file stays the signal a human reads.
+            peers = lib.mapAttrsToList (
+              name: peer:
+              {
+                inherit name;
+                inherit (peer) key;
+              }
+              // lib.optionalAttrs peer.exitNode { exit_node = true; }
+            ) cfg.mesh.peers;
+          };
+          settings = daemonSettings;
+        }
+        # The `[exit]` table only when a peer is selected: a file with no `use`
+        # is direct egress, which is also what an absent section means.
+        // lib.optionalAttrs (cfg.exitNode.use != null) {
+          exit.use = cfg.exitNode.use;
+        }
+      );
+      defaultText = lib.literalMD "the mesh file generated from `identityFile`, `mesh`, `exitNode` and `settings`";
       description = ''
         The declarative mesh file the daemon is started with
         (`ray daemon --config`), generated from the options above.
@@ -351,6 +429,10 @@ in
       {
         assertion = !(cfg.settings ? interface) || cfg.settings.interface == cfg.interface;
         message = "services.rayfish.settings.interface is \"${cfg.settings.interface}\", but the mesh interface is \"${cfg.interface}\" (services.rayfish.interface), and the firewall rules are written against the option. Set services.rayfish.interface instead of the setting, or make the two agree.";
+      }
+      {
+        assertion = exitUseValid;
+        message = "services.rayfish.exitNode.use = \"${toString cfg.exitNode.use}\" names no peer in services.rayfish.mesh.peers with exitNode = true. Set exitNode = true on that peer's entry — on the gateway itself that flag is what turns it into an exit node — or name a peer that already carries it.";
       }
       {
         # The daemon needs a private key to be a node at all, and the default
@@ -405,6 +487,15 @@ in
       # Or everything on the mesh interface, when the mesh is trusted as a
       # whole.
       trustedInterfaces = lib.mkIf cfg.firewall.trusted [ cfg.interface ];
+
+      # A reply from the internet to a connection this machine made through an
+      # exit peer arrives on the mesh interface, while the main routing table
+      # would send it back out through the physical uplink. Strict reverse-path
+      # filtering compares the two and drops the reply, so every flow through
+      # the exit peer would stall after its first packet. `loose` asks only
+      # that the source be routable at all — it is, it is the peer — and leaves
+      # strict filtering to a host that does not route through an exit node.
+      checkReversePath = lib.mkIf (cfg.exitNode.use != null) (lib.mkDefault "loose");
     };
 
     systemd.services.rayfish = {

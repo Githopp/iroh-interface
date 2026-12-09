@@ -35,6 +35,12 @@
 #                                from it through `ray-cache`, and the cache
 #                                stays up (as a 404) when the serving peer goes
 #                                away.
+#   checks.x86_64-linux.vm-exit  three NixOS VMs on two VLANs: a gateway that
+#                                offers itself as an exit node, a client that
+#                                routes its internet traffic through it, and an
+#                                internet host behind a router that reports who
+#                                it sees. Also drives the runtime switch, away
+#                                from the exit node and back.
 #
 # Supports x86_64-linux and aarch64-linux only; the VM test is wired for
 # x86_64-linux, the one system its driver is sure to run on here.
@@ -186,6 +192,15 @@
           # serving its store to the mesh with harmonia and the other
           # substituting a path from it through the router.
           vm-cache = import ./nix/tests/cache.nix {
+            inherit pkgs lib meshLib;
+            rayfishModule = nixosModule;
+          };
+
+          # `vm-exit`: the same module with an exit node. Three VMs on two
+          # VLANs — a gateway on both, a client that routes its internet traffic
+          # through it, and an internet host behind a router that answers with
+          # the address it saw — plus the runtime switch away and back.
+          vm-exit = import ./nix/tests/exit.nix {
             inherit pkgs lib meshLib;
             rayfishModule = nixosModule;
           };
