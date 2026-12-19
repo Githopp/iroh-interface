@@ -1,3 +1,3 @@
 ### Changed
 
-- `ray update`, `ray auto-update` and `ray install --auto-update` were removed; update rayfish through Nix.
+- `irohif update`, `irohif auto-update` and `irohif install --auto-update` were removed; update iroh-interface through Nix.

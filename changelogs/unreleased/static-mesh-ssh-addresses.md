@@ -4,4 +4,4 @@
 
 ### Added
 
-- `ray addr` shows the node id and mesh address for an SSH ed25519 public key.
+- `irohif addr` shows the node id and mesh address for an SSH ed25519 public key.

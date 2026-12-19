@@ -1,6 +1,6 @@
-# Rayfish
+# iroh-interface
 
-Rayfish is a peer-to-peer mesh VPN built on [iroh](https://iroh.computer): peers
+iroh-interface is a peer-to-peer mesh VPN built on [iroh](https://iroh.computer): peers
 are addressed by cryptographic identity rather than by IP address, and the
 overlay is IPv6-only. On this branch the mesh is fully declarative — one TOML
 file, generated from NixOS options, names the mesh, every peer and every node
@@ -13,7 +13,7 @@ other nodes list its SSH ed25519 host key.
 - Linux and NixOS only. The Android, iOS, macOS and Windows apps, installers and
   release builds were removed.
 - A fork of rayfish 0.5.21 reduced to a static mesh. The original dynamic
-  membership — `ray create`, `ray join`, invites, live approval, kick — still
+  membership — `irohif create`, `irohif join`, invites, live approval, kick — still
   exists in the binary, but a static mesh never uses it: the peer list in the
   file *is* the roster.
 - Also gone: file transfer, the GUI, remote machine management, mesh SSH,
@@ -32,10 +32,10 @@ come from the same configuration, and nothing has to be built to compute them.
         ▼
 node id  =  iroh endpoint id (ed25519 public key)
         │
-        │  SHA-256("rayfish-mesh-v1:" ++ base64 blob), 0x02 prefix, first 15 bytes
+        │  SHA-256("irohif-mesh-v1:" ++ base64 blob), 0x02 prefix, first 15 bytes
         ▼
 mesh address  0x02xx:…   inside 200::/7
-        │     ray addr <key> and lib.meshAddress derive the same address
+        │     irohif addr <key> and lib.meshAddress derive the same address
         │
         │  discovery: mDNS on the LAN, pkarr over DNS and iroh relays otherwise,
         │             fixed UDP port 41383 when it is free
@@ -43,10 +43,10 @@ mesh address  0x02xx:…   inside 200::/7
 authenticated QUIC connection   only keys in the peer list are accepted
         │
         ▼
-TUN interface rayfish0          200::/7, IPv6 only, no address on the wire
+TUN interface iroh0             200::/7, IPv6 only, no address on the wire
         │
         ▼
-Magic DNS  <peer>.<mesh>.ray    registered with systemd-resolved
+Magic DNS  <peer>.<mesh>.iroh   registered with systemd-resolved
 ```
 
 **Identity.** A node is an OpenSSH `ssh-ed25519` key. The private half is read by
@@ -55,7 +55,7 @@ list, and its ed25519 bytes are the node's iroh endpoint id. Nothing else
 identifies a node: no name, no IP, no account.
 
 **Address.** A mesh address is `0x02` followed by the first 15 bytes of
-`SHA-256("rayfish-mesh-v1:" + <base64 field of the public key line>)`, which puts
+`SHA-256("irohif-mesh-v1:" + <base64 field of the public key line>)`, which puts
 every address inside `200::/7`. It is never carried on the wire — every node
 computes every other node's address from its key — so the same derivation exists
 twice: in Rust (`derive_ipv6`) and in pure Nix (`lib.meshAddress`,
@@ -68,13 +68,13 @@ UDP port 41383 and falls back to an ephemeral one when it is taken, so
 connection is preferred; a relay is the fallback.
 
 **Connection.** The mesh is one authenticated QUIC connection per peer, negotiated
-on `rayfish/mesh/8`. A peer whose key is not in the list is refused at the
+on `irohif/mesh/1`. A peer whose key is not in the list is refused at the
 handshake, however it found the node: there is no coordinator that could admit
 anyone, and `nix/tests/mesh.nix` asserts exactly that with a third VM.
 
-**Data plane.** The daemon creates `rayfish0`, assigns it this node's derived
+**Data plane.** The daemon creates `iroh0`, assigns it this node's derived
 address and routes the mesh addresses over it. Magic DNS puts each peer at
-`<peer>.<mesh>.ray`, which the daemon registers with systemd-resolved.
+`<peer>.<mesh>.iroh`, which the daemon registers with systemd-resolved.
 
 ## Quick start on NixOS
 
@@ -85,13 +85,13 @@ Add the flake as an input:
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # A checkout of this branch, or the URL of your fork of it.
-    rayfish.url = "path:/etc/nixos/rayfish";
+    iroh-interface.url = "path:/etc/nixos/iroh-interface";
   };
 
-  outputs = { self, nixpkgs, rayfish, ... }: {
+  outputs = { self, nixpkgs, iroh-interface, ... }: {
     nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
       modules = [
-        rayfish.nixosModules.default
+        iroh-interface.nixosModules.default
         ./configuration.nix
       ];
     };
@@ -105,7 +105,7 @@ Then declare the mesh. This is a complete configuration for a two-node mesh name
 ```nix
 { ... }:
 {
-  services.rayfish = {
+  services.irohif = {
     enable = true;
     mesh = {
       name = "home";
@@ -122,12 +122,12 @@ Then declare the mesh. This is a complete configuration for a two-node mesh name
 Rebuild both machines, then check the mesh:
 
 ```bash
-ray status                 # who is connected, over which path
-ping beta.home.ray
+irohif status              # who is connected, over which path
+ping beta.home.iroh
 ```
 
-The daemon brings the interface and Magic DNS up at startup; `ray up` is only
-needed after a runtime change such as `ray exit-node use`.
+The daemon brings the interface and Magic DNS up at startup; `irohif up` is only
+needed after a runtime change such as `irohif exit-node use`.
 
 Each node needs its own key in its own peer list, under the name the other nodes
 use for it — the daemon takes its name from the entry whose key is its identity
@@ -141,16 +141,16 @@ Reading the two things a peer entry needs:
 cat /etc/ssh/ssh_host_ed25519_key.pub
 
 # The mesh address derived from a key (never contacts the daemon).
-ray addr /etc/ssh/ssh_host_ed25519_key.pub
+irohif addr /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-`ray addr` prints the key, the endpoint id and the address. In a flake that has
-rayfish as an input, the address in a peer list is the same computation, read
+`irohif addr` prints the key, the endpoint id and the address. In a flake that has
+iroh-interface as an input, the address in a peer list is the same computation, read
 from the configuration that declares the peer:
 
 ```bash
 # The address derived for `beta` from its key, with no daemon involved.
-nix eval --raw .#nixosConfigurations.<host>.config.services.rayfish.mesh.peers.beta.address
+nix eval --raw .#nixosConfigurations.<host>.config.services.irohif.mesh.peers.beta.address
 ```
 
 `mesh.peers.<name>.address` and `mesh.peers.<name>.addressFull` are already that
@@ -175,7 +175,7 @@ let
   };
 in
 {
-  services.rayfish = {
+  services.irohif = {
     enable = true;
 
     # The OpenSSH ed25519 *private* key this node is identified by. Default:
@@ -185,10 +185,10 @@ in
 
     # The build the unit runs. Default: this flake's package; with
     # tor.transport.enable the module rebuilds it with `withTor = true`.
-    # package = pkgs.rayfish-tor;
+    # package = pkgs.irohif-tor;
 
     mesh = {
-      # A hostname-style label: it is the DNS label in <peer>.<mesh>.ray and the
+      # A hostname-style label: it is the DNS label in <peer>.<mesh>.iroh and the
       # only input to the mesh's network id. The same on every node.
       name = "home";
 
@@ -224,7 +224,7 @@ in
 
     # The TUN device. It is also the interface the firewall rules below are
     # written against, so the two cannot drift apart.
-    interface = "rayfish0";
+    interface = "iroh0";
 
     # Open iroh's UDP port 41383 in networking.firewall, on all interfaces.
     openFirewall = true;
@@ -239,7 +239,7 @@ in
       trusted = false;
     };
 
-    # Node settings, by the name `ray config` gives them. Values are strings.
+    # Node settings, by the name `irohif config` gives them. Values are strings.
     # `interface`, `firewall.enabled` (off) and `on-demand` (off) are set by the
     # module unless overridden here; every other key it omits is a default.
     settings = {
@@ -266,17 +266,17 @@ in
     };
   };
 
-  services.ray-cache = {
+  services.irohif-cache = {
     enable = true;
-    # Default: the daemon's package. Also provides the `ray` CLI.
-    package = config.services.rayfish.package;
+    # Default: the daemon's package. Also provides the `irohif` CLI.
+    package = config.services.irohif.package;
     # The loopback substituter Nix is pointed at. Nothing outside this machine
     # connects to it, so the port is not opened anywhere.
     port = 5005;
     # Advertised as /nix-cache-info Priority. Lower is preferred; 30 puts the
     # mesh ahead of cache.nixos.org's 40.
     priority = 30;
-    # Peers to ask, by `ray status` name. Empty: every peer the daemon reports
+    # Peers to ask, by `irohif status` name. Empty: every peer the daemon reports
     # as connected.
     peers = [ "alpha" "beta" "gateway" ];
     # Budget for one narinfo lookup per peer, in milliseconds.
@@ -304,8 +304,8 @@ in
 }
 ```
 
-`services.rayfish.configFile` is read-only and is the TOML file the daemon is
-started with; `services.rayfish.mesh.peers.<name>.address` and `.addressFull` are
+`services.irohif.configFile` is read-only and is the TOML file the daemon is
+started with; `services.irohif.mesh.peers.<name>.address` and `.addressFull` are
 read-only too, derived from each peer's key at evaluation time.
 
 ## Features
@@ -313,7 +313,7 @@ read-only too, derived from each peer's key at evaluation time.
 ### Firewall
 
 The NixOS firewall is the guard on the mesh interface:
-`services.rayfish.firewall.allowedTCPPorts` and `.allowedUDPPorts` become
+`services.irohif.firewall.allowedTCPPorts` and `.allowedUDPPorts` become
 `networking.firewall.interfaces.<interface>` and `.trusted` becomes
 `networking.firewall.trustedInterfaces`, so a port published to the mesh stays
 closed on the LAN and on the internet. `openFirewall` is separate: it opens UDP
@@ -323,30 +323,30 @@ a relay.
 The daemon has its own userspace firewall too, and the module switches it off
 (`settings."firewall.enabled" = "off"`) because the per-interface rules already
 cover the interface. Setting it back to `"on"` adds rule-by-rule filtering with
-`ray firewall`, `firewall.default-in`, `firewall.default-out` and
+`irohif firewall`, `firewall.default-in`, `firewall.default-out` and
 `firewall.reject`.
 
 **Important:** these per-interface rules are part of `networking.firewall`. With
-`networking.firewall.enable = false` they do nothing, and rayfish's own firewall
+`networking.firewall.enable = false` they do nothing, and irohif's own firewall
 is off as well, so the mesh is unfiltered. The module warns when any of these
 options is set in that configuration.
 
 **Mullvad.** Mullvad's firewall drops every packet that does not go through its
 tunnel, and its local network sharing allows private ranges only, so the mesh
-(`200::/7`) and its `.ray` names are unreachable while Mullvad is connected.
-`services.rayfish.mullvad.enable` marks everything entering or leaving the mesh
+(`200::/7`) and its `.iroh` names are unreachable while Mullvad is connected.
+`services.irohif.mullvad.enable` marks everything entering or leaving the mesh
 interface with the conntrack mark `0x00000f41` that Mullvad's split tunnelling
 lets past, in an nftables table of its own (it turns on `networking.nftables`).
-Traffic routed through a rayfish exit node is marked along with the rest, so it
+Traffic routed through an irohif exit node is marked along with the rest, so it
 bypasses Mullvad too — which is what makes an exit node usable with Mullvad
 connected. The module warns when `services.mullvad-vpn.enable` is set without it.
 
 ### Magic DNS
 
-Every peer answers at `<peer>.<mesh>.ray`: the name is the peer list's attribute
+Every peer answers at `<peer>.<mesh>.iroh`: the name is the peer list's attribute
 name plus the mesh name. The daemon registers the names with systemd-resolved
 over D-Bus each time the mesh comes up, which is why the module enables
-`services.resolved`. `dns` (or `ray dns on|partial|off`) selects how much of the
+`services.resolved`. `dns` (or `irohif dns on|partial|off`) selects how much of the
 resolver is taken over, and `dns-upstreams` names the forwarders used for names
 outside the mesh.
 
@@ -357,7 +357,7 @@ and `exitNode.use` (or `[exit] use` in the TOML) selects it for this node. What
 the gateway actually does:
 
 - Enables IP forwarding and installs a NAT masquerade (the nftables table
-  `rayfish_exit`), so replies come back through the mesh.
+  `irohif_exit`), so replies come back through the mesh.
 - Refuses private, documentation, on-link and overlay destinations: an exit node
   is a way to the internet, not onto its own LAN.
 - Gives each client an IPv4 address from the lease pool `10.65.0.0/16`, keyed by
@@ -374,9 +374,9 @@ where the traffic exits.
 Selection at runtime, for a node whose daemon is already up:
 
 ```bash
-ray exit-node use home gateway     # switch the gateway
-ray exit-node none home            # direct internet again
-ray up                             # apply it to the data plane
+irohif exit-node use home gateway  # switch the gateway
+irohif exit-node none home         # direct internet again
+irohif up                          # apply it to the data plane
 ```
 
 The file wins on the next start: the daemon reads it once, and the configured
@@ -389,7 +389,7 @@ Two independent halves, both driven by the module.
 **Tor egress through an exit node.** The gateway's peer entry says
 `exit_tor = true` and the gateway itself sets `tor.exitEgress.enable`; clients
 select it with `exitNode.tor`, `[exit] tor = true`, or
-`ray exit-node use home gateway --tor`. The gateway DNATs a Tor client's IPv4 TCP
+`irohif exit-node use home gateway --tor`. The gateway DNATs a Tor client's IPv4 TCP
 to its TransPort on `127.0.0.1:9040` and its DNS to its DNSPort on
 `127.0.0.1:9053`, and rejects everything else — IPv6 included. Tor carries
 neither UDP nor ICMP, so what Tor cannot carry is refused rather than leaking
@@ -401,7 +401,7 @@ onion services derived from the peers' keys, dialled through the local Tor daemo
 needs no reachable address at all and works behind any NAT, at the cost of
 latency; a direct path is still preferred when one is available. The transport is
 cfg-gated behind the `tor` Cargo feature, so the module rebuilds the package with
-`withTor = true` — the same build the flake exports as `packages.rayfish-tor`.
+`withTor = true` — the same build the flake exports as `packages.irohif-tor`.
 
 ### IPv4 bridge
 
@@ -410,14 +410,14 @@ socket that the kernel will never hand an IPv6 packet to. The daemon bridges it:
 it binds each qualifying port on the node's own mesh address and splices accepted
 connections to the host's non-loopback IPv4 address, so a wildcard listener
 becomes reachable over the mesh without the service seeing a loopback client. It
-is on by default (`ray config set v4-bridge off` disables it) and `ray v4-bridge`
+is on by default (`irohif config set v4-bridge off` disables it) and `irohif v4-bridge`
 shows the source address a bridged service sees and the ports currently bridged.
 
-### Binary cache: ray-cache
+### Binary cache: irohif-cache
 
 A mesh of NixOS machines is a set of binary caches, and Nix treats a substituter
 it cannot reach as a build error — so pointing Nix at the peers directly breaks
-every build while any one of them is offline. `ray-cache` is one substituter that
+every build while any one of them is offline. `irohif-cache` is one substituter that
 is always up, in front of the peers that are:
 
 - It listens on `127.0.0.1:5005` and answers `/nix-cache-info` itself, with the
@@ -449,20 +449,20 @@ differently), and neither is implemented yet.
 The daemon takes one file:
 
 ```bash
-sudo ray daemon --config /etc/rayfish/mesh.toml
+sudo irohif daemon --config /etc/irohif/mesh.toml
 ```
 
 It must run as root — it opens `/dev/net/tun`, writes nftables rules, programs
-routes and registers DNS names. `contrib/rayfish.service` is a reference systemd
+routes and registers DNS names. `contrib/irohif.service` is a reference systemd
 unit; the NixOS module's own unit is the supported path there. The file is read
 once, at startup, and is never written to.
 
 ```toml
-# /etc/rayfish/mesh.toml — the whole configuration. Unknown keys are an error.
+# /etc/irohif/mesh.toml — the whole configuration. Unknown keys are an error.
 identity_file = "/etc/ssh/ssh_host_ed25519_key"
 
 [mesh]
-# A hostname-style label: the DNS label in <peer>.<mesh>.ray, and the only
+# A hostname-style label: the DNS label in <peer>.<mesh>.iroh, and the only
 # input to the mesh's network id. The same on every node.
 name = "home"
 
@@ -484,16 +484,16 @@ use = "gateway"    # where this node's internet traffic leaves; absent = direct
 tor = false        # through that peer's Tor client instead of its uplink
 
 [settings]
-# Node settings by `ray config` name. Everything omitted here is reset to its
+# Node settings by `irohif config` name. Everything omitted here is reset to its
 # default when the daemon starts, so this is configuration, not state.
-interface = "rayfish0"
+interface = "iroh0"
 "firewall.enabled" = "off"   # the host's own firewall guards the interface
-"on-demand" = "off"          # keep a connection to every peer, so `ray status`
+"on-demand" = "off"          # keep a connection to every peer, so `irohif status`
                              # can say who is online
 mdns = "on"
 ```
 
-The setting names are exactly the ones `ray config get` prints:
+The setting names are exactly the ones `irohif config get` prints:
 `mdns`, `relay`, `discovery-dns`, `dns`, `quic-engine`, `mesh-offload`,
 `tcp-congestion`, `quic-window-mib`, `dns-upstreams`, `on-demand`, `v4-bridge`,
 `interface`, `file-auto-accept-peers`, `inbound`, `blocked`, `download-dir`,
@@ -505,23 +505,23 @@ of being ignored.
 
 | Command | What it does |
 |---|---|
-| `ray status` | Networks, their peers, and whether each peer is up and over which path (`--json` for scripts). |
-| `ray addr [key]` | The node id and mesh address for an SSH ed25519 key, a `.pub` file, or this host's host key by default. |
-| `ray up` / `ray down` | Bring the TUN and Magic DNS up, or take the data plane down while staying connected to peers. |
-| `ray exit-node use <mesh> <peer> [--tor]` / `ray exit-node none [<mesh>]` | Select or clear the gateway; `ray up` applies it. |
-| `ray exit-node status` | This node's offer and selection, plus the peers advertising one. |
-| `ray ping <peer>` | Live echo probes: round-trip latency, packet loss, and whether the path is direct or relayed. |
-| `ray netcheck` | Bound UDP port, home relay and latency, public addresses, IPv4/IPv6/UDP reachability. |
-| `ray mdns on\|off\|scan` | Toggle LAN discovery, or list the rayfish nodes seen on this LAN. |
-| `ray v4-bridge` | The IPv4 bridge's source address and the ports it is currently bridging. |
-| `ray config get\|set\|unset` | Read, change or reset a node setting; `get` with no key lists every name. |
-| `ray version` | The crate version and the git short SHA the binary was built from. |
+| `irohif status` | Networks, their peers, and whether each peer is up and over which path (`--json` for scripts). |
+| `irohif addr [key]` | The node id and mesh address for an SSH ed25519 key, a `.pub` file, or this host's host key by default. |
+| `irohif up` / `irohif down` | Bring the TUN and Magic DNS up, or take the data plane down while staying connected to peers. |
+| `irohif exit-node use <mesh> <peer> [--tor]` / `irohif exit-node none [<mesh>]` | Select or clear the gateway; `irohif up` applies it. |
+| `irohif exit-node status` | This node's offer and selection, plus the peers advertising one. |
+| `irohif ping <peer>` | Live echo probes: round-trip latency, packet loss, and whether the path is direct or relayed. |
+| `irohif netcheck` | Bound UDP port, home relay and latency, public addresses, IPv4/IPv6/UDP reachability. |
+| `irohif mdns on\|off\|scan` | Toggle LAN discovery, or list the irohif nodes seen on this LAN. |
+| `irohif v4-bridge` | The IPv4 bridge's source address and the ports it is currently bridging. |
+| `irohif config get\|set\|unset` | Read, change or reset a node setting; `get` with no key lists every name. |
+| `irohif version` | The crate version and the git short SHA the binary was built from. |
 
 The remaining commands — `create`, `join`, `leave`, `invite`, `invitations`,
 `kick`, `admin`, `connect`, `pair` — belong to the original dynamic membership
 and are not used by a static mesh. A node's membership is its line in the peer
 list, and nothing in a running mesh can change it. They are hidden from
-`ray --help` and from tab completion, but they are still present and still run.
+`irohif --help` and from tab completion, but they are still present and still run.
 
 ## Limitations
 
@@ -535,7 +535,7 @@ list, and nothing in a running mesh can change it. They are hidden from
   single-stack gateway leaves its clients unable to reach the other family.
 - **Tor egress is IPv4-only.** IPv4 TCP and DNS go through the Tor client;
   everything else, every IPv6 packet included, is refused.
-- **Every node must run the same release.** The mesh protocol is version 8 and
+- **Every node must run the same release.** The mesh protocol is version 1 and
   older versions are no longer spoken: an older peer fails the ALPN handshake
   rather than half-decoding frames.
 - **The firewall rules need the NixOS firewall.** With
@@ -561,12 +561,12 @@ tests, which are x86_64-linux only:
 
 | Check | What it proves |
 |---|---|
-| `nix build .#checks.x86_64-linux.vm-mesh` | Three VMs: two peers reach each other over the mesh by address and by `beta.home.ray`, a port opened on the mesh interface is closed on the LAN, and a third VM with the same mesh name but no listing in the others' peer lists gets in nowhere. |
-| `nix build .#checks.x86_64-linux.vm-cache` | Two VMs: one serves its store with harmonia, the other substitutes a path from it through `ray-cache`, and when the serving peer leaves the mesh the substituter stays up and answers 404. |
+| `nix build .#checks.x86_64-linux.vm-mesh` | Three VMs: two peers reach each other over the mesh by address and by `beta.home.iroh`, a port opened on the mesh interface is closed on the LAN, and a third VM with the same mesh name but no listing in the others' peer lists gets in nowhere. |
+| `nix build .#checks.x86_64-linux.vm-cache` | Two VMs: one serves its store with harmonia, the other substitutes a path from it through `irohif-cache`, and when the serving peer leaves the mesh the substituter stays up and answers 404. |
 | `nix build .#checks.x86_64-linux.vm-exit` | Three VMs on two VLANs: a client's internet traffic leaves through the gateway's uplink (the far end reports the gateway's address), the runtime switch away and back works, and Tor egress reaches a fake TransPort on the gateway. |
 
 ## License
 
 MPL-2.0. See [LICENSE](LICENSE).
 
-Rayfish is a fork of [github.com/rayfish/rayfish](https://github.com/rayfish/rayfish).
+iroh-interface is a fork of [github.com/rayfish/rayfish](https://github.com/rayfish/rayfish).

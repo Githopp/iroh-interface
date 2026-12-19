@@ -1,3 +1,3 @@
 ### Changed
 
-- rayfish now supports Linux only. The Android, macOS, iOS and Windows apps, installers and release builds were removed.
+- iroh-interface now supports Linux only. The Android, macOS, iOS and Windows apps, installers and release builds were removed.

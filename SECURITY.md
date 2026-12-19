@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Rayfish is pre-1.0. Security fixes are applied to the latest released version
+iroh-interface is pre-1.0. Security fixes are applied to the latest released version
 and `master`. Please upgrade to the latest release before reporting an issue.
 
 | Version | Supported |
@@ -44,5 +44,5 @@ A few load-bearing properties, so reports can be scoped accurately:
   root or the configured operator.
 - **Secrets at rest.** Invite ledgers are written `0600`; invite secrets are
   stored only as blake3 hashes; identity backups are encrypted (argon2 +
-  chacha20poly1305). `ray report` bundles a *sanitized* status with no secret
+  chacha20poly1305). `irohif report` bundles a *sanitized* status with no secret
   keys.

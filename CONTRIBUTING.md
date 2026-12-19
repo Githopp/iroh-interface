@@ -1,6 +1,6 @@
-# Contributing to Rayfish
+# Contributing to iroh-interface
 
-Thanks for your interest in improving Rayfish! This guide covers the development
+Thanks for your interest in improving iroh-interface! This guide covers the development
 workflow.
 
 ## Prerequisites
@@ -14,7 +14,7 @@ workflow.
 Use `cargo -q` for a quieter output.
 
 ```bash
-cargo -q build                 # debug build of the `ray` binary
+cargo -q build                 # debug build of the `irohif` binary
 cargo -q build --features tor   # optional Tor transport
 cargo -q build --features otel  # optional OTLP span export
 cargo -q check
@@ -40,18 +40,18 @@ enable alternate runners for artifact builds:
 ## Running the daemon locally
 
 The always-root daemon does the privileged work; the CLI is unprivileged and
-talks to it over a Unix socket (`/var/run/rayfish/rayfish.sock`). Authority comes
+talks to it over a Unix socket (`/var/run/irohif/irohif.sock`). Authority comes
 from a per-request `SO_PEERCRED` UID check, not socket permissions.
 
 ```bash
-sudo ray up            # first run installs + starts the system service, then activates
-ray status             # unprivileged: read-only commands are open to any local user
-ray create --hostname dev
+sudo irohif up         # first run installs + starts the system service, then activates
+irohif status          # unprivileged: read-only commands are open to any local user
+irohif create --hostname dev
 ```
 
-`ray up`/`ray install` auto-grant operator access to `$SUDO_USER`, so subsequent
-mutating commands run without sudo. `sudo ray set-operator <user>` authorizes
-another user. `ray down` puts the daemon on standby without killing it.
+`irohif up`/`irohif install` auto-grant operator access to `$SUDO_USER`, so subsequent
+mutating commands run without sudo. `sudo irohif set-operator <user>` authorizes
+another user. `irohif down` puts the daemon on standby without killing it.
 
 For cross-compiling and remote deploys during development, see the `justfile`
 (`just cross`, `just deploy <ip>`, `just deploy-dev <ip>`).
@@ -60,19 +60,19 @@ For cross-compiling and remote deploys during development, see the `justfile`
 
 The full macOS app (`just macos-dev`, `just macos-release-install`) embeds a
 NetworkExtension packet tunnel that requires Apple Development signing on the
-Rayfish team. Contributors working on the SwiftUI app can run an ad-hoc signed
+iroh-interface team. Contributors working on the SwiftUI app can run an ad-hoc signed
 preview build with no Apple team, entitlements, or Rust compilation:
 
 ```bash
-just macos-preview        # build and open RayfishPreview with an in-memory mock backend
+just macos-preview        # build and open IrohifPreview with an in-memory mock backend
 just macos-ui-test        # run menu, form, and TunnelController tests
 ```
 
-`RayfishPreview` starts connected with sample networks, peers, invitations,
+`IrohifPreview` starts connected with sample networks, peers, invitations,
 firewall suggestions, and incoming files, and adds a short delay to slow actions
 like Join so spinners and error states (enter `invalid` or `fail...` as an
 invite code) can be verified locally. End-to-end tunnel changes (packet
-forwarding, `.ray` DNS, exit nodes, IPv4 bridge) still require a team-signed
+forwarding, `.iroh` DNS, exit nodes, IPv4 bridge) still require a team-signed
 build.
 
 ## Code conventions

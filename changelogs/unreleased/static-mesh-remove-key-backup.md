@@ -1,3 +1,3 @@
 ### Changed
 
-- `ray pair backup`, `ray pair restore` and the 1Password integration were removed.
+- `irohif pair backup`, `irohif pair restore` and the 1Password integration were removed.

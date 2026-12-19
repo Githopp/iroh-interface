@@ -1,3 +1,3 @@
 ### Changed
 
-- Peer-to-peer file transfer (`ray send`, `ray files`) was removed.
+- Peer-to-peer file transfer (`irohif send`, `irohif files`) was removed.
