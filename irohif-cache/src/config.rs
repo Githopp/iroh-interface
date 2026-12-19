@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// peer. Nix's own default, so a peer needs no extra setup.
 const DEFAULT_UPSTREAM_PORT: u16 = 5000;
 
-/// `ray-cache`'s configuration.
+/// `irohif-cache`'s configuration.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -36,13 +36,13 @@ pub struct Config {
     /// untrusted peer from being asked, or to pin a fixed set.
     #[serde(default)]
     pub peers: Vec<String>,
-    /// The mesh to take peers from, by the name `ray status` shows. `None` (the
+    /// The mesh to take peers from, by the name `irohif status` shows. `None` (the
     /// default) asks every network the daemon is in; set it to keep a build on
     /// one team's machines when this host is in several.
     #[serde(default)]
     pub mesh: Option<String>,
-    /// Path to the rayfish daemon's IPC socket. `None` (the default) uses the
-    /// daemon's own default, `/var/run/rayfish/rayfish.sock`. Set it to read the
+    /// Path to the irohif daemon's IPC socket. `None` (the default) uses the
+    /// daemon's own default, `/var/run/irohif/irohif.sock`. Set it to read the
     /// peers of a daemon started on another socket.
     #[serde(default)]
     pub socket: Option<PathBuf>,
@@ -165,7 +165,7 @@ priority = 10
 upstream_port = 5001
 peers = ["b"]
 mesh = "work"
-socket = "/run/rayfish/other.sock"
+socket = "/run/irohif/other.sock"
 narinfo_timeout_ms = 250
 
 [[static_peers]]
@@ -181,7 +181,7 @@ url = "http://[2d4::2]:5001"
         assert_eq!(config.mesh.as_deref(), Some("work"));
         assert_eq!(
             config.socket.as_deref(),
-            Some(Path::new("/run/rayfish/other.sock"))
+            Some(Path::new("/run/irohif/other.sock"))
         );
         assert_eq!(config.narinfo_timeout(), Duration::from_millis(250));
         assert_eq!(config.static_peers.len(), 1);
@@ -191,9 +191,9 @@ url = "http://[2d4::2]:5001"
 
     #[test]
     fn load_reads_a_file_and_names_a_missing_one() {
-        let dir = std::env::temp_dir().join(format!("ray-cache-config-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("irohif-cache-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("ray-cache.toml");
+        let path = dir.join("irohif-cache.toml");
         std::fs::write(&path, "priority = 7\n").expect("write config");
 
         let config = Config::load(&path).expect("config loads");
@@ -205,7 +205,7 @@ url = "http://[2d4::2]:5001"
         let err = Config::load(&path).expect_err("missing file is an error");
         let text = format!("{err:#}");
         assert!(
-            text.contains("ray-cache.toml"),
+            text.contains("irohif-cache.toml"),
             "error names the path: {text}"
         );
     }

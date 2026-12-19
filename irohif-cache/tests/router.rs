@@ -15,8 +15,8 @@ use hyper::service::service_fn;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use ray_cache::config::Config;
-use ray_cache::router::{Router, StaticPeers, Upstream};
+use irohif_cache::config::Config;
+use irohif_cache::router::{Router, StaticPeers, Upstream};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
@@ -35,7 +35,7 @@ fn narinfo() -> String {
          NarHash: sha256:1111\n\
          NarSize: 8192\n\
          References: {HASH}-xyz\n\
-         Sig: rayfish-cache-1:abcdef\n"
+         Sig: irohif-cache-1:abcdef\n"
     )
 }
 
@@ -260,7 +260,7 @@ async fn narinfo_comes_from_the_one_peer_that_has_it() {
     assert!(text.contains(&format!("StorePath: /nix/store/{HASH}-xyz\n")));
     assert!(text.contains("NarHash: sha256:1111\n"));
     assert!(text.contains(&format!("References: {HASH}-xyz\n")));
-    assert!(text.contains("Sig: rayfish-cache-1:abcdef\n"));
+    assert!(text.contains("Sig: irohif-cache-1:abcdef\n"));
 }
 
 #[tokio::test]

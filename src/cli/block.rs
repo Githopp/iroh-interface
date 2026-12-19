@@ -1,4 +1,4 @@
-//! `ray block`, `ray unblock` and `ray blocked`: the connect-channel block
+//! `irohif block`, `irohif unblock` and `irohif blocked`: the connect-channel block
 //! list, kept in the `blocked` setting so it rides the generic settings path.
 
 use crate::*;

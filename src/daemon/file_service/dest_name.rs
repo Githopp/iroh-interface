@@ -67,11 +67,11 @@ pub(super) struct TempName(String);
 
 impl TempName {
     pub(super) fn for_offer(sender: &EndpointId, offer: control::FileOfferId) -> Self {
-        let mut hasher = blake3::Hasher::new_derive_key("rayfish received file temporary name");
+        let mut hasher = blake3::Hasher::new_derive_key("irohif received file temporary name");
         hasher.update(sender.as_bytes());
         hasher.update(&offer.0);
         let hex = hasher.finalize().to_hex();
-        Self(format!(".rayfish-{}.part", &hex.as_str()[..32]))
+        Self(format!(".irohif-{}.part", &hex.as_str()[..32]))
     }
 
     pub(super) fn as_str(&self) -> &str {
@@ -197,9 +197,9 @@ mod tests {
         );
         let other = iroh::SecretKey::generate().public();
         assert_ne!(name, TempName::for_offer(&other, offer));
-        assert!(name.as_str().starts_with(".rayfish-"), "{name:?}");
+        assert!(name.as_str().starts_with(".irohif-"), "{name:?}");
         assert!(name.as_str().ends_with(".part"), "{name:?}");
-        assert_eq!(name.as_str().len(), 46);
+        assert_eq!(name.as_str().len(), 45);
     }
 
     #[test]

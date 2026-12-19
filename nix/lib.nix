@@ -34,11 +34,11 @@ let
       if type == "ssh-ed25519" then
         builtins.elemAt line 1
       else
-        throw "rayfish: only ssh-ed25519 keys have a mesh address, got a '${type}' key: ${key}"
+        throw "irohif: only ssh-ed25519 keys have a mesh address, got a '${type}' key: ${key}"
     else if bare != null then
       builtins.head bare
     else
-      throw "rayfish: not an SSH public key line or a base64 key blob: ${key}";
+      throw "irohif: not an SSH public key line or a base64 key blob: ${key}";
 
   # One address group in its shortest form: leading zeros dropped and lowercase
   # (`"067b"` is `"67b"`, `"0000"` is `"0"`). An all-zero group keeps its single
@@ -53,13 +53,13 @@ let
   # The eight 4-digit hex groups of a peer's mesh address, uncompressed.
   #
   # The address is `0x02` followed by the first 15 bytes of
-  # `SHA-256("rayfish-mesh-v1:" + base64)`: the `0x02` prefix puts every address
+  # `SHA-256("irohif-mesh-v1:" + base64)`: the `0x02` prefix puts every address
   # in `200::/7`, and the 120-bit space makes collisions practically
   # impossible.
   groupsOf =
     key:
     let
-      digest = builtins.hashString "sha256" ("rayfish-mesh-v1:" + base64Field key);
+      digest = builtins.hashString "sha256" ("irohif-mesh-v1:" + base64Field key);
       # 32 hex chars: the `02` prefix plus the first 30 of the digest.
       hex = "02" + builtins.substring 0 30 digest;
     in
@@ -116,7 +116,7 @@ let
 in
 {
   # `meshAddress key`: the peer's mesh address as RFC 5952 text, the spelling
-  # `Ipv6Addr`'s `Display` impl prints and the one `ray addr` shows.
+  # `Ipv6Addr`'s `Display` impl prints and the one `irohif addr` shows.
   #
   # `key` is an OpenSSH public key line or the bare base64 blob, so a peer list
   # can copy a node's `ssh_host_ed25519_key.pub` verbatim.

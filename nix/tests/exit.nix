@@ -20,7 +20,7 @@
 #
 # The last step is Tor egress, and it runs without a Tor network, which the
 # sandbox has none of. Beta asks alpha for Tor with
-# `ray exit-node use home alpha --tor`, so the daemon DNATs its IPv4 TCP to
+# `irohif exit-node use home alpha --tor`, so the daemon DNATs its IPv4 TCP to
 # 127.0.0.1:9040 and its DNS to 127.0.0.1:9053 and refuses the rest; on alpha,
 # `tor.exitEgress.enable` is what opens those two ports on the mesh interface
 # and starts a Tor client. The client here is a fake: a plain HTTP server on
@@ -35,7 +35,7 @@
 # behaviour: `mesh.peers.<name>.exitNode` is an `exit_node = true` in the
 # generated file, `mesh.peers.<name>.exitTor` an `exit_tor = true`,
 # `exitNode.use` an `[exit]` section in it, and the choice is a
-# `ray exit-node use` away from being changed at runtime.
+# `irohif exit-node use` away from being changed at runtime.
 #
 # The keys under `keys/` are the throwaway test vectors `mesh.nix` uses, so the
 # node identities are the same ones; this test uses alpha and beta.
@@ -43,7 +43,7 @@
   pkgs,
   lib,
   meshLib,
-  rayfishModule,
+  irohifModule,
 }:
 let
   # The mesh's nodes, in the peer list of both. The internet host is not one.
@@ -146,11 +146,11 @@ let
   meshNode =
     { key, exitNodes }:
     {
-      imports = [ rayfishModule ];
+      imports = [ irohifModule ];
 
-      services.rayfish = {
+      services.irohif = {
         enable = true;
-        identityFile = "/etc/rayfish-test/key";
+        identityFile = "/etc/irohif-test/key";
         mesh = {
           name = "home";
           peers = lib.genAttrs nodeNames (peer: {
@@ -188,14 +188,14 @@ let
       ];
 
       # The node identity, readable by root and nothing else.
-      environment.etc."rayfish-test/key" = {
+      environment.etc."irohif-test/key" = {
         source = key;
         mode = "0400";
       };
     };
 in
 pkgs.testers.runNixOSTest {
-  name = "rayfish-exit";
+  name = "irohif-exit";
 
   nodes = {
     # The gateway and the router are the same machine as far as the addresses
@@ -256,7 +256,7 @@ pkgs.testers.runNixOSTest {
         # alpha serves the mesh's Tor egress: the module turns on a Tor client
         # with a TransPort and a DNSPort on loopback, and opens those two ports
         # on the mesh interface, which is where a redirected packet arrives.
-        services.rayfish.tor.exitEgress.enable = true;
+        services.irohif.tor.exitEgress.enable = true;
 
         # A real Tor client would need the Tor network, and the sandbox has
         # none. The Tor daemon is therefore forced off and its TransPort is
@@ -285,8 +285,8 @@ pkgs.testers.runNixOSTest {
         virtualisation.vlans = [ 1 ];
 
         # The declarative selection: what the daemon starts with, and what a
-        # runtime `ray exit-node use home alpha` would write.
-        services.rayfish.exitNode.use = "alpha";
+        # runtime `irohif exit-node use home alpha` would write.
+        services.irohif.exitNode.use = "alpha";
       }
     ];
 
@@ -337,8 +337,8 @@ pkgs.testers.runNixOSTest {
     let
       # The files the daemons on the two mesh nodes are started with, from the
       # module.
-      alphaConfigFile = nodes.alpha.services.rayfish.configFile;
-      betaConfigFile = nodes.beta.services.rayfish.configFile;
+      alphaConfigFile = nodes.alpha.services.irohif.configFile;
+      betaConfigFile = nodes.beta.services.irohif.configFile;
     in
     ''
       import datetime as dt
@@ -351,10 +351,10 @@ pkgs.testers.runNixOSTest {
       start_all()
 
       for machine in (alpha, beta):
-          machine.wait_for_unit("rayfish.service", timeout=timeout)
+          machine.wait_for_unit("irohif.service", timeout=timeout)
           # The daemon creates the TUN interface at startup: this checks the data
           # plane, not just that the unit is active.
-          machine.wait_until_succeeds("ip link show rayfish0", timeout=timeout)
+          machine.wait_until_succeeds("ip link show iroh0", timeout=timeout)
 
       internet.wait_for_unit("exit-http.service", timeout=timeout)
 
@@ -371,7 +371,7 @@ pkgs.testers.runNixOSTest {
       assert 'use = "alpha"' in betaMesh, betaMesh
 
       # alpha is a gateway: the daemon installed its forwarding and NAT table.
-      alpha.succeed("nft list table inet rayfish_exit")
+      alpha.succeed("nft list table inet irohif_exit")
 
       # And it carries beta's traffic. The answer is the source address the
       # internet host saw, so this pins the masquerade: beta's own address never
@@ -385,13 +385,13 @@ pkgs.testers.runNixOSTest {
 
       # The runtime switch, away from the exit node: no route into the internet
       # network, and nothing carrying it any more.
-      beta.succeed("ray exit-node none home && ray up")
+      beta.succeed("irohif exit-node none home && irohif up")
       beta.wait_until_fails(
           "curl -sf --max-time 5 http://${internetAddress}:8080/", timeout=timeout
       )
 
       # And back, through the same gateway.
-      beta.succeed("ray exit-node use home alpha && ray up")
+      beta.succeed("irohif exit-node use home alpha && irohif up")
       seen = beta.wait_until_succeeds(
           "curl -sf --max-time 5 http://${internetAddress}:8080/", timeout=timeout
       )
@@ -408,22 +408,22 @@ pkgs.testers.runNixOSTest {
       # every 30 s — so a request can still succeed over the uplink while the
       # switch is in flight. The wait therefore matches the answer itself and
       # only returns once a request came back from the TransPort.
-      beta.succeed("ray exit-node use home alpha --tor && ray up")
+      beta.succeed("irohif exit-node use home alpha --tor && irohif up")
       beta.wait_until_succeeds(
           "curl -sf --max-time 5 http://${internetAddress}:8080/ | grep -qxF via-tor",
           timeout=dt.timedelta(seconds=180),
       )
 
       # The table the redirect lives in, on the gateway, while the client is on
-      # Tor: separate from `rayfish_exit`, since only the Tor path uses it.
-      alpha.succeed("nft list table inet rayfish_exit_tor")
+      # Tor: separate from `irohif_exit`, since only the Tor path uses it.
+      alpha.succeed("nft list table inet irohif_exit_tor")
 
       # And back off Tor: the same request leaves through alpha's uplink again,
       # so the internet host sees the gateway's address, not Tor. The same
       # asynchrony works in reverse — until beta re-announces, alpha still
       # redirects the request at its TransPort — so this wait matches the
       # answer the uplink gives, not merely the first request that succeeds.
-      beta.succeed("ray exit-node use home alpha && ray up")
+      beta.succeed("irohif exit-node use home alpha && irohif up")
       beta.wait_until_succeeds(
           "curl -sf --max-time 5 http://${internetAddress}:8080/ | grep -qxF ${gatewayAddress}",
           timeout=timeout,

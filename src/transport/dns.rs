@@ -226,7 +226,7 @@ mod tests {
 
         use iroh::dns::{DNS_TIMEOUT, NameserverConfig as IrohNameserverConfig};
 
-        assert_eq!(env::var("RAYFISH_BLOCK_PLAIN_DNS_TEST").as_deref(), Ok("1"));
+        assert_eq!(env::var("IROHIF_BLOCK_PLAIN_DNS_TEST").as_deref(), Ok("1"));
         let primary = [
             IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
             IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),

@@ -19,16 +19,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use iroh::{EndpointId, SecretKey};
-use ray_proto::ipc::UnixTimestampSecs;
+use irohif_proto::ipc::UnixTimestampSecs;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::control::DeviceCert;
 use crate::endpoint_hints::{self, EndpointHint};
 use crate::membership::GroupMode;
 
-/// Per-network transport preference. Defined in `ray-proto` (shared with GUI
+/// Per-network transport preference. Defined in `irohif-proto` (shared with GUI
 /// frontends); re-exported here so existing `crate::config::TransportMode` paths work.
-pub use ray_proto::TransportMode;
+pub use irohif_proto::TransportMode;
 
 pub mod declarative;
 pub(crate) mod destruction;
@@ -55,9 +55,9 @@ pub use schema::*;
 // `networks.toml` whose non-atomic full-file rewrites raced under concurrent
 // load-modify-save and silently dropped networks.
 //
-// Linux stores the tree under /etc/rayfish owned root:rayfish (see
+// Linux stores the tree under /etc/irohif owned root:irohif (see
 // `config_dir`); secret-bearing files are 0600 root:root, dirs 0750
-// root:rayfish.
+// root:irohif.
 
 const LEGACY_FILE: &str = "networks.toml";
 const SETTINGS_FILE: &str = "settings.toml";
@@ -167,19 +167,19 @@ fn validate_existing_windows_config_child(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Linux-only: relocate a pre-`/etc` config tree into `/etc/rayfish` on first
+/// Linux-only: relocate a pre-`/etc` config tree into `/etc/irohif` on first
 /// start after the upgrade that moved the location. Earlier Linux builds stored
-/// everything under the daemon's `~/.config/rayfish` (i.e. `/root/.config`); this
+/// everything under the daemon's `~/.config/irohif` (i.e. `/root/.config`); this
 /// moves `secret_key`, `networks.toml`, `firewall.toml`, `invites/`, etc. over so
 /// the node keeps its identity and networks. No-op on macOS (location unchanged)
-/// and once `/etc/rayfish` is populated, and skipped entirely when the config
+/// and once `/etc/irohif` is populated, and skipped entirely when the config
 /// location is set explicitly. Must run before any config/identity read
 /// (called at the top of `build_daemon`).
 pub fn migrate_location() {
     #[cfg(target_os = "linux")]
     {
         // An explicit config location (env var or embedder) is deliberate, not
-        // an upgrade in progress: never pull `/root/.config/rayfish` into it.
+        // an upgrade in progress: never pull `/root/.config/irohif` into it.
         if effective_override().is_some() {
             return;
         }
@@ -192,7 +192,7 @@ pub fn migrate_location() {
         {
             return;
         }
-        let Some(old) = dirs::config_dir().map(|d| d.join("rayfish")) else {
+        let Some(old) = dirs::config_dir().map(|d| d.join("irohif")) else {
             return;
         };
         if old == new || !old.is_dir() {
@@ -210,7 +210,7 @@ pub fn migrate_location() {
             match std::fs::rename(e.path(), &dest) {
                 Ok(()) => moved += 1,
                 Err(err) => {
-                    tracing::warn!(entry = ?e.path(), error = %err, "could not relocate config entry into /etc/rayfish")
+                    tracing::warn!(entry = ?e.path(), error = %err, "could not relocate config entry into /etc/irohif")
                 }
             }
         }
@@ -225,7 +225,7 @@ pub fn migrate_location() {
                     }
                 }
             }
-            tracing::info!(from = %old.display(), to = %new.display(), entries = moved, "relocated config tree to /etc/rayfish");
+            tracing::info!(from = %old.display(), to = %new.display(), entries = moved, "relocated config tree to /etc/irohif");
         }
     }
 }
@@ -821,7 +821,7 @@ fn delete_network_unlocked(dir: &Path, name: &str) -> Result<bool> {
     }
 }
 
-/// A `ray rename` in progress, saved before the network's file moves. See
+/// A `irohif rename` in progress, saved before the network's file moves. See
 /// [`rename_network`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenameIntent {
@@ -992,14 +992,14 @@ pub fn remove_network(config: &mut AppConfig, name: &str) -> bool {
     config.networks.len() < before
 }
 
-/// Process-wide lock serializing tests that mutate `RAYFISH_CONFIG_DIR` (or any
+/// Process-wide lock serializing tests that mutate `IROHIF_CONFIG_DIR` (or any
 /// other env var read by [`config_dir`]), since lib tests share one process and
 /// run on parallel threads. Shared across test modules (`identity`, `daemon`)
-/// so none of them observe a `RAYFISH_CONFIG_DIR` value set by a concurrent test.
+/// so none of them observe a `IROHIF_CONFIG_DIR` value set by a concurrent test.
 #[cfg(test)]
 pub(crate) static CONFIG_ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Holds [`CONFIG_ENV_LOCK`] and points `RAYFISH_CONFIG_DIR` at a fresh temp
+/// Holds [`CONFIG_ENV_LOCK`] and points `IROHIF_CONFIG_DIR` at a fresh temp
 /// dir, restoring the previous value on drop, even if the test panics.
 ///
 /// `Drop::drop` runs before the fields are dropped, so the environment is
@@ -1016,9 +1016,9 @@ impl TestConfigDir {
     pub(crate) fn new() -> Self {
         let lock = CONFIG_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
-        let previous = std::env::var_os("RAYFISH_CONFIG_DIR");
+        let previous = std::env::var_os("IROHIF_CONFIG_DIR");
         // SAFETY: the process-wide lock is held until after the drop restores it.
-        unsafe { std::env::set_var("RAYFISH_CONFIG_DIR", dir.path()) };
+        unsafe { std::env::set_var("IROHIF_CONFIG_DIR", dir.path()) };
         Self {
             previous,
             dir,
@@ -1031,7 +1031,7 @@ impl TestConfigDir {
     pub(crate) fn switch_to_fresh_dir(&mut self) {
         self.dir = tempfile::tempdir().unwrap();
         // SAFETY: the process-wide lock is still held.
-        unsafe { std::env::set_var("RAYFISH_CONFIG_DIR", self.dir.path()) };
+        unsafe { std::env::set_var("IROHIF_CONFIG_DIR", self.dir.path()) };
     }
 }
 
@@ -1041,8 +1041,8 @@ impl Drop for TestConfigDir {
         // SAFETY: the process-wide lock is still held.
         unsafe {
             match &self.previous {
-                Some(value) => std::env::set_var("RAYFISH_CONFIG_DIR", value),
-                None => std::env::remove_var("RAYFISH_CONFIG_DIR"),
+                Some(value) => std::env::set_var("IROHIF_CONFIG_DIR", value),
+                None => std::env::remove_var("IROHIF_CONFIG_DIR"),
             }
         }
     }

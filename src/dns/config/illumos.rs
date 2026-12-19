@@ -18,8 +18,8 @@ use super::resolv_file::{
 use super::{DnsConfigurator, SearchDomain, resolver_addr};
 
 const RESOLV_CONF: &str = "/etc/resolv.conf";
-const BACKUP: &str = "/etc/resolv.conf.before-rayfish";
-const MARKER: &str = "# Managed by rayfish.";
+const BACKUP: &str = "/etc/resolv.conf.before-irohif";
+const MARKER: &str = "# Managed by irohif.";
 /// illumos' resolver reads at most six search domains.
 const MAX_SEARCH: usize = 6;
 
@@ -253,8 +253,8 @@ mod tests {
 
     #[test]
     fn is_ours_needs_the_marker_line() {
-        assert!(is_ours("# Managed by rayfish.\nnameserver 200::53\n"));
-        assert!(is_ours("  # Managed by rayfish.  \n"));
+        assert!(is_ours("# Managed by irohif.\nnameserver 200::53\n"));
+        assert!(is_ours("  # Managed by irohif.  \n"));
         assert!(!is_ours(
             "# Auto-generated from zone configuration\nnameserver 10.0.0.2\n"
         ));
@@ -264,13 +264,13 @@ mod tests {
     fn render_puts_marker_search_ours_then_fallbacks() {
         let out = render_with(
             ip("200::53"),
-            &strs(&["east.ray", "ray"]),
+            &strs(&["east.iroh", "iroh"]),
             &[ip("10.0.0.2"), ip("10.0.0.1")],
         );
         assert_eq!(
             out,
-            "# Managed by rayfish.\n\
-             search east.ray ray\n\
+            "# Managed by irohif.\n\
+             search east.iroh iroh\n\
              nameserver 200::53\n\
              nameserver 10.0.0.2\n\
              nameserver 10.0.0.1\n"
@@ -281,7 +281,7 @@ mod tests {
     fn render_omits_an_empty_search_line() {
         let out = render_with(ip("200::53"), &[], &[ip("10.0.0.2")]);
         assert!(!out.contains("search"));
-        assert!(out.starts_with("# Managed by rayfish.\n"));
+        assert!(out.starts_with("# Managed by irohif.\n"));
     }
 
     #[test]
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn strip_ours_removes_marker_and_our_nameserver_keeps_the_rest() {
         let ours = ip("200::53");
-        let file = render_with(ours, &strs(&["east.ray", "ray"]), &[ip("10.0.0.2")]);
+        let file = render_with(ours, &strs(&["east.iroh", "iroh"]), &[ip("10.0.0.2")]);
         let out = strip_ours_with(ours, &file, &[]);
         assert!(!is_ours(&out));
         assert_eq!(parse_nameservers(&out), vec![ip("10.0.0.2")]);
@@ -308,7 +308,7 @@ mod tests {
     fn strip_ours_keeps_the_host_search_domains() {
         let ours = ip("200::53");
         let host = strs(&["corp.example"]);
-        let merged = merge_search(&host, &[sd("east.ray"), sd("ray")]);
+        let merged = merge_search(&host, &[sd("east.iroh"), sd("iroh")]);
         let file = render_with(ours, &merged, &[ip("10.0.0.2")]);
         assert!(parse_search(&file).contains(&"corp.example".to_string()));
 
@@ -322,16 +322,16 @@ mod tests {
     fn strip_ours_leaves_other_resolvers_alone() {
         let ours = ip("200::53");
         let file =
-            "# Managed by rayfish.\nnameserver 200::53\nnameserver 200::54\nnameserver 10.0.0.2\n";
+            "# Managed by irohif.\nnameserver 200::53\nnameserver 200::54\nnameserver 10.0.0.2\n";
         let out = strip_ours_with(ours, file, &[]);
         assert_eq!(parse_nameservers(&out), vec![ip("200::54"), ip("10.0.0.2")]);
     }
 
     #[test]
     fn merge_search_puts_ours_first_and_dedups() {
-        let host = strs(&["corp.example", "ray"]);
-        let out = merge_search(&host, &[sd("east.ray"), sd("ray")]);
-        assert_eq!(out, strs(&["east.ray", "ray", "corp.example"]));
+        let host = strs(&["corp.example", "iroh"]);
+        let out = merge_search(&host, &[sd("east.iroh"), sd("iroh")]);
+        assert_eq!(out, strs(&["east.iroh", "iroh", "corp.example"]));
     }
 
     #[test]

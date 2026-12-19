@@ -8,13 +8,13 @@ scenarios don't cover.
 
 | Step | Coverage |
 |------|----------|
-| 2 | **Live approval** with no invite: `srv-b` dials the closed net → `ray requests` shows it → `ray requests <net> accept` admits it. |
-| 3 | **Live denial**: `srv-c` dials → `ray requests <net> deny` rejects it → it never becomes a member. |
-| 4 | **Co-coordinator grant**: `ray admin add` promotes `srv-b`; `ray admin list` shows two key-holders. |
-| 5 | **Gatekeeper resilience**: with `srv-a` taken offline (`ray down`), the co-coordinator `srv-b` mints a `ray invite --reusable` key and admits `srv-c` unattended (`--auto-accept-firewall`). |
-| 6 | **Hostname change**: `ray hostname` propagates to the coordinator's roster and the magic-DNS name `srv-bb.priv.ray` resolves + answers. |
-| 7 | **Graceful leave + nuke**: `ray leave` prunes the member promptly; `ray nuke` drops the network. |
-| 8 | **`ray apply` smoke**: `--example` prints a template and `--dry-run` normalizes a spec without creating anything. |
+| 2 | **Live approval** with no invite: `srv-b` dials the closed net → `irohif requests` shows it → `irohif requests <net> accept` admits it. |
+| 3 | **Live denial**: `srv-c` dials → `irohif requests <net> deny` rejects it → it never becomes a member. |
+| 4 | **Co-coordinator grant**: `irohif admin add` promotes `srv-b`; `irohif admin list` shows two key-holders. |
+| 5 | **Gatekeeper resilience**: with `srv-a` taken offline (`irohif down`), the co-coordinator `srv-b` mints a `irohif invite --reusable` key and admits `srv-c` unattended (`--auto-accept-firewall`). |
+| 6 | **Hostname change**: `irohif hostname` propagates to the coordinator's roster and the magic-DNS name `srv-bb.priv.iroh` resolves + answers. |
+| 7 | **Graceful leave + nuke**: `irohif leave` prunes the member promptly; `irohif nuke` drops the network. |
+| 8 | **`irohif apply` smoke**: `--example` prints a template and `--dry-run` normalizes a spec without creating anything. |
 
 Single-use invite redemption is already covered by the `device-cert` scenario.
 

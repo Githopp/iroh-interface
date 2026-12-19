@@ -36,12 +36,12 @@ impl DisplayOut for PairedDevicesOutput<'_> {
         print!("{}", table(&["device", "id", "networks"], rows, 2));
         println!(
             "\n  {}",
-            style::faint("revoke one with: ray unpair <device>")
+            style::faint("revoke one with: irohif unpair <device>")
         );
     }
 }
 
-/// `ray pair` on the primary: the ticket for the other device.
+/// `irohif pair` on the primary: the ticket for the other device.
 #[derive(serde::Serialize)]
 struct PairingTicketOutput {
     ticket: String,
@@ -55,13 +55,13 @@ impl DisplayOut for PairingTicketOutput {
         qr2term::print_qr(ticket).ok();
         println!();
         println!("On the other device, run:");
-        println!("  ray pair {ticket}");
+        println!("  irohif pair {ticket}");
         println!();
         println!("Waiting for device to connect (this ticket expires in 5 minutes)...");
     }
 }
 
-/// `ray pair <ticket>`: the user identity this device now holds a cert for.
+/// `irohif pair <ticket>`: the user identity this device now holds a cert for.
 #[derive(serde::Serialize)]
 struct PairedOutput {
     user_identity: String,
@@ -78,21 +78,21 @@ impl DisplayOut for PairedOutput {
 }
 
 pub(crate) async fn cmd_pair(action: Option<PairAction>, ticket: Option<String>) -> Result<()> {
-    // The bare ticket is shorthand for `ray pair accept <ticket>`, so with a
+    // The bare ticket is shorthand for `irohif pair accept <ticket>`, so with a
     // subcommand it would be dropped without a word.
     anyhow::ensure!(
         action.is_none() || ticket.is_none(),
         "a pairing ticket cannot be combined with a pair subcommand; \
-         use `ray pair <ticket>` or `ray pair accept <ticket>`"
+         use `irohif pair <ticket>` or `irohif pair accept <ticket>`"
     );
     match (action, ticket) {
-        // `ray pair <ticket>` shorthand
+        // `irohif pair <ticket>` shorthand
         (None, Some(ticket)) | (Some(PairAction::Accept { ticket }), _) => {
             ipc_pair_accept(&ticket).await
         }
-        // `ray pair list`
+        // `irohif pair list`
         (Some(PairAction::List), _) => ipc_pair_list().await,
-        // `ray pair`: start pairing on primary device
+        // `irohif pair`: start pairing on primary device
         (None, None) => ipc_pair_start().await,
     }
 }
@@ -110,7 +110,7 @@ pub(crate) async fn ipc_pair_start() -> Result<()> {
 }
 
 pub(crate) async fn ipc_pair_accept(ticket: &str) -> Result<()> {
-    let (endpoint_id, secret) = rayfish::control::decode_pairing_ticket(ticket)?;
+    let (endpoint_id, secret) = iroh_interface::control::decode_pairing_ticket(ticket)?;
     let secret = secret.to_vec();
 
     let resp = ipc_request(ipc::IpcMessage::PairWithDevice {
@@ -152,7 +152,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_ticket_with_a_subcommand_is_rejected() {
-        let cli = Cli::try_parse_from(["ray", "pair", "ticket", "list"]).unwrap();
+        let cli = Cli::try_parse_from(["irohif", "pair", "ticket", "list"]).unwrap();
         let Command::Pair { action, ticket, .. } = cli.command else {
             panic!("wrong command");
         };

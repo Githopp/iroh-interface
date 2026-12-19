@@ -1,9 +1,9 @@
-# A standalone, commented consumer flake for a three-machine rayfish fleet.
+# A standalone, commented consumer flake for a three-machine irohif fleet.
 #
 # It is documentation first and a template second: every option of
-# `services.rayfish` and `services.ray-cache` is named below, with what it does
+# `services.irohif` and `services.irohif-cache` is named below, with what it does
 # and why this fleet sets it the way it does. Nothing here is specific to the
-# rayfish repository — copy this file, replace the keys and the hardware
+# iroh-interface repository — copy this file, replace the keys and the hardware
 # blocks, and it is your fleet.
 #
 # The fleet, and what each machine is for:
@@ -32,13 +32,13 @@
 # Read an address out of the configuration — the derived mesh address of a
 # peer, without a daemon and without building anything:
 #
-#   nix eval --raw .#nixosConfigurations.alpha.config.services.rayfish.mesh.peers.beta.address
+#   nix eval --raw .#nixosConfigurations.alpha.config.services.irohif.mesh.peers.beta.address
 #
 # and the TOML file the daemon is started with — the path is a store path, so
 # it has to be built before it can be read, since `nix eval` only prints it:
 #
 #   nix build --no-link --print-out-paths \
-#     .#nixosConfigurations.gateway.config.services.rayfish.configFile | xargs cat
+#     .#nixosConfigurations.gateway.config.services.irohif.configFile | xargs cat
 #
 # This file is not part of the repository's own flake, so it is loaded by path,
 # with both inputs overridden so that evaluating it needs no network and writes
@@ -46,44 +46,44 @@
 #
 #   nix eval --no-write-lock-file --raw \
 #     "path:$PWD/examples#nixosConfigurations.alpha.config.system.build.toplevel.drvPath" \
-#     --override-input rayfish "git+file://$PWD" \
+#     --override-input iroh-interface "git+file://$PWD" \
 #     --override-input nixpkgs "github:NixOS/nixpkgs/$(nix eval --raw \
 #       --impure --expr '(builtins.fromJSON (builtins.readFile ./flake.lock)).nodes.nixpkgs.locked.rev')"
 {
   # `description`: the one line `nix flake show` and `nix flake metadata`
   # print for this flake. It is not configuration.
-  description = "A three-machine rayfish mesh: a laptop, a cache server and an exit node";
+  description = "A three-machine irohif mesh: a laptop, a cache server and an exit node";
 
   # `inputs`: the two flakes this one is built from.
   inputs = {
     # `nixpkgs`: the package set and the NixOS modules every host is built
-    # from. Unstable is what the rayfish module is tested against.
+    # from. Unstable is what the irohif module is tested against.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-    # `rayfish`: the fork this fleet runs. Point it at the fork and branch you
+    # `iroh-interface`: the fork this fleet runs. Point it at the fork and branch you
     # actually deploy — the branch name here (`static-mesh`) is the declarative
     # one; `OWNER` is the GitHub account that hosts it. A `path:` or
     # `git+file:` URL works the same way for a local checkout.
-    rayfish.url = "github:OWNER/rayfish/static-mesh";
+    iroh-interface.url = "github:OWNER/iroh-interface/static-mesh";
 
-    # `rayfish.inputs.nixpkgs.follows`: one nixpkgs for the host and for
-    # rayfish's own package, instead of two copies of it in the store. Without
+    # `iroh-interface.inputs.nixpkgs.follows`: one nixpkgs for the host and for
+    # iroh-interface's own package, instead of two copies of it in the store. Without
     # this the daemon is built against a second, independently locked nixpkgs
     # and every version-sensitive option has two answers.
-    rayfish.inputs.nixpkgs.follows = "nixpkgs";
+    iroh-interface.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   # `outputs`: the three NixOS configurations, each the shared `common` module
   # plus the placeholder hardware plus a small module of its own. `self` is
   # unused — this flake exports nothing else, and no other flake consumes it —
   # but it is part of the argument set every flake declares. `nixpkgs.lib` is
-  # where `nixosSystem` comes from, so the host and rayfish's package share one
+  # where `nixosSystem` comes from, so the host and iroh-interface's package share one
   # package set.
   outputs =
     {
       self,
       nixpkgs,
-      rayfish,
+      iroh-interface,
       ...
     }:
     let
@@ -92,7 +92,7 @@
       # `nixosSystem` call (or set `nixpkgs.hostPlatform` per host instead).
       system = "x86_64-linux";
 
-      # `mesh`: `services.rayfish.mesh`, the roster, declared once.
+      # `mesh`: `services.irohif.mesh`, the roster, declared once.
       #
       # A static mesh has no coordinator to hand out a roster, so the peer list
       # written into the daemon's file *is* the roster, and every node carries
@@ -102,7 +102,7 @@
       # entries with the same name, are refused by the daemon.
       mesh = {
         # `mesh.name`: the network's name, a hostname-style label, the same on
-        # every node. It is the DNS label in `<peer>.<mesh>.ray`, and it is the
+        # every node. It is the DNS label in `<peer>.<mesh>.iroh`, and it is the
         # only input to the mesh's network id — two nodes that spell it
         # differently are two networks that cannot see each other, peer list or
         # not.
@@ -110,12 +110,12 @@
 
         # `mesh.peers`: every node, keyed by the name it is known under. The
         # attribute name becomes a DNS label, so it has to be a hostname-style
-        # label, and it is the name `ray status` and `ray-cache` use.
+        # label, and it is the name `irohif status` and `irohif-cache` use.
         #
         # Each `key` is the machine's OpenSSH ed25519 *public* key: the line in
         # `/etc/ssh/ssh_host_ed25519_key.pub`, whose trailing comment is
         # ignored. Replace the three lines below with the line from each host —
-        # the keys here are real ones, from `nix/tests/keys/` of the rayfish
+        # the keys here are real ones, from `nix/tests/keys/` of the iroh-interface
         # repository, so that this file evaluates and its addresses can be
         # read; they are nobody's machines.
         peers = {
@@ -127,7 +127,7 @@
           beta.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEsv+J9Sz0JY7rPvOSJsepnSW8eT147To1llBu95lha4 beta";
 
           # The gateway's entry also carries the two flags that make it an
-          # exit node. (The key is the third key from the rayfish repository's
+          # exit node. (The key is the third key from the iroh-interface repository's
           # test set, standing in for the home server's host key.)
           gateway = {
             key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnUHc0aEMjJi3Gxg33q1OaoeDj7iM+nxPrhFm3It+7Z gateway";
@@ -187,13 +187,13 @@
         { ... }:
         {
           # `imports`: the two modules in one import. `nixosModules.default` is
-          # `services.rayfish` (the daemon and its mesh interface) and
-          # `services.ray-cache` (the mesh as a substituter) together, with the
-          # rayfish flake's build as the daemon's default package and the
+          # `services.irohif` (the daemon and its mesh interface) and
+          # `services.irohif-cache` (the mesh as a substituter) together, with the
+          # iroh-interface flake's build as the daemon's default package and the
           # pure-Nix address helpers already bound. Do not import
           # `nix/module.nix` by hand here, and do not import it in the host
-          # modules either: `rayfish` is not in scope there.
-          imports = [ rayfish.nixosModules.default ];
+          # modules either: `iroh-interface` is not in scope there.
+          imports = [ iroh-interface.nixosModules.default ];
 
           # `services.openssh.enable`: the host key is the node's identity.
           # `identityFile` defaults to `/etc/ssh/ssh_host_ed25519_key`, which
@@ -201,20 +201,20 @@
           # and refuses to evaluate a configuration that has neither.
           services.openssh.enable = true;
 
-          services.rayfish = {
-            # `enable`: run `ray daemon --config <configFile>` as
-            # `rayfish.service`, bring the TUN interface and Magic DNS up, and
-            # put the `ray` CLI in `environment.systemPackages`.
+          services.irohif = {
+            # `enable`: run `irohif daemon --config <configFile>` as
+            # `irohif.service`, bring the TUN interface and Magic DNS up, and
+            # put the `irohif` CLI in `environment.systemPackages`.
             enable = true;
 
-            # `package`: the `ray` build the unit runs. The default is already
-            # the right one — the rayfish flake pins its own build, for this
+            # `package`: the `irohif` build the unit runs. The default is already
+            # the right one — the iroh-interface flake pins its own build, for this
             # system, in `nixosModules.default` — so it is only set to take a
             # different build. `tor.transport.enable` rebuilds it with the
             # `tor` Cargo feature by itself, so the default is enough for
             # either half of the Tor support.
             #
-            # package = rayfish.packages.${system}.rayfish-tor;
+            # package = iroh-interface.packages.${system}.irohif-tor;
 
             # `identityFile`: the OpenSSH ed25519 *private* key this node is
             # identified by. The default is the SSH host key, which is what the
@@ -222,7 +222,7 @@
             # answer under a different identity; keep that file out of the Nix
             # store, and readable only by root, which is who reads it.
             #
-            # identityFile = "/etc/rayfish/node-key";
+            # identityFile = "/etc/irohif/node-key";
 
             # `mesh`: the roster declared in the `let` above — the same list on
             # every host, this host's own entry included.
@@ -233,7 +233,7 @@
             # default is left alone here; two meshes on one host would need two
             # names.
             #
-            # interface = "rayfish0";
+            # interface = "iroh0";
 
             # `openFirewall`: open iroh's UDP port (41383) on *all*
             # interfaces, which is what lets a peer be dialled directly instead
@@ -244,7 +244,7 @@
 
             # `mullvad.enable`: Mullvad's firewall drops every packet that does
             # not go through its tunnel, and its local network sharing covers
-            # private ranges only — the mesh is `200::/7`, so peers and `.ray`
+            # private ranges only — the mesh is `200::/7`, so peers and `.iroh`
             # names go dark while Mullvad is connected. This option marks the
             # mesh interface's traffic with the mark Mullvad lets through
             # (`0x00000f41`), and turns `networking.nftables` on to do it. Off
@@ -255,7 +255,7 @@
 
             firewall = {
               # `firewall.allowedTCPPorts`: these ports, on the mesh interface
-              # and nowhere else. 22 is sshd, so `ssh alpha.home.ray` works
+              # and nowhere else. 22 is sshd, so `ssh alpha.home.iroh` works
               # from any node — and the same port stays closed to the LAN and
               # the internet, which is the point of publishing over the mesh.
               allowedTCPPorts = [ 22 ];
@@ -274,7 +274,7 @@
               # trusted = false;
             };
 
-            # `settings`: node settings by the name `ray config` gives them,
+            # `settings`: node settings by the name `irohif config` gives them,
             # all strings. They are the `[settings]` table of the generated
             # file; a setting the file does not name is back to its default on
             # every start, so this is configuration, not state. An unknown name
@@ -283,7 +283,7 @@
             # `interface` belongs to the option above, `firewall.enabled`
             # defaults to "off" (the NixOS firewall guards the interface) and
             # `on-demand` defaults to "off" (a static mesh holds a connection
-            # to every peer, which is what lets `ray status` — and `ray-cache`
+            # to every peer, which is what lets `irohif status` — and `irohif-cache`
             # — say who is online). Those three are the module's; override any
             # of them here.
             settings = {
@@ -307,23 +307,23 @@
             # `configFile` is read-only and needs no setting: it is the TOML
             # file generated from everything above, the daemon's whole
             # configuration. Read it to see what the daemon was told —
-            # `nix build .#nixosConfigurations.gateway.config.services.rayfish.configFile`
+            # `nix build .#nixosConfigurations.gateway.config.services.irohif.configFile`
             # prints its path.
           };
 
-          services.ray-cache = {
-            # `enable`: run `ray-cache`, the loopback substituter every build
+          services.irohif-cache = {
+            # `enable`: run `irohif-cache`, the loopback substituter every build
             # on this machine asks first. It answers `/nix-cache-info` itself
             # and fans a narinfo lookup out to the caches of the peers the
             # daemon reports as connected, so Nix sees one cache that is either
             # up or 404 — never a peer that is offline.
             enable = true;
 
-            # `package`: the package providing `ray-cache`. The default is
-            # `services.rayfish.package` — the same workspace, so the same build
+            # `package`: the package providing `irohif-cache`. The default is
+            # `services.irohif.package` — the same workspace, so the same build
             # — which is why nothing is set here.
 
-            # `port`: the port `ray-cache` listens on, on 127.0.0.1 only. It is
+            # `port`: the port `irohif-cache` listens on, on 127.0.0.1 only. It is
             # Nix's local substituter and never faces the mesh, so it is not
             # opened in the firewall; change it only to dodge a taken port, and
             # the substituter entry follows.
@@ -337,7 +337,7 @@
             # it is for.
             priority = 30;
 
-            # `peers`: the peer names to ask, by `ray status` name. Empty — the
+            # `peers`: the peer names to ask, by `irohif status` name. Empty — the
             # default — asks every peer the daemon reports as connected, which
             # is what a mesh of mutually trusted machines wants. Name a subset
             # to keep a slow, metered or less trusted peer out of the lookups;
@@ -363,7 +363,7 @@
             # signing keys, added to `nix.settings.trusted-public-keys`. Every
             # Nix checks a substituted path's signature, so without a peer's
             # key here every path from that peer is refused as unsigned and
-            # rebuilt locally. This is a real key from the rayfish test suite;
+            # rebuilt locally. This is a real key from the iroh-interface test suite;
             # replace it with the `.public` half of the key that
             # `nix-store --generate-binary-cache-key` writes on the serving
             # machine.
@@ -404,12 +404,12 @@
             (
               { ... }:
               {
-                # `networking.hostName`: not a rayfish option — the mesh knows
+                # `networking.hostName`: not an irohif option — the mesh knows
                 # this machine by its peer name — but each host needs its own
                 # name for the prompt and the journal.
                 networking.hostName = "alpha";
 
-                services.rayfish = {
+                services.irohif = {
                   # `exitNode.use`: the peer this machine's internet traffic
                   # leaves through, by peer name. It has to carry
                   # `exitNode = true`, and it cannot be this node.
@@ -444,7 +444,7 @@
                 # `networking.hostName`: this machine's own name, as on alpha.
                 networking.hostName = "beta";
 
-                services.ray-cache = {
+                services.irohif-cache = {
                   # `serve`: this machine's `/nix/store`, published to the
                   # mesh with harmonia, so the other nodes are clients of this
                   # cache. The cache is reachable at this machine's mesh
@@ -499,7 +499,7 @@
                 # `networking.hostName`: this machine's own name, as on alpha.
                 networking.hostName = "gateway";
 
-                services.rayfish = {
+                services.irohif = {
                   # `tor.exitEgress.enable`: run `services.tor` as a client
                   # with its TransPort on 127.0.0.1:9040 and its DNSPort on
                   # 127.0.0.1:9053, and open those two ports on the mesh
@@ -533,12 +533,12 @@
       };
     };
 
-  # Future: ray-cache
+  # Future: irohif-cache
   #
   # The router asks every connected peer at once and takes the first answer,
   # so there is no load spreading: the same fast peer serves every path it has
   # while the others are asked anyway. Per-peer priority does not exist either
-  # — every listed peer is equal, and `services.ray-cache.peers` only decides
+  # — every listed peer is equal, and `services.irohif-cache.peers` only decides
   # who is asked, not who wins.
   #
   # Both want a policy that is not implemented yet: prefer the fastest

@@ -68,7 +68,7 @@ pub enum IpcMessage {
     Leave {
         name: String,
     },
-    /// Rename a saved network on this node only (`ray rename`). Like a join
+    /// Rename a saved network on this node only (`irohif rename`). Like a join
     /// alias, the name is local: peers and the signed blob keep their own.
     /// Mutating (root/operator).
     RenameNetwork {
@@ -122,7 +122,7 @@ pub enum IpcMessage {
         index: usize,
     },
     FirewallShow,
-    /// `ray firewall test`: how the local firewall would treat a new packet from
+    /// `irohif firewall test`: how the local firewall would treat a new packet from
     /// (`In`) or to (`Out`) `peer`, and what decided it. Nothing is sent and no
     /// conntrack state is recorded. `peer` is resolved like `FirewallAdd`'s, and
     /// only on `network` when one is given. `port` is `None` for ICMP. Open
@@ -143,7 +143,7 @@ pub enum IpcMessage {
         suggestions: SuggestedFirewall,
     },
     /// Read the current suggested firewall rules for a network (open, like other
-    /// reads). Used by `ray firewall suggest` (read-modify-write) and `ray apply`.
+    /// reads). Used by `irohif firewall suggest` (read-modify-write) and `irohif apply`.
     FirewallSuggestions {
         network: String,
     },
@@ -170,7 +170,7 @@ pub enum IpcMessage {
         deny: Vec<FirewallRuleView>,
     },
     /// Add (`allow=true`) or remove (`allow=false`) a peer from a network's
-    /// exit-node allow list (`ray exit-node allow|disallow <net> <peer>`). `peer`
+    /// exit-node allow list (`irohif exit-node allow|disallow <net> <peer>`). `peer`
     /// is a resolved peer identity (hex) or `"*"` (any member). A non-empty list
     /// makes this node offer itself as an exit node and gates real forwarding;
     /// the daemon also advertises the offer in the signed blob. Mutating.
@@ -180,9 +180,9 @@ pub enum IpcMessage {
         allow: bool,
     },
     /// Select (`peer = Some`) or clear (`peer = None`) the exit node this node
-    /// routes all non-mesh traffic through (`ray exit-node use|none <net>`).
+    /// routes all non-mesh traffic through (`irohif exit-node use|none <net>`).
     /// `peer` is a hostname / mesh IP / short id, validated against the roster
-    /// (must advertise `exit_node`). Mutating; takes effect on the next `ray up`.
+    /// (must advertise `exit_node`). Mutating; takes effect on the next `irohif up`.
     ///
     /// `tor` (`--tor`) asks that gateway to send this node's traffic through its
     /// Tor client instead of its own uplink. Only a static mesh can: the flag it
@@ -200,26 +200,26 @@ pub enum IpcMessage {
     ExitNodeStatus {
         network: Option<String>,
     },
-    /// Read the IPv4 listener bridge's state (`ray v4-bridge`, open read).
+    /// Read the IPv4 listener bridge's state (`irohif v4-bridge`, open read).
     V4BridgeShow,
     SetHostname {
         network: String,
         hostname: String,
     },
-    /// Bind a local, per-network alias to a user/device identity (`ray alias set`).
+    /// Bind a local, per-network alias to a user/device identity (`irohif alias set`).
     /// Node-local only: never rides the signed blob. `identity` is already
-    /// canonicalized to the string `ray identityof` prints. Mutating (root/operator).
+    /// canonicalized to the string `irohif identityof` prints. Mutating (root/operator).
     AliasSet {
         network: String,
         identity: String,
         alias: String,
     },
-    /// Remove a local alias by its name (`ray alias rm`). Mutating.
+    /// Remove a local alias by its name (`irohif alias rm`). Mutating.
     AliasRemove {
         network: String,
         alias: String,
     },
-    /// List a network's local aliases (`ray alias list`). Open read.
+    /// List a network's local aliases (`irohif alias list`). Open read.
     AliasList {
         network: String,
     },
@@ -227,21 +227,21 @@ pub enum IpcMessage {
     AliasListResponse {
         aliases: BTreeMap<String, String>,
     },
-    /// Create a local network group/folder (`ray group create`). Mutating.
+    /// Create a local network group/folder (`irohif group create`). Mutating.
     GroupCreate {
         name: String,
     },
-    /// Rename a local network group/folder (`ray group rename`). Mutating.
+    /// Rename a local network group/folder (`irohif group rename`). Mutating.
     GroupRename {
         name: String,
         new_name: String,
     },
-    /// Delete a local network group/folder (`ray group delete`), leaving its
+    /// Delete a local network group/folder (`irohif group delete`), leaving its
     /// networks ungrouped. Mutating.
     GroupDelete {
         name: String,
     },
-    /// List local network groups in display order (`ray group list`). Open read.
+    /// List local network groups in display order (`irohif group list`). Open read.
     GroupList,
     /// Response to `GroupList`.
     GroupListResponse {
@@ -284,7 +284,7 @@ pub enum IpcMessage {
         done: bool,
     },
     ListFiles,
-    /// Cancel a queued outbound send (`ray files cancel <id>`). Only reaches
+    /// Cancel a queued outbound send (`irohif files cancel <id>`). Only reaches
     /// sends still waiting in the outbox; a delivered offer is the peer's now.
     CancelSend {
         id: u64,
@@ -297,7 +297,7 @@ pub enum IpcMessage {
         id: u64,
         output: Option<String>,
     },
-    /// Decline a pending inbound offer (`ray files reject <id>`). Local only:
+    /// Decline a pending inbound offer (`irohif files reject <id>`). Local only:
     /// the entry leaves the queue and nothing is sent to the sender, so their
     /// offer is left unpulled exactly as if it had been ignored.
     RejectFile {
@@ -311,7 +311,7 @@ pub enum IpcMessage {
     /// List this user's paired devices (enumerated from the network rosters).
     /// Reply: [`IpcMessage::PairedDevices`].
     ListPairedDevices,
-    /// Revoke one of this user's paired devices (`ray unpair`). Primary-only.
+    /// Revoke one of this user's paired devices (`irohif unpair`). Primary-only.
     /// Saves the revocation, nullifies the device's cert in the signed blob of
     /// every network this node coordinates and severs it there, then tells the
     /// device to wipe its own cert until it confirms. Reply: [`IpcMessage::Ok`] /
@@ -344,15 +344,15 @@ pub enum IpcMessage {
         network: NetworkName,
         recipient: EndpointId,
     },
-    /// `ray invitations`: received private invitations, metadata only. Open
+    /// `irohif invitations`: received private invitations, metadata only. Open
     /// read.
     Invitations,
-    /// `ray invitations accept <id>`: join the invitation's network.
+    /// `irohif invitations accept <id>`: join the invitation's network.
     InvitationAccept {
         id: String,
         hostname: Option<MachineHostname>,
     },
-    /// `ray invitations decline <id>`: refuse it and block the sender.
+    /// `irohif invitations decline <id>`: refuse it and block the sender.
     InvitationDecline {
         id: String,
     },
@@ -397,30 +397,30 @@ pub enum IpcMessage {
     AdminList {
         network: String,
     },
-    /// `ray connect <identity>`: request a direct 2-peer connection. Dials the
+    /// `irohif connect <identity>`: request a direct 2-peer connection. Dials the
     /// identity (or a LAN sighting) on the connect ALPN and waits for the
     /// recipient's approval.
     Connect {
         peer: String,
         hostname: Option<String>,
     },
-    /// `ray connections`: list pending incoming connect requests. Open read.
+    /// `irohif connections`: list pending incoming connect requests. Open read.
     Connections,
-    /// `ray connections approve <id>`: approve a pending connect request by short
+    /// `irohif connections approve <id>`: approve a pending connect request by short
     /// id, minting a 2-peer network with the requester pre-approved.
     ApproveConnection {
         id: String,
     },
-    /// `ray connect deny <id>`: drop a pending connect request and block the
+    /// `irohif connect deny <id>`: drop a pending connect request and block the
     /// requester on the connect channel.
     ConnectDeny {
         id: String,
     },
-    /// `ray mdns scan`: list rayfish nodes seen on the LAN over mDNS. A sighting
+    /// `irohif mdns scan`: list irohif nodes seen on the LAN over mDNS. A sighting
     /// is not a relationship, so this is an open read.
     /// Reply: [`IpcMessage::LanPeersList`].
     ListLanPeers,
-    /// `ray ping <peer>`: active liveness probe. Resolves `peer`, sends `count`
+    /// `irohif ping <peer>`: active liveness probe. Resolves `peer`, sends `count`
     /// echo probes over the mesh connection, and returns per-probe RTTs. Open
     /// read, like `Status`.
     Ping {
@@ -428,13 +428,13 @@ pub enum IpcMessage {
         count: u32,
         interval_ms: u64,
     },
-    /// `ray netcheck`: local endpoint diagnostics (bound port, home relay,
+    /// `irohif netcheck`: local endpoint diagnostics (bound port, home relay,
     /// reachability). Open read.
     Netcheck,
     /// Set one settings key (`config::settings`), whatever store backs it: the
     /// daemon dispatches on the key's scope, so this one variant serves
-    /// `ray config set`, `ray mdns`, `ray firewall on|off|reject|default`,
-    /// `ray files download-dir|download-user`.
+    /// `irohif config set`, `irohif mdns`, `irohif firewall on|off|reject|default`,
+    /// `irohif files download-dir|download-user`.
     /// `value` is the raw word; the registry parses it.
     ///
     /// Routed through the daemon rather than written client-side so the write
@@ -452,11 +452,11 @@ pub enum IpcMessage {
         #[serde(default)]
         replace: bool,
     },
-    /// Reset a global config key to its default (`ray config unset`). Mutation.
+    /// Reset a global config key to its default (`irohif config unset`). Mutation.
     ConfigUnset {
         key: NodeKey,
     },
-    /// Read global config keys (`ray config get`), answered with `ConfigValues`.
+    /// Read global config keys (`irohif config get`), answered with `ConfigValues`.
     /// `key = None` returns every key. Open read, like `Status` — routed through
     /// the daemon so reads and writes agree on which config dir is authoritative.
     ConfigGet {
@@ -525,7 +525,7 @@ pub enum IpcMessage {
     NetcheckResponse {
         /// Bound UDP port of the shared endpoint.
         bound_port: u16,
-        /// True when the bound port is the fixed `RAYFISH_LISTEN_PORT` (manually
+        /// True when the bound port is the fixed `IROHIF_LISTEN_PORT` (manually
         /// forwardable); false when the daemon fell back to an ephemeral port.
         port_is_fixed: bool,
         /// Home relay URL the endpoint currently prefers.
@@ -552,7 +552,7 @@ pub enum IpcMessage {
         /// get a TCP RST / ICMP-unreachable reply instead of a silent drop.
         #[serde(default)]
         reject: bool,
-        /// Global kill switch (`ray firewall off`). When true the firewall is not
+        /// Global kill switch (`irohif firewall off`). When true the firewall is not
         /// enforcing: every packet is allowed regardless of rules/defaults.
         #[serde(default)]
         disabled: bool,
@@ -567,11 +567,11 @@ pub enum IpcMessage {
         identity: String,
         action: Action,
         /// The rule that decided, with its index in `FirewallState::rules` (its
-        /// `ray firewall show` number). `None` when a default decided, or the
+        /// `irohif firewall show` number). `None` when a default decided, or the
         /// firewall is off.
         rule_index: Option<usize>,
         rule: Option<FirewallRuleView>,
-        /// The firewall is off (`ray firewall off`): every packet passes.
+        /// The firewall is off (`irohif firewall off`): every packet passes.
         disabled: bool,
         /// Denied with REJECT mode on: answered instead of dropped.
         reject: bool,
@@ -679,7 +679,7 @@ pub struct FirewallRuleView {
     pub suggested_by: Option<String>,
 }
 
-/// The IPv4 listener bridge as shown by `ray v4-bridge`.
+/// The IPv4 listener bridge as shown by `irohif v4-bridge`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V4BridgeView {
     /// The `v4-bridge` setting.
@@ -698,14 +698,14 @@ pub struct V4BridgeView {
     pub in_app_helper: bool,
 }
 
-/// Exit-node state for one network as shown by `ray exit-node status`.
+/// Exit-node state for one network as shown by `irohif exit-node status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitNodeStatusView {
     pub network: String,
-    /// This node's own allow list (`ray exit-node allow`): `"*"` or peer
+    /// This node's own allow list (`irohif exit-node allow`): `"*"` or peer
     /// identities. Non-empty means this node offers itself as an exit node.
     pub allow: Vec<String>,
-    /// The exit peer this node routes non-mesh traffic through (`ray exit-node
+    /// The exit peer this node routes non-mesh traffic through (`irohif exit-node
     /// use`), as a display string, or `None` for direct egress.
     pub using: Option<String>,
     /// Roster peers advertising `exit_node` (display strings: hostname or short
@@ -724,7 +724,7 @@ pub struct ExitNodeStatusView {
     ///
     /// The selection is config and the tunnel is kernel state, and they are
     /// deliberately allowed to disagree: a gateway that stops being usable does
-    /// not clear the config, so `ray exit-node status` still shows what to change.
+    /// not clear the config, so `irohif exit-node status` still shows what to change.
     /// The reason can change without a new selection, for example when the
     /// gateway republishes a family claim.
     #[serde(default)]
@@ -736,7 +736,7 @@ pub struct ExitNodeStatusView {
     #[serde(default)]
     pub tunnel_v6: bool,
     /// This selection must leave through the gateway's Tor client
-    /// (`exit_node_tor`: `[exit] tor`, or `ray exit-node use --tor`). Always
+    /// (`exit_node_tor`: `[exit] tor`, or `irohif exit-node use --tor`). Always
     /// false when `using` is `None`.
     #[serde(default)]
     pub tor: bool,
@@ -772,7 +772,7 @@ pub struct AdminInfo {
 /// but whose device id is not.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PairedDeviceInfo {
-    /// The device's transport endpoint id (what `ray unpair` revokes).
+    /// The device's transport endpoint id (what `irohif unpair` revokes).
     pub device_id: EndpointId,
     /// Short id form for display.
     pub short_id: String,
@@ -962,11 +962,11 @@ pub struct KickTarget {
     pub primary: bool,
 }
 
-/// One rayfish node seen on the local network over mDNS. A sighting says only
+/// One irohif node seen on the local network over mDNS. A sighting says only
 /// that the node exists and where it is; it carries no membership or trust.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LanPeerInfo {
-    /// The peer's transport endpoint id (what `ray connect` accepts for a
+    /// The peer's transport endpoint id (what `irohif connect` accepts for a
     /// neighbour on the LAN).
     pub endpoint_id: EndpointId,
     /// Short id form for display.
@@ -1006,7 +1006,7 @@ pub struct PendingRequestInfo {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OutboxFileInfo {
     pub id: u64,
-    /// The peer name as given to `ray send` (hostname or short id).
+    /// The peer name as given to `irohif send` (hostname or short id).
     pub peer: String,
     pub filename: String,
     pub size: u64,
@@ -1060,7 +1060,7 @@ pub enum TransferFileState {
 ///
 /// The network is registered from its verified roster blob (that ride is not
 /// version-gated), but the versioned mesh ALPN refuses every dial, so no peer on
-/// it is reachable until one side is upgraded. Carried per network so `ray
+/// it is reachable until one side is upgraded. Carried per network so `irohif
 /// status` can name both versions instead of just saying "incompatible".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeshVersionMismatch {
@@ -1084,7 +1084,7 @@ pub struct InactiveNetwork {
     /// attempt has failed.
     #[serde(default)]
     pub reason: Option<String>,
-    /// The network as the daemon's config last saved it, so `ray status` can
+    /// The network as the daemon's config last saved it, so `irohif status` can
     /// show the group, its roster and its join code while the restore retries
     /// instead of a bare name with nothing under it. Every peer in it reads
     /// offline: there is no registration yet, so there is no link to any of
@@ -1100,7 +1100,7 @@ pub struct NodeStatus {
     pub mdns_enabled: bool,
     /// Whether the VPN is active (TUN up, networks connected) or on standby.
     pub active: bool,
-    /// What to share for `ray connect`: the paired user identity, or this
+    /// What to share for `irohif connect`: the paired user identity, or this
     /// endpoint when unpaired. `None` from daemons that predate it.
     #[serde(default)]
     pub identity: Option<EndpointId>,
@@ -1115,11 +1115,11 @@ pub struct NodeStatus {
     pub packets_tx: u64,
     pub bytes_rx: u64,
     pub bytes_tx: u64,
-    /// Incoming file offers awaiting `ray files accept` (global, not
+    /// Incoming file offers awaiting `irohif files accept` (global, not
     /// per-network). Shown in the status "pending" summary.
     #[serde(default)]
     pub pending_files: usize,
-    /// Incoming `ray connect` requests awaiting `ray connections approve`
+    /// Incoming `irohif connect` requests awaiting `irohif connections approve`
     /// (global). Shown in the status "pending" summary.
     #[serde(default)]
     pub pending_connects: usize,
@@ -1140,7 +1140,7 @@ pub struct NodeStatus {
     /// Nodes seen on the LAN over mDNS that we do not already share a
     /// network with, i.e. the ones still to link up with. Peers we do share
     /// a network with are omitted: they show in `networks` instead. Empty
-    /// when mDNS is off. `ray mdns scan` lists the full set.
+    /// when mDNS is off. `irohif mdns scan` lists the full set.
     #[serde(default)]
     pub lan_peers: Vec<LanPeerInfo>,
     /// Local network groups/folders in display order (sorted by `created_at`
@@ -1170,35 +1170,35 @@ pub struct NetworkStatus {
     pub member_count: usize,
     pub peers: Vec<PeerStatus>,
     /// Suggested firewall rules queued for review on this node for this network
-    /// (`ray firewall pending <net>`). Surfaced in the status summary.
+    /// (`irohif firewall pending <net>`). Surfaced in the status summary.
     #[serde(default)]
     pub pending_suggestions: usize,
     /// Peers awaiting live approval on this network — coordinator-only
-    /// (`ray requests <net>` / `ray accept`). Surfaced in the status summary.
+    /// (`irohif requests <net>` / `irohif accept`). Surfaced in the status summary.
     #[serde(default)]
     pub pending_requests: usize,
     /// Node-local aliases for this network (`alias name -> identity string`,
-    /// set via `ray alias`). Display-only and never in the signed blob; also
-    /// seeds `ray apply`'s `aliases:` map.
+    /// set via `irohif alias`). Display-only and never in the signed blob; also
+    /// seeds `irohif apply`'s `aliases:` map.
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
     /// Per-network ephemeral auto-kick TTL in seconds, if the policy is on
-    /// (`ray ephemeral <net> <dur>`). `None` = off. Shown on the network line.
+    /// (`irohif ephemeral <net> <dur>`). `None` = off. Shown on the network line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ephemeral_ttl_secs: Option<u64>,
     /// The exit peer this node routes non-mesh traffic through on this network
-    /// (`ray exit-node use`), as a display string, or `None` for direct egress.
+    /// (`irohif exit-node use`), as a display string, or `None` for direct egress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub my_exit_node: Option<String>,
     /// True when this node offers itself as an exit node on this network (its
-    /// `exit_allow` list is non-empty). Without it, `ray status` would show every
+    /// `exit_allow` list is non-empty). Without it, `irohif status` would show every
     /// peer's exit offer but never your own.
     #[serde(default)]
     pub exit_offering: bool,
     /// Set when this network's signed record advertises a mesh protocol version
     /// this daemon does not speak. The network is registered (its roster came
     /// from the verified blob) but every dial on it fails the ALPN gate, so
-    /// `ray status` marks it incompatible instead of showing it as healthy.
+    /// `irohif status` marks it incompatible instead of showing it as healthy.
     #[serde(default)]
     pub incompatible: Option<MeshVersionMismatch>,
     /// Local folder/group this network is assigned to on this device, if any.
@@ -1217,13 +1217,13 @@ pub struct NetworkStatus {
 pub enum NetworkRole {
     Coordinator,
     Member,
-    /// An auto-minted 2-peer direct connection (`ray connect`). Display-only: the
-    /// node is structurally still the coordinator or a member, but `ray status`
+    /// An auto-minted 2-peer direct connection (`irohif connect`). Display-only: the
+    /// node is structurally still the coordinator or a member, but `irohif status`
     /// surfaces these as `direct` and hides the (non-shareable) room id.
     Direct,
     /// The roster comes from the declarative file rather than a signed record.
     /// Nobody admits anyone, so there is no coordinator to be and nothing to
-    /// join with: `ray status` surfaces these as `static`, with no group mode
+    /// join with: `irohif status` surfaces these as `static`, with no group mode
     /// and no join code.
     Static,
 }
@@ -1241,7 +1241,7 @@ pub struct PeerStatus {
     /// True when a mesh dial to this peer last failed because it speaks an
     /// incompatible mesh protocol version (the ALPN gate rejected it). Such a
     /// peer can't connect and would otherwise look identical to a plain offline
-    /// peer; status flags it so the user knows to update rayfish. Cleared on any
+    /// peer; status flags it so the user knows to update irohif. Cleared on any
     /// successful (re)connection.
     #[serde(default)]
     pub incompatible: bool,
@@ -1262,7 +1262,7 @@ pub struct PeerStatus {
     #[serde(default)]
     pub exit_node: bool,
     /// True when this is the peer we currently route our internet traffic through
-    /// (`ray exit-node use`). Distinguishes the one exit node actually carrying our
+    /// (`irohif exit-node use`). Distinguishes the one exit node actually carrying our
     /// traffic from the others that merely offer.
     #[serde(default)]
     pub exit_in_use: bool,
@@ -1274,7 +1274,7 @@ pub struct PeerStatus {
     pub is_coordinator: bool,
 }
 
-/// Three-state peer liveness for `ray status`.
+/// Three-state peer liveness for `irohif status`.
 #[derive(
     Debug,
     Clone,
@@ -1574,11 +1574,11 @@ pub fn socket_path() -> PathBuf {
         return path.clone();
     }
     if cfg!(windows) {
-        PathBuf::from(r"\\.\pipe\rayfish")
+        PathBuf::from(r"\\.\pipe\irohif")
     } else if cfg!(target_os = "macos") {
-        PathBuf::from("/var/run/rayfish.sock")
+        PathBuf::from("/var/run/irohif.sock")
     } else {
-        PathBuf::from("/var/run/rayfish/rayfish.sock")
+        PathBuf::from("/var/run/irohif/irohif.sock")
     }
 }
 
@@ -1600,9 +1600,9 @@ pub async fn connect() -> Result<IpcFramed> {
 #[cfg(unix)]
 fn connect_error_context(error: &std::io::Error) -> &'static str {
     if error.kind() == std::io::ErrorKind::PermissionDenied {
-        "not authorized to connect to the rayfish daemon"
+        "not authorized to connect to the irohif daemon"
     } else {
-        "daemon not running; start it with: systemctl start rayfish"
+        "daemon not running; start it with: systemctl start irohif"
     }
 }
 
@@ -1611,7 +1611,7 @@ pub async fn connect() -> Result<IpcFramed> {
     const PIPE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
     let deadline = Instant::now() + PIPE_CONNECT_TIMEOUT;
     let stream = loop {
-        match ClientOptions::new().open(r"\\.\pipe\rayfish") {
+        match ClientOptions::new().open(r"\\.\pipe\irohif") {
             Ok(stream) => break stream,
             Err(error) => match classify_pipe_open_error(&error) {
                 PipeOpenError::Busy if Instant::now() < deadline => {
@@ -1619,15 +1619,15 @@ pub async fn connect() -> Result<IpcFramed> {
                 }
                 PipeOpenError::Busy => {
                     anyhow::bail!(
-                        "Rayfish service pipe remained busy for {PIPE_CONNECT_TIMEOUT:?}; retry later"
+                        "The irohif service pipe remained busy for {PIPE_CONNECT_TIMEOUT:?}; retry later"
                     )
                 }
                 PipeOpenError::NotFound => {
-                    return Err(error).context("daemon not running; start the Rayfish service");
+                    return Err(error).context("daemon not running; start the irohif service");
                 }
                 PipeOpenError::Other(code) => {
                     return Err(error).context(format!(
-                        "cannot connect to Rayfish service pipe (Windows error {code})"
+                        "cannot connect to irohif service pipe (Windows error {code})"
                     ));
                 }
             },
@@ -1661,17 +1661,17 @@ const LOCAL_SYSTEM_SID: &str = "S-1-5-18";
 
 /// Refuse a pipe that some other account is squatting on.
 ///
-/// Reaching `\\.\pipe\rayfish` proves nothing by itself. Any process may create
+/// Reaching `\\.\pipe\irohif` proves nothing by itself. Any process may create
 /// a named pipe under any name not already taken, so if the service is not
 /// running, an unprivileged one can sit on that name and collect whatever the
-/// next `ray` command sends it. The client has to establish that the far end
+/// next `irohif` command sends it. The client has to establish that the far end
 /// really is the service before it says anything to it.
 ///
 /// This asks the kernel who owns the pipe object rather than asking the server
 /// process about itself. Owner is the right question anyway, but the reason it
 /// is asked this way is that the obvious version does not work: reading the
 /// server's token means `OpenProcess` against a LocalSystem service, which a
-/// standard user is not allowed to do. Every unprivileged `ray status` failed
+/// standard user is not allowed to do. Every unprivileged `irohif status` failed
 /// there, after opening the pipe perfectly well, and the daemon it had just
 /// connected to was reported as not running.
 ///
@@ -1704,7 +1704,7 @@ fn verify_windows_server_is_local_system(stream: &NamedPipeClient) -> Result<()>
     };
     anyhow::ensure!(
         status == ERROR_SUCCESS && !owner.is_null(),
-        "cannot read the owner of the Rayfish service pipe (Windows error {status})"
+        "cannot read the owner of the irohif service pipe (Windows error {status})"
     );
     // `owner` points into `descriptor`, so it has to be read out before the free.
     let sid = unsafe { sid_to_string(owner) };
@@ -1717,7 +1717,7 @@ fn verify_windows_server_is_local_system(stream: &NamedPipeClient) -> Result<()>
     Ok(())
 }
 
-/// Format a SID the way `ray` and the settings file spell one, `S-1-5-...`.
+/// Format a SID the way `irohif` and the settings file spell one, `S-1-5-...`.
 ///
 /// # Safety
 ///
@@ -1732,7 +1732,7 @@ unsafe fn sid_to_string(sid: PSID) -> Result<String> {
     let mut text = std::ptr::null_mut();
     anyhow::ensure!(
         unsafe { ConvertSidToStringSidW(sid, &mut text) } != 0 && !text.is_null(),
-        "cannot format the Rayfish service pipe owner SID"
+        "cannot format the irohif service pipe owner SID"
     );
     let mut len = 0;
     unsafe {
@@ -1888,7 +1888,7 @@ mod tests {
     fn connect_errors_name_the_ray_binary_and_tell_refusal_apart() {
         use std::io::{Error, ErrorKind};
         let missing = connect_error_context(&Error::from(ErrorKind::NotFound));
-        assert!(missing.contains("systemctl start rayfish"), "{missing}");
+        assert!(missing.contains("systemctl start irohif"), "{missing}");
         let refused = connect_error_context(&Error::from(ErrorKind::PermissionDenied));
         assert!(refused.contains("not authorized"), "{refused}");
     }
@@ -1968,7 +1968,7 @@ mod tests {
         // service on the machine. Assumes the suite is not run as LocalSystem,
         // which would make the process indistinguishable from the daemon and is
         // not how anyone runs `cargo test`.
-        let name = r"\\.\pipe\rayfish-test-owner-is-not-local-system";
+        let name = r"\\.\pipe\irohif-test-owner-is-not-local-system";
         let _server = ServerOptions::new()
             .create(name)
             .expect("create a pipe under a name reserved for this test");
@@ -2168,7 +2168,7 @@ mod tests {
                 // `using: gw` reads as a tunnel that is carrying traffic.
                 assert!(networks[0].not_in_effect.is_some());
                 // The gateway's own Tor clients travel with the reply: they are
-                // what `ray exit-node status` lists for a gateway that carries
+                // what `irohif exit-node status` lists for a gateway that carries
                 // somebody through Tor.
                 assert_eq!(networks[0].tor_clients, vec!["carried".to_string()]);
             }
@@ -2458,8 +2458,8 @@ mod tests {
 
     #[test]
     fn config_mutation_messages_roundtrip() {
-        // Every single-value setting rides these three variants (`ray mdns`,
-        // `ray config set`, `ray files download-dir`, `ray firewall off`, ...);
+        // Every single-value setting rides these three variants (`irohif mdns`,
+        // `irohif config set`, `irohif files download-dir`, `irohif firewall off`, ...);
         // the wire types must survive the named-map codec.
         for msg in [
             IpcMessage::ConfigSet {

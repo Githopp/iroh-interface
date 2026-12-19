@@ -7,8 +7,8 @@
 # against, so the deployed binary runs as-is.
 FROM ubuntu:22.04
 
-# systemd/systemd-sysv/dbus: PID 1 and service management, so `ray up`,
-#   `systemctl restart rayfish` and the stop/start steps take the real code path.
+# systemd/systemd-sysv/dbus: PID 1 and service management, so `irohif up`,
+#   `systemctl restart irohif` and the stop/start steps take the real code path.
 # openssh-server: the harness dials in; openssh-client: tests/e2e/ssh dials out.
 # rsync: `just scp`. python3: the TCP/UDP probes. procps: `pkill`, used to stop
 #   those probes (without it, listeners leak between steps).
@@ -27,7 +27,7 @@ RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https
 #
 # tracefs is masked because it is not namespaced: every container shares the
 # host kernel's one `/sys/kernel/tracing`, so all the nodes' daemons open the
-# same `instances/rayfish` and read the same *consuming* `trace_pipe`. One
+# same `instances/irohif` and read the same *consuming* `trace_pipe`. One
 # node's listen event is then delivered to whichever daemon reads first, and the
 # node that opened the socket falls back to its timer. Left mounted, that makes
 # `src/listen_events.rs` deliver on a real host and at random here, and
@@ -48,9 +48,9 @@ RUN ssh-keygen -A \
 # share one bridge, so mDNS would give peers a discovery shortcut no real fleet
 # has. A drop-in survives the daemon rewriting its own unit on install, and the
 # `-` prefix keeps a failure here from aborting a unit that never retries.
-# `reset_state` wipes /etc/rayfish between runs, which is why this re-runs on
+# `reset_state` wipes /etc/irohif between runs, which is why this re-runs on
 # every start rather than being baked into the image.
-RUN mkdir -p /etc/systemd/system/rayfish.service.d
-COPY e2e-seed.conf /etc/systemd/system/rayfish.service.d/e2e.conf
+RUN mkdir -p /etc/systemd/system/irohif.service.d
+COPY e2e-seed.conf /etc/systemd/system/irohif.service.d/e2e.conf
 
 CMD ["/sbin/init"]

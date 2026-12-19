@@ -191,7 +191,7 @@ pub(crate) fn open_file(
 ///
 /// Without that ACE the pipe admitted only the three principals below, so a
 /// standard user was refused at `open()` and the reads-are-open-to-everyone arm
-/// of `check_authorized` was unreachable on Windows: `ray status` did not work
+/// of `check_authorized` was unreachable on Windows: `irohif status` did not work
 /// for anyone but an administrator, and reported the running service as down.
 pub(crate) fn pipe_descriptor(operator_sid: Option<&str>) -> Result<OwnedSecurityDescriptor> {
     OwnedSecurityDescriptor::from_sddl(&pipe_sddl(operator_sid))
@@ -210,7 +210,7 @@ pub(crate) fn pipe_descriptor(operator_sid: Option<&str>) -> Result<OwnedSecurit
 ///   members of the Administrators group" is set to the group, the service's own
 ///   pipe comes out owned by `S-1-5-32-544`. The client checks this field to
 ///   tell the real daemon from a squatter
-///   (`verify_windows_server_is_local_system` in `ray-proto/src/ipc.rs`), so it
+///   (`verify_windows_server_is_local_system` in `irohif-proto/src/ipc.rs`), so it
 ///   has to be a value that does not move with local policy. Nothing short of
 ///   LocalSystem or `SeRestorePrivilege` can write this SID, which is the point.
 /// - `D:P` protected DACL: it inherits nothing, so what follows is the whole
@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn pipe_admits_authenticated_users_for_reads_only() {
         // The Windows counterpart of the IPC socket's 0666. Losing this ACE
-        // takes `ray status` away from every non-administrator and makes the
+        // takes `irohif status` away from every non-administrator and makes the
         // running daemon report itself as down.
         let operator = "S-1-5-21-1-2-3-1001";
         assert!(pipe_sddl(None).contains("(A;;GRGW;;;AU)"));
@@ -709,7 +709,7 @@ mod tests {
         // default is not LocalSystem everywhere: where the "default owner for
         // objects created by members of the Administrators group" policy names
         // the group, the service's own pipe comes out owned by S-1-5-32-544 and
-        // every `ray` command refuses to talk to its own daemon.
+        // every `irohif` command refuses to talk to its own daemon.
         for sddl in [pipe_sddl(None), pipe_sddl(Some("S-1-5-21-1-2-3-1001"))] {
             assert!(sddl.starts_with("O:SY"), "owner not stamped: {sddl}");
         }
@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn zombie_reparse_policy_fails_closed() {
-        let path = Path::new(r"C:\ProgramData\rayfish");
+        let path = Path::new(r"C:\ProgramData\irohif");
         assert!(validate_config_file_attributes(0, path).is_ok());
         assert!(validate_config_file_attributes(FILE_ATTRIBUTE_REPARSE_POINT, path).is_err());
     }

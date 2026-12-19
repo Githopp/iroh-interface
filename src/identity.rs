@@ -1,4 +1,4 @@
-//! Persistent Ed25519 identity stored at `~/.config/rayfish/secret_key`.
+//! Persistent Ed25519 identity stored at `~/.config/irohif/secret_key`.
 //!
 //! The same keypair is used across restarts, giving each node a stable
 //! [`EndpointId`](iroh::EndpointId) and deterministic virtual IP.
@@ -95,7 +95,7 @@ mod tests {
         let _env_lock = CONFIG_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         unsafe {
-            std::env::set_var("RAYFISH_CONFIG_DIR", tmp.path());
+            std::env::set_var("IROHIF_CONFIG_DIR", tmp.path());
         }
 
         // The point of the function: asking must not be what creates it.
@@ -109,14 +109,14 @@ mod tests {
 
     #[test]
     fn device_cert_store_then_load() {
-        // Serialize against other tests that mutate `RAYFISH_CONFIG_DIR` (see
+        // Serialize against other tests that mutate `IROHIF_CONFIG_DIR` (see
         // `daemon::headless_tests`), since lib tests share one process and run
         // on parallel threads.
         let _env_lock = CONFIG_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         let tmp = tempfile::tempdir().unwrap();
         unsafe {
-            std::env::set_var("RAYFISH_CONFIG_DIR", tmp.path());
+            std::env::set_var("IROHIF_CONFIG_DIR", tmp.path());
         }
 
         let user = SecretKey::generate();

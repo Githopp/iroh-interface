@@ -2,7 +2,7 @@
 //!
 //! The completion path lives in the binary, not the library: it answers before
 //! the arguments are parsed and before the runtime starts, so the only honest
-//! way to test it is to run `ray` the way the installed stub does, with
+//! way to test it is to run `irohif` the way the installed stub does, with
 //! `COMPLETE` set and the line to complete after a `--`.
 
 use std::collections::HashSet;
@@ -10,22 +10,22 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ray_proto::settings::NodeKey;
+use irohif_proto::settings::NodeKey;
 
-const RAY: &str = env!("CARGO_BIN_EXE_ray");
+const IROHIF: &str = env!("CARGO_BIN_EXE_irohif");
 
 /// Run one completion request, as the stub would, and return the candidates.
 ///
 /// The fish protocol is one candidate per line, `value` or `value<TAB>help`,
 /// which is the easiest of the three to read back.
 fn complete(words: &[&str]) -> Vec<String> {
-    let out = Command::new(RAY)
+    let out = Command::new(IROHIF)
         .env("COMPLETE", "fish")
         .arg("--")
-        .arg("ray")
+        .arg("irohif")
         .args(words)
         .output()
-        .expect("run ray for completion");
+        .expect("run irohif for completion");
     assert!(
         out.status.success(),
         "completion exited {:?}: {}",
@@ -78,7 +78,7 @@ fn typing_narrows_to_what_still_matches() {
 
 /// Every canonical command name completes from its own spelling, alias or not.
 ///
-/// The alias handling above means `ray <TAB>` can show `ls` where the docs say
+/// The alias handling above means `irohif <TAB>` can show `ls` where the docs say
 /// `status`; what must not happen is a documented name that cannot be completed
 /// at all.
 #[test]
@@ -216,13 +216,13 @@ fn install_writes_where_each_shell_looks() {
     let config = home.path().join("config");
 
     let install = |shell: &str| {
-        let out = Command::new(RAY)
+        let out = Command::new(IROHIF)
             .args(["completions", shell, "--install"])
             .env("XDG_DATA_HOME", &data)
             .env("XDG_CONFIG_HOME", &config)
             .env("HOME", home.path())
             .output()
-            .expect("run ray completions --install");
+            .expect("run irohif completions --install");
         assert!(
             out.status.success(),
             "install {shell} failed: {}",
@@ -242,28 +242,28 @@ fn install_writes_where_each_shell_looks() {
         script
     };
 
-    let zsh = written(&data.join("zsh/site-functions/_ray"));
-    assert!(zsh.starts_with("#compdef ray"));
+    let zsh = written(&data.join("zsh/site-functions/_irohif"));
+    assert!(zsh.starts_with("#compdef irohif"));
     // Installed onto fpath, so the file is autoloaded by the first tab and the
     // `compdef` in it would only bind from the next one. The shim is what makes
     // that first tab answer.
-    assert!(zsh.contains("_comps[ray]"), "{zsh}");
+    assert!(zsh.contains("_comps[irohif]"), "{zsh}");
     assert!(zsh.contains("${+CURRENT}"), "{zsh}");
 
-    written(&data.join("bash-completion/completions/ray"));
-    written(&config.join("fish/completions/ray.fish"));
+    written(&data.join("bash-completion/completions/irohif"));
+    written(&config.join("fish/completions/irohif.fish"));
 }
 
 #[test]
 fn printing_a_stub_needs_no_write_access_anywhere() {
-    let out = Command::new(RAY)
+    let out = Command::new(IROHIF)
         .args(["completions", "zsh"])
         .output()
-        .expect("run ray completions");
+        .expect("run irohif completions");
     assert!(out.status.success());
     let script = String::from_utf8_lossy(&out.stdout);
-    assert!(script.starts_with("#compdef ray"), "{script}");
-    // Plain `ray` on the PATH: an absolute path here would stop working the
+    assert!(script.starts_with("#compdef irohif"), "{script}");
+    // Plain `irohif` on the PATH: an absolute path here would stop working the
     // moment the binary is upgraded and replaced on disk.
-    assert!(!script.contains(RAY), "{script}");
+    assert!(!script.contains(IROHIF), "{script}");
 }

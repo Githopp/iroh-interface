@@ -56,7 +56,7 @@ pub(crate) use exit_node::ExitTorTarget;
 // `warm_resume_member_network` in `create_join`.
 pub(crate) use runtime::SavedMemberNetwork;
 pub(crate) use select::*;
-// `run_daemon` is the public process entry point (called by `ray daemon`).
+// `run_daemon` is the public process entry point (called by `irohif daemon`).
 pub use bootstrap::run_daemon;
 // `build_headless` is the embedder (mobile) construction entry point.
 pub use bootstrap::build_headless;

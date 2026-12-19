@@ -519,7 +519,7 @@ fn lazy_dial_buffer_caps_total_retention_across_peers() {
 
 #[test]
 fn only_a_deliberate_leave_prunes_the_member() {
-    // A `ray leave` (LEAVE_CODE) is the only close a coordinator acts on by
+    // A `irohif leave` (LEAVE_CODE) is the only close a coordinator acts on by
     // pruning the member from the signed roster.
     assert!(CloseReason::Left.prunes_member());
     // A kick (the peer removed *us* from its view) must never evict the
@@ -1161,7 +1161,7 @@ fn exit_transit_refuses_the_gateways_own_network() {
 fn exit_transit_refuses_the_gateways_own_public_ip() {
     // The gateway's own public address is globally routable, but a packet
     // transited to it is local-delivered by the gateway's kernel, reaching its
-    // services without ever passing its rayfish inbound firewall. Refused: an
+    // services without ever passing its irohif inbound firewall. Refused: an
     // exit offer is a way to the internet, not into the gateway host.
     let peer = fresh_peer();
     let fw = SharedFirewall::new(firewall::FirewallConfig::default()); // deny inbound

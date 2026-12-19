@@ -1,4 +1,4 @@
-//! Magic DNS for the `.ray` TLD.
+//! Magic DNS for the `.iroh` TLD.
 //!
 //! This module (`mod.rs`) is the roster responder: it answers A, AAAA, PTR, and
 //! SOA queries for peer names. The resolver is reached via a magic IP
@@ -7,10 +7,10 @@
 //! the magic IP and hands them to [`resolver::Resolver`], which calls
 //! [`handle_query_with_short_names`] and forwards whatever it declines to the system upstreams.
 //!
-//! Outside `.ray` a name is answered only when the roster actually holds it: a
+//! Outside `.iroh` a name is answered only when the roster actually holds it: a
 //! `<host>.<network>` whose host is not a peer is declined so it can fall back
-//! to the real DNS. Inside `.ray` every name is answered here, a miss included,
-//! because no upstream can resolve a `.ray` name and only we can say it is gone.
+//! to the real DNS. Inside `.iroh` every name is answered here, a miss included,
+//! because no upstream can resolve a `.iroh` name and only we can say it is gone.
 //!
 //! Submodules: [`config`] (OS resolver integration), [`resolver`] (in-daemon
 //! resolver reached via the magic IP), [`packet`] (UDP reply synthesis).
@@ -49,7 +49,7 @@ pub const MAGIC_DNS_V4: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 53);
 /// drops anything sourced from the CGNAT range arriving on another interface,
 /// and our reply is synthesized with the magic IP as its source and injected
 /// into the TUN. The host route delivers the query fine; the reply dies in
-/// netfilter, so `.ray` resolution just times out. `200::/7` is ours alone and
+/// netfilter, so `.iroh` resolution just times out. `200::/7` is ours alone and
 /// nothing filters it.
 ///
 /// Needs no host route of its own: [`crate::tun::route_peer_range`] already
@@ -107,7 +107,7 @@ pub async fn update_hostname(
     hostname: &str,
     ipv6: Ipv6Addr,
 ) {
-    // A name with a dot would answer for another network's `<host>.<net>.ray`.
+    // A name with a dot would answer for another network's `<host>.<net>.iroh`.
     if !crate::hostname::is_valid_hostname(hostname) {
         report_invalid_hostname(network, hostname);
         return;
@@ -220,11 +220,11 @@ pub(crate) async fn handle_query(
 /// Answer a query from the roster, or return `None` for "not mine": the caller
 /// forwards those to the system resolver.
 ///
-/// Outside `.ray` we claim a name only when we can actually answer it. That is
+/// Outside `.iroh` we claim a name only when we can actually answer it. That is
 /// what keeps a network named `dev` from swallowing `zed.dev`: the lookup misses
 /// the roster, we decline it, and it goes upstream like any public name.
 ///
-/// Inside `.ray` the zone is ours whether or not the roster holds the name, so
+/// Inside `.iroh` the zone is ours whether or not the roster holds the name, so
 /// a miss is answered here with NXDOMAIN rather than declined. Declining it
 /// would put a public resolver's 86400 negative TTL on a name only we can ever
 /// resolve.
@@ -257,12 +257,12 @@ pub(crate) async fn handle_query_with_short_names(
     let suffix = format!(".{DNS_DOMAIN}");
 
     if name_lower == DNS_DOMAIN || name_lower.ends_with(&suffix) {
-        // Inside `.ray`, the zone is ours.
+        // Inside `.iroh`, the zone is ours.
         if is_soa {
             return Some(make_soa_response(&packet, &question.qname));
         }
         // A miss here is an authoritative answer, not a reason to ask the
-        // internet. `.ray` is not a delegated TLD, so a forwarded query can only
+        // internet. `.iroh` is not a delegated TLD, so a forwarded query can only
         // come back NXDOMAIN carrying the root's SOA and its 86400 negative TTL.
         // Trading our own 60s SOA for that turns a roster still filling in at
         // startup into a name the OS caches as dead for a day.
@@ -286,7 +286,7 @@ pub(crate) async fn handle_query_with_short_names(
         return Some(make_nodata(&packet));
     }
 
-    // Outside `.ray`, `<host>.<network>` is also a perfectly good public name,
+    // Outside `.iroh`, `<host>.<network>` is also a perfectly good public name,
     // so we take it only for A/AAAA and only when the peer is really there.
     if !short_names || !(is_a || is_aaaa) {
         return None;
@@ -304,7 +304,7 @@ pub(crate) async fn handle_query_with_short_names(
     }
 }
 
-/// NXDOMAIN for a `.ray` name, used when the upstream fallback found nobody to
+/// NXDOMAIN for a `.iroh` name, used when the upstream fallback found nobody to
 /// ask. The zone is ours, so failing it closed beats the SERVFAIL a client
 /// would otherwise keep retrying. Returns `None` for any other name.
 pub(crate) fn nxdomain_if_in_zone(data: &[u8]) -> Option<Vec<u8>> {
@@ -349,7 +349,7 @@ async fn handle_ptr_query(
     None
 }
 
-/// Resolve `<hostname>.<network>` (no `.ray` suffix), the form an app uses when
+/// Resolve `<hostname>.<network>` (no `.iroh` suffix), the form an app uses when
 /// the network name doubles as a search domain. Only a real roster hit counts:
 /// a miss leaves the name to the system resolver.
 async fn resolve_bare_network_name(name: &str, table: &HostnameTable) -> Option<HostnameEntry> {
@@ -394,14 +394,14 @@ pub async fn resolve_name(
     let stripped = name.strip_suffix(suffix)?;
     let table_guard = table.read().await;
 
-    // Try <hostname>.<network>.ray
+    // Try <hostname>.<network>.iroh
     if let Some((hostname, network)) = stripped.rsplit_once('.')
         && let Some(network_hosts) = table_guard.get(network)
     {
         return network_hosts.get(hostname).copied();
     }
 
-    // Try <hostname>.ray (search all networks, return first match)
+    // Try <hostname>.iroh (search all networks, return first match)
     for network_hosts in table_guard.values() {
         if let Some(entry) = network_hosts.get(stripped) {
             return Some(*entry);
@@ -413,8 +413,8 @@ pub async fn resolve_name(
 
 fn pi_soa<'a>() -> SOA<'a> {
     SOA {
-        mname: Name::new_unchecked("ns.ray"),
-        rname: Name::new_unchecked("admin.ray"),
+        mname: Name::new_unchecked("ns.iroh"),
+        rname: Name::new_unchecked("admin.iroh"),
         serial: 1,
         refresh: 3600,
         retry: 600,
@@ -503,7 +503,7 @@ fn make_nodata(query: &Packet) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const SUFFIX: &str = ".ray";
+    const SUFFIX: &str = ".iroh";
 
     /// A mesh address in `200::/7`, distinct per `n`.
     fn v6(n: u16) -> Ipv6Addr {
@@ -523,7 +523,7 @@ mod tests {
             hosts.insert("alice".to_string(), entry(v6(5)));
             t.insert("gaming".to_string(), hosts);
         }
-        let result = resolve_name("alice.gaming.ray", SUFFIX, &table).await;
+        let result = resolve_name("alice.gaming.iroh", SUFFIX, &table).await;
         assert_eq!(result, Some(v6(5)));
     }
 
@@ -537,13 +537,13 @@ mod tests {
         update_hostname(&table, &reverse, "home", "old", v6(1)).await;
         update_hostname(&table, &reverse, "home", "other", v6(2)).await;
         update_hostname(&table, &reverse, "home", "new", v6(1)).await;
-        assert_eq!(resolve_name("old.home.ray", SUFFIX, &table).await, None);
+        assert_eq!(resolve_name("old.home.iroh", SUFFIX, &table).await, None);
         assert_eq!(
-            resolve_name("new.home.ray", SUFFIX, &table).await,
+            resolve_name("new.home.iroh", SUFFIX, &table).await,
             Some(v6(1))
         );
         assert_eq!(
-            resolve_name("other.home.ray", SUFFIX, &table).await,
+            resolve_name("other.home.iroh", SUFFIX, &table).await,
             Some(v6(2))
         );
     }
@@ -557,7 +557,7 @@ mod tests {
         let v6 = |n: u16| Ipv6Addr::new(0x0200, 0, 0, 0, 0, 0, 0, n);
         update_hostname(&table, &reverse, "home", "web.prod", v6(1)).await;
         sync_network_hostnames(&table, &reverse, "lab", &[("web.prod".to_string(), v6(2))]).await;
-        assert_eq!(resolve_name("web.prod.ray", SUFFIX, &table).await, None);
+        assert_eq!(resolve_name("web.prod.iroh", SUFFIX, &table).await, None);
         assert!(reverse.get(&v6(1)).is_none());
         assert!(reverse.get(&v6(2)).is_none());
     }
@@ -577,7 +577,7 @@ mod tests {
         )
         .await;
         assert_eq!(
-            resolve_name("alice.net.ray", SUFFIX, &table).await,
+            resolve_name("alice.net.iroh", SUFFIX, &table).await,
             Some(v6(1))
         );
         assert_eq!(
@@ -588,12 +588,12 @@ mod tests {
         // alice renames to laptop; bob leaves.
         sync_network_hostnames(&table, &reverse, "net", &[("laptop".to_string(), v6(1))]).await;
         assert_eq!(
-            resolve_name("laptop.net.ray", SUFFIX, &table).await,
+            resolve_name("laptop.net.iroh", SUFFIX, &table).await,
             Some(v6(1))
         );
         // Old name and departed peer no longer resolve; reverse is rebuilt.
-        assert_eq!(resolve_name("alice.net.ray", SUFFIX, &table).await, None);
-        assert_eq!(resolve_name("bob.net.ray", SUFFIX, &table).await, None);
+        assert_eq!(resolve_name("alice.net.iroh", SUFFIX, &table).await, None);
+        assert_eq!(resolve_name("bob.net.iroh", SUFFIX, &table).await, None);
         assert_eq!(reverse.get(&v6(2)).map(|e| e.0.clone()), None);
         assert_eq!(
             reverse.get(&v6(1)).map(|e| e.0.clone()),
@@ -611,7 +611,7 @@ mod tests {
         assert!(reverse.get(&v6(1)).is_some());
 
         sync_network_hostnames(&table, &reverse, "net", &[("web.prod".to_string(), v6(1))]).await;
-        assert_eq!(resolve_name("alice.net.ray", SUFFIX, &table).await, None);
+        assert_eq!(resolve_name("alice.net.iroh", SUFFIX, &table).await, None);
         assert!(reverse.get(&v6(1)).is_none());
     }
 
@@ -658,14 +658,14 @@ mod tests {
             hosts.insert("bob".to_string(), entry(v6(3)));
             t.insert("work".to_string(), hosts);
         }
-        let result = resolve_name("bob.ray", SUFFIX, &table).await;
+        let result = resolve_name("bob.iroh", SUFFIX, &table).await;
         assert_eq!(result, Some(v6(3)));
     }
 
     #[tokio::test]
     async fn test_resolve_unknown() {
         let table = new_hostname_table();
-        let result = resolve_name("nobody.ray", SUFFIX, &table).await;
+        let result = resolve_name("nobody.iroh", SUFFIX, &table).await;
         assert_eq!(result, None);
     }
 
@@ -696,10 +696,10 @@ mod tests {
                 "{name} must go to the normal DNS path"
             );
         }
-        for name in ["example-host.ray", "example-host.example-net.ray"] {
+        for name in ["example-host.iroh", "example-host.example-net.iroh"] {
             let bytes = handle_query_with_short_names(&query(name), &table, &reverse, false)
                 .await
-                .expect("the .ray name belongs to the roster");
+                .expect("the .iroh name belongs to the roster");
             let answer = Packet::parse(&bytes).expect("parse answer");
             assert_eq!(answer.rcode(), RCODE::NoError);
             assert_eq!(answer.answers.len(), 1);
@@ -738,7 +738,7 @@ mod tests {
 
         // A: answered, but with nothing in it. NOERROR keeps the stub resolver
         // going to the AAAA instead of failing the name outright.
-        for name in ["box.dev.ray", "box.dev"] {
+        for name in ["box.dev.iroh", "box.dev"] {
             let bytes = ask(name, a).await;
             let resp = Packet::parse(&bytes).expect("parse response");
             assert_eq!(resp.rcode(), RCODE::NoError, "{name} should be NODATA");
@@ -746,7 +746,7 @@ mod tests {
         }
 
         // AAAA still resolves: this is the address that actually carries traffic.
-        let bytes = ask("box.dev.ray", aaaa).await;
+        let bytes = ask("box.dev.iroh", aaaa).await;
         let resp = Packet::parse(&bytes).expect("parse response");
         assert_eq!(resp.answers.len(), 1);
         assert!(
@@ -796,7 +796,7 @@ mod tests {
             let mut pkt = Packet::new_query(1);
             pkt.set_flags(PacketFlag::RECURSION_DESIRED);
             pkt.questions.push(Question::new(
-                Name::new_unchecked("box.dev.ray").into_owned(),
+                Name::new_unchecked("box.dev.iroh").into_owned(),
                 qtype,
                 QCLASS::CLASS(C::IN),
                 false,
@@ -857,10 +857,10 @@ mod tests {
         // exists for: `box` is a peer, `zed` is not.
         assert!(declined("zed.dev", a).await);
         assert!(!declined("box.dev", a).await);
-        // MX for a peer name outside `.ray` stays a public question.
+        // MX for a peer name outside `.iroh` stays a public question.
         assert!(declined("box.dev", QTYPE::TYPE(simple_dns::TYPE::MX)).await);
-        // An unknown `.ray` name is ours to fail, never upstream's to answer.
-        assert!(!declined("nobody.dev.ray", a).await);
+        // An unknown `.iroh` name is ours to fail, never upstream's to answer.
+        assert!(!declined("nobody.dev.iroh", a).await);
         // PTRs outside our ranges do go upstream.
         assert!(
             declined(
@@ -889,7 +889,7 @@ mod tests {
         );
     }
 
-    /// A `.ray` name the roster does not hold has to fail with *our* SOA and its
+    /// A `.iroh` name the roster does not hold has to fail with *our* SOA and its
     /// 60s negative TTL. Declining it instead sends it to a public resolver,
     /// whose NXDOMAIN carries the root's 86400: a name queried during the gap
     /// between DNS coming up and a roster reconverging then stays dead in the OS
@@ -904,7 +904,7 @@ mod tests {
         let mut pkt = Packet::new_query(1);
         pkt.set_flags(PacketFlag::RECURSION_DESIRED);
         pkt.questions.push(Question::new(
-            Name::new_unchecked("srv.devbox.ray").into_owned(),
+            Name::new_unchecked("srv.devbox.iroh").into_owned(),
             QTYPE::TYPE(simple_dns::TYPE::A),
             QCLASS::CLASS(C::IN),
             false,
@@ -960,7 +960,7 @@ mod tests {
         update_hostname(&table, &reverse, "gaming", "alice", v6).await;
 
         // Forward lookup works
-        let result = resolve_name("alice.gaming.ray", SUFFIX, &table).await;
+        let result = resolve_name("alice.gaming.iroh", SUFFIX, &table).await;
         assert_eq!(result, Some(v6));
 
         // Reverse lookup works

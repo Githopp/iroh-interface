@@ -1,7 +1,7 @@
-//! The set of rayfish nodes seen on the local network over mDNS.
+//! The set of irohif nodes seen on the local network over mDNS.
 //!
 //! The mDNS discovery windows in `daemon::mdns` feed this map; it is the only
-//! place LAN sightings are kept. Two consumers read it: `ray mdns scan` (which
+//! place LAN sightings are kept. Two consumers read it: `irohif mdns scan` (which
 //! lists it) and `ConnectService::connect` (which uses it to dial a neighbour by
 //! endpoint id, using the address it saw on the LAN).
 //!
@@ -61,7 +61,7 @@ impl LanPeers {
         self.peers.contains_key(id)
     }
 
-    /// Every current sighting, ordered by endpoint id so repeated `ray mdns
+    /// Every current sighting, ordered by endpoint id so repeated `irohif mdns
     /// scan` runs print rows in a stable order.
     pub(crate) fn snapshot(&self) -> Vec<(EndpointId, LanPeer)> {
         let mut out: Vec<_> = self
@@ -76,7 +76,7 @@ impl LanPeers {
 
     /// Resolve a user-typed id to a LAN peer, never to `me`. Accepts a full
     /// endpoint id or any unique prefix of one (in full or short form), which is
-    /// what `ray mdns scan` prints. An ambiguous prefix resolves to nothing
+    /// what `irohif mdns scan` prints. An ambiguous prefix resolves to nothing
     /// rather than to an arbitrary peer: dialling the wrong neighbour is worse
     /// than an error.
     pub(crate) fn resolve(&self, id_prefix: &str, me: EndpointId) -> Option<EndpointId> {

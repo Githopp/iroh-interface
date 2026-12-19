@@ -1,10 +1,10 @@
 //! Daemon process bootstrap and the IPC server. Moved out of `daemon/mod.rs`.
 //!
-//! `run_daemon` is the process entry point (called by the `ray daemon`
+//! `run_daemon` is the process entry point (called by the `irohif daemon`
 //! command): it builds the shared [`Daemon`], reconnects saved networks,
 //! and runs the IPC accept loop until shutdown. `build_daemon` wires the endpoint
 //! / TUN / protocol router / metrics; `serve_ipc` + `handle_ipc_client` answer
-//! `ray` CLI requests over the Unix socket. These live in a `mesh/` submodule
+//! `irohif` CLI requests over the Unix socket. These live in a `mesh/` submodule
 //! (a descendant of `daemon`) so they can still construct `Daemon` and reach
 //! its private fields without widening visibility.
 
@@ -43,10 +43,10 @@ use crate::windows_identity;
 /// phone that is a wakeup nobody asked for.
 const BLOB_GC_INTERVAL: Duration = Duration::from_secs(600);
 
-/// `identity_file` is the `ray daemon --identity-file` path: an OpenSSH ed25519
+/// `identity_file` is the `irohif daemon --identity-file` path: an OpenSSH ed25519
 /// private key to take the node identity from instead of the daemon's own
 /// stored key. `None` keeps the stored-key behaviour. `config` is the
-/// `ray daemon --config` path: the declarative mesh file the NixOS module
+/// `irohif daemon --config` path: the declarative mesh file the NixOS module
 /// generates, applied to the config store before anything reads it.
 pub async fn run_daemon(
     token: CancellationToken,
@@ -90,7 +90,7 @@ pub async fn run_daemon(
 
     // Attach the real OS TUN device: create it, record its name, and spawn the
     // writer + `run_mesh` forwarding loop. On Android the packet interface is a
-    // `VpnService` fd attached later by `ray-mobile` via `attach_tun`, and on iOS
+    // `VpnService` fd attached later by `irohif-mobile` via `attach_tun`, and on iOS
     // the NetworkExtension utun, so this is skipped there.
     #[cfg(not(embedded_tun))]
     {
@@ -115,7 +115,7 @@ pub async fn run_daemon(
     }
 
     // Connect the control plane (mesh connections) once, for the daemon's
-    // whole lifetime, then bring the data plane up. `ray up`/`ray down` toggle
+    // whole lifetime, then bring the data plane up. `irohif up`/`irohif down` toggle
     // only the data plane after this; connections persist across `down` so the
     // node stays online to peers.
     daemon.registry.connect_all_networks().await;
@@ -153,8 +153,8 @@ pub async fn run_daemon(
 /// metrics-server guard, which must outlive the process.
 /// The ALPNs the endpoint advertises at boot: supported mesh versions plus the
 /// network-independent blobs / file-transfer / pairing / connect ALPNs. A
-/// freshly-started daemon with no active network must still accept `ray pair` /
-/// `ray send` / `ray connect`, otherwise the initial handshake fails with "peer
+/// freshly-started daemon with no active network must still accept `irohif pair` /
+/// `irohif send` / `irohif connect`, otherwise the initial handshake fails with "peer
 /// doesn't support any known protocol" until the first create/join triggers
 /// `refresh_alpns()`.
 fn initial_alpns() -> Vec<Vec<u8>> {
@@ -192,7 +192,7 @@ struct Overrides {
     config: Option<PathBuf>,
 }
 
-/// Construct a headless [`Daemon`] for an embedder (used by `ray-mobile`
+/// Construct a headless [`Daemon`] for an embedder (used by `irohif-mobile`
 /// and future embedders). Builds the same infrastructure as `run_daemon` minus
 /// the OS TUN device and the Unix-socket IPC server: the caller supplies a
 /// packet interface via [`Daemon::attach_tun`]. The returned daemon is on
@@ -256,10 +256,10 @@ async fn build_daemon_inner(
     overrides: Overrides,
     endpoint_out: &mut Option<Endpoint>,
 ) -> Result<Arc<Daemon>> {
-    // Relocate a pre-/etc config tree into /etc/rayfish (Linux upgrade path)
+    // Relocate a pre-/etc config tree into /etc/irohif (Linux upgrade path)
     // before anything reads identity or config. No-op on macOS / once migrated.
     config::migrate_location();
-    // Then finish a `ray rename` a crash interrupted, before anything reads the
+    // Then finish a `irohif rename` a crash interrupted, before anything reads the
     // saved networks or the firewall rules by name.
     finish_interrupted_rename();
 
@@ -490,7 +490,7 @@ async fn build_daemon_inner(
                             }
                         });
                     }
-                    // Not something we track (Rayfish only issues single-blob
+                    // Not something we track (irohif only issues single-blob
                     // Gets today), but `get: RequestMode::NotifyLog` above gates
                     // all four request kinds in this crate version, not just
                     // Get, so these three CAN arrive (e.g. from a future
@@ -531,7 +531,7 @@ async fn build_daemon_inner(
     // and is overwritten when a real interface is attached.
     // Shared with NetworkRegistry (for the leave/teardown DNS search-domain
     // refresh); run_daemon overwrites the string in place once the real TUN is up.
-    let tun_name = Arc::new(arc_swap::ArcSwap::from_pointee(String::from("rayfish")));
+    let tun_name = Arc::new(arc_swap::ArcSwap::from_pointee(String::from("irohif")));
     // Append-only audit log of peer connect/disconnect events. If it can't be
     // opened (e.g. unwritable config dir) the daemon still runs without auditing.
     let peers = match audit::AuditLog::open() {
@@ -575,7 +575,7 @@ async fn build_daemon_inner(
         Arc::clone(&dns_resolver),
         derive_ipv6(&identity.local_identity()),
     ));
-    // Stays empty when mDNS is off, so `ray mdns scan` reports nothing rather
+    // Stays empty when mDNS is off, so `irohif mdns scan` reports nothing rather
     // than stale sightings from a previous run.
     let lan_peers = Arc::new(LanPeers::new());
     // Set while a phone is idle and outgoing-only; mDNS skips its windows then.
@@ -678,7 +678,7 @@ async fn build_daemon_inner(
     // without it a transient QUIC drop between two mobile peers would never
     // reconnect and the bounded disconnect channel would eventually back up.
     tokio::spawn(Arc::clone(&registry).run_connection_supervisor(disconnect_rx, token.clone()));
-    // Drive the unpairs this device saved, and the devices `ray unpair` still
+    // Drive the unpairs this device saved, and the devices `irohif unpair` still
     // has to tell, until the other side confirms. Spawned here, so the mobile
     // embedder gets them too.
     tokio::spawn(Arc::clone(&registry).run_unpair_requests());
@@ -699,7 +699,7 @@ async fn build_daemon_inner(
         registry: Arc::downgrade(&registry),
         token: token.clone(),
         on_peer_connected: {
-            // Deliver queued `ray send` offers the moment their peer connects.
+            // Deliver queued `irohif send` offers the moment their peer connects.
             // Weak, as the dispatch is: the registry owns it.
             let files = Arc::downgrade(&files);
             let registry = Arc::downgrade(&registry);
@@ -823,7 +823,7 @@ async fn build_daemon_inner(
     daemon.files.resume_accepted_receives();
 
     // Device-cert revocation is now carried per-network in the signed blob's
-    // nullifier set (`ray unpair`); no separate pkarr record or background
+    // nullifier set (`irohif unpair`); no separate pkarr record or background
     // publisher/poller is needed. Coordinated networks seed their nullifiers from
     // the persisted `revoked_devices` set at seal time (see `seal_and_publish`).
 
@@ -831,7 +831,7 @@ async fn build_daemon_inner(
     Ok(daemon)
 }
 
-/// Register rayfish counters, per-peer gauges, and iroh endpoint metrics, then
+/// Register irohif counters, per-peer gauges, and iroh endpoint metrics, then
 /// start the Prometheus HTTP endpoint on `127.0.0.1:9090`. The returned guard
 /// must be kept alive for the process lifetime; `None` means metrics export is
 /// disabled. Not built on Android or iOS: see the call site.
@@ -929,7 +929,7 @@ impl IpcHost {
         }
         if matches!(req, IpcMessage::SetOperator { .. }) {
             return Some(ipc_err(
-                "The Rayfish app manages access to its packet tunnel; no operator setting is needed",
+                "The irohif app manages access to its packet tunnel; no operator setting is needed",
             ));
         }
         let uid = peer.map(|peer| match peer {
@@ -952,7 +952,7 @@ impl IpcHost {
             return None;
         }
         Some(ipc_err(
-            "permission denied: run ray as the macOS user who connected the Rayfish app",
+            "permission denied: run irohif as the macOS user who connected the irohif app",
         ))
     }
 }
@@ -1032,7 +1032,7 @@ impl DaemonLock {
     }
 }
 
-/// What `ray daemon --cleanup` did.
+/// What `irohif daemon --cleanup` did.
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CleanupOutcome {
@@ -1049,7 +1049,7 @@ pub enum CleanupOutcome {
 /// manager after the daemon has exited.
 ///
 /// Skipped while a daemon holds the lock: a service start that failed because
-/// a hand-started `ray daemon` already owns the socket must not tear that
+/// a hand-started `irohif daemon` already owns the socket must not tear that
 /// daemon's routing and DNS down.
 #[cfg(unix)]
 pub fn cleanup_after_exit() -> Result<CleanupOutcome> {
@@ -1073,11 +1073,11 @@ async fn bind_ipc_socket(path: &Path) -> Result<IpcSocket> {
         std::fs::create_dir_all(parent)?;
     }
     let lock =
-        DaemonLock::try_acquire(path)?.context("another rayfish daemon is already running")?;
+        DaemonLock::try_acquire(path)?.context("another irohif daemon is already running")?;
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         anyhow::ensure!(metadata.file_type().is_socket(), "IPC path is not a socket");
         match UnixStream::connect(path).await {
-            Ok(_) => anyhow::bail!("another Rayfish instance is already listening"),
+            Ok(_) => anyhow::bail!("another irohif instance is already listening"),
             Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
                 std::fs::remove_file(path)?;
             }
@@ -1220,7 +1220,7 @@ mod embedded_ipc_tests {
     #[test]
     fn daemon_lock_releases_while_an_inherited_descriptor_is_open() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ray.sock");
+        let path = dir.path().join("irohif.sock");
         let lock = DaemonLock::try_acquire(&path).unwrap().unwrap();
         // A duplicate shares the lock just like a descriptor inherited by fork.
         let inherited = lock.file.try_clone().unwrap();
@@ -1235,7 +1235,7 @@ mod embedded_ipc_tests {
     #[tokio::test]
     async fn socket_ownership_and_cleanup() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ray.sock");
+        let path = dir.path().join("irohif.sock");
         let socket = bind_ipc_socket(&path).await.unwrap();
         assert!(bind_ipc_socket(&path).await.is_err());
         assert!(UnixStream::connect(&path).await.is_ok());
@@ -1259,12 +1259,12 @@ mod embedded_ipc_tests {
     #[tokio::test]
     async fn socket_cleanup_preserves_a_replacement() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ray.sock");
+        let path = dir.path().join("irohif.sock");
         let socket = bind_ipc_socket(&path).await.unwrap();
         std::fs::remove_file(&path).unwrap();
         // A second daemon is refused by the lock even with the socket gone.
         let error = bind_ipc_socket(&path).await.err().unwrap();
-        assert!(format!("{error:#}").contains("another rayfish daemon"));
+        assert!(format!("{error:#}").contains("another irohif daemon"));
         // Whatever took the path since is not ours to remove.
         let replacement = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
         replacement.bind(&SockAddr::unix(&path).unwrap()).unwrap();
@@ -1286,7 +1286,7 @@ mod embedded_ipc_tests {
             .await
             .unwrap()
             .unwrap();
-        let path = dir.path().join("ray.sock");
+        let path = dir.path().join("irohif.sock");
         let socket = bind_ipc_socket(&path).await.unwrap();
         let server_daemon = Arc::clone(&daemon);
         let task = tokio::spawn(async move {
@@ -1348,7 +1348,7 @@ mod embedded_ipc_tests {
         ] {
             let response = request(&path, message).await;
             assert!(
-                matches!(response, IpcMessage::Error { message } if message.contains("Rayfish app"))
+                matches!(response, IpcMessage::Error { message } if message.contains("irohif app"))
             );
             assert!(!daemon.registry.shutdown_token.is_cancelled());
         }
@@ -1395,7 +1395,7 @@ async fn handle_ipc_client(
     let (req, fds) = match received {
         Ok(v) => v,
         // A request this build cannot decode (a settings key it does not know, a
-        // variant from a newer `ray`) gets the reason back rather than a bare
+        // variant from a newer `irohif`) gets the reason back rather than a bare
         // hangup, which the client can only report as "connection closed". The
         // send is best-effort: the common cause is a client that has already
         // gone away.
@@ -1427,7 +1427,7 @@ async fn handle_ipc_client(
             IpcMessage::Up { .. } | IpcMessage::Down | IpcMessage::Shutdown
         )
     {
-        ipc_err("Use the Rayfish app to connect, disconnect, or quit this packet tunnel")
+        ipc_err("Use the irohif app to connect, disconnect, or quit this packet tunnel")
     } else {
         match host {
             IpcHost::Daemon => daemon.handle_request(req, peer_cred, fds).await,
@@ -1536,12 +1536,12 @@ struct DaemonPipe {
 fn claim_daemon_pipe() -> Result<DaemonPipe> {
     let name = ipc::socket_path().to_string_lossy().into_owned();
     let server = create_named_pipe(&name, true)
-        .context("could not claim the Rayfish IPC pipe; another instance may already be running")?;
+        .context("could not claim the irohif IPC pipe; another instance may already be running")?;
     Ok(DaemonPipe { name, server })
 }
 
 #[cfg(windows)]
-const IPC_UPLOAD_PREFIX: &str = "rayfish-ipc-upload-";
+const IPC_UPLOAD_PREFIX: &str = "irohif-ipc-upload-";
 #[cfg(windows)]
 const IPC_UPLOAD_SUFFIX: &str = ".part";
 #[cfg(windows)]
@@ -1920,9 +1920,9 @@ mod windows_ipc_tests {
     };
 
     #[test]
-    fn only_rayfish_partial_upload_names_are_sweep_candidates() {
-        assert!(is_ipc_upload_temp_name("rayfish-ipc-upload-a.part"));
-        assert!(!is_ipc_upload_temp_name("rayfish-ipc-upload-a"));
+    fn only_irohif_partial_upload_names_are_sweep_candidates() {
+        assert!(is_ipc_upload_temp_name("irohif-ipc-upload-a.part"));
+        assert!(!is_ipc_upload_temp_name("irohif-ipc-upload-a"));
         assert!(!is_ipc_upload_temp_name("unrelated.part"));
     }
 
@@ -1942,7 +1942,7 @@ mod windows_ipc_tests {
 
     #[tokio::test]
     async fn reads_the_request_before_identifying_its_named_pipe_client() {
-        let name = format!(r"\\.\pipe\rayfish-test-auth-order-{}", process::id());
+        let name = format!(r"\\.\pipe\irohif-test-auth-order-{}", process::id());
         let server = ServerOptions::new()
             .first_pipe_instance(true)
             .create(&name)

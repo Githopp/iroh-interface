@@ -1,7 +1,7 @@
-# `services.rayfish`: the daemon, with the mesh declared in NixOS.
+# `services.irohif`: the daemon, with the mesh declared in NixOS.
 #
-# The module writes one file — `services.rayfish.configFile` — and runs
-# `ray daemon --config <file>` on it. That file is the daemon's whole
+# The module writes one file — `services.irohif.configFile` — and runs
+# `irohif daemon --config <file>` on it. That file is the daemon's whole
 # configuration: the node identity, the mesh name, the peer list with each
 # peer's exit-node and Tor-egress flags, the transport, the exit selection and
 # the node settings. Everything around it is NixOS configuration: the firewall
@@ -12,16 +12,16 @@
 # it under the name the other nodes use for it. The keys are OpenSSH ed25519
 # public keys — the line in a node's `/etc/ssh/ssh_host_ed25519_key.pub` — and a
 # peer's mesh address is derived from its key. That derivation is why the module
-# takes the flake's pure-Nix helpers (`nix/lib.nix`) as `rayfishLib`:
+# takes the flake's pure-Nix helpers (`nix/lib.nix`) as `irohifLib`:
 # `mesh.peers.<name>.address` is an address that a firewall rule or an ssh
 # config entry in the same configuration can interpolate, without a daemon to
 # ask and without building anything.
 #
-# `nixosModules.default` of the rayfish flake already passes both arguments and
+# `nixosModules.default` of the iroh-interface flake already passes both arguments and
 # pins this flake's binary as the default package. Importing the file directly
 # is for an embedder that supplies its own:
 #
-#   imports = [ (import ./nix/module.nix { rayfishLib = ...; }) ];
+#   imports = [ (import ./nix/module.nix { irohifLib = ...; }) ];
 #
 # The same file also declares the two Tor halves of the mesh — `tor.transport`
 # carries the mesh's own connections over onion services, `tor.exitEgress` makes
@@ -30,7 +30,7 @@
 # ControlPort or the loopback TransPort/DNSPort it listens on, and firewall rules
 # for the ports the daemon's redirect reaches on the mesh interface.
 {
-  rayfishLib,
+  irohifLib,
   defaultPackage ? null,
 }:
 {
@@ -40,11 +40,11 @@
   ...
 }:
 let
-  cfg = config.services.rayfish;
+  cfg = config.services.irohif;
 
   # A hostname-style label: what the daemon accepts for a mesh or a peer name
   # (`hostname::is_valid_hostname`) and what Magic DNS can put in front of
-  # `.ray`. One leading and one trailing alphanumeric keep a hyphen out of
+  # `.iroh`. One leading and one trailing alphanumeric keep a hyphen out of
   # either end, and 63 characters is `HOST_NAME_MAX`.
   hostnameLabel = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
 
@@ -64,13 +64,13 @@ let
   # refuses a setting that disagrees.
   #
   # `"firewall.enabled"` is off because the NixOS firewall guards the interface,
-  # so rayfish's own is redundant.
+  # so irohif's own is redundant.
   #
   # `"on-demand"` is off, the opposite of the daemon's own default, because a
   # static mesh keeps a connection to every peer in its list — and reconnects in
   # the background when one drops — rather than dialling a peer only once
-  # traffic arrives. That is what makes `ray status` able to say who is online
-  # right now, and it is what `ray-cache` reads to know which peers' binary
+  # traffic arrives. That is what makes `irohif status` able to say who is online
+  # right now, and it is what `irohif-cache` reads to know which peers' binary
   # caches to ask: with on-demand on, every peer would look idle until something
   # sent it a packet, so a substituter would find no cache to ask, and the first
   # packet to a sleeping peer would pay for the dial.
@@ -121,7 +121,7 @@ let
   # writes. They are all `networking.firewall` rules — the UDP port
   # `openFirewall` opens, the two port lists and the trusted interface — so a
   # configuration that turns that firewall off is left with rules that do
-  # nothing, and the warning below says so. `services.ray-cache` publishes its
+  # nothing, and the warning below says so. `services.irohif-cache` publishes its
   # cache by setting `firewall.allowedTCPPorts`, so a cache served to the mesh
   # is one of these too, with no separate check.
   firewallRulesDeclared =
@@ -135,26 +135,26 @@ let
   # through `override` — that is what a package built by `callPackage` is for.
   # A package that cannot be overridden is taken as given, and the assertion
   # below asks that whoever supplied it built the feature in.
-  rayfishPackage =
+  irohifPackage =
     if cfg.tor.transport.enable && cfg.package ? override then
       cfg.package.override { withTor = true; }
     else
       cfg.package;
 in
 {
-  options.services.rayfish = {
-    enable = lib.mkEnableOption "rayfish, a peer-to-peer mesh VPN whose peers are declared in this configuration";
+  options.services.irohif = {
+    enable = lib.mkEnableOption "irohif, a peer-to-peer mesh VPN whose peers are declared in this configuration";
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = if defaultPackage != null then defaultPackage else pkgs.rayfish;
+      default = if defaultPackage != null then defaultPackage else pkgs.irohif;
       defaultText =
         if defaultPackage == null then
-          lib.literalExpression "pkgs.rayfish"
+          lib.literalExpression "pkgs.irohif"
         else
           lib.literalMD "the package the importer passed as `defaultPackage`";
       description = ''
-        The `ray` package: the daemon the unit runs, and the CLI that
+        The `irohif` package: the daemon the unit runs, and the CLI that
         `environment.systemPackages` puts on the machine.
 
         With `tor.transport.enable` the module runs `package.override { withTor
@@ -168,7 +168,7 @@ in
     identityFile = lib.mkOption {
       type = lib.types.str;
       default = defaultIdentityFile;
-      example = "/etc/rayfish/node-key";
+      example = "/etc/irohif/node-key";
       description = ''
         The OpenSSH ed25519 **private** key this node is identified by — by
         default the machine's SSH host key, which `services.openssh` already
@@ -193,8 +193,8 @@ in
       description = ''
         The name of the mesh: a hostname-style label, the same on every node.
 
-        It names two things. Magic DNS puts a peer at `<peer>.<mesh>.ray`, so
-        this is the label before `.ray` — the part an operator types. The mesh's
+        It names two things. Magic DNS puts a peer at `<peer>.<mesh>.iroh`, so
+        this is the label before `.iroh` — the part an operator types. The mesh's
         network id is derived from this name alone, so two nodes that spell it
         differently are on two different networks and cannot see each other,
         even with each other in their peer lists.
@@ -232,10 +232,10 @@ in
                   Every node carries the same list, so the flag reads two ways.
                   On the named peer itself it is what turns that machine into a
                   gateway: the daemon enables forwarding and a NAT masquerade
-                  (the nftables table `rayfish_exit`, and the forwarding
+                  (the nftables table `irohif_exit`, and the forwarding
                   sysctls), and lets every peer in the file use it. On the other
                   nodes the same flag is what makes the peer *selectable* — by
-                  `exitNode.use` here, or by `ray exit-node use <mesh> <peer>`
+                  `exitNode.use` here, or by `irohif exit-node use <mesh> <peer>`
                   at runtime.
 
                   Setting it asserts that the gateway has both an IPv4 and an
@@ -258,7 +258,7 @@ in
                   The machine this entry names runs a Tor client with a TransPort
                   and a DNSPort — `tor.exitEgress.enable` on that machine, which
                   is what configures it — and a peer that selects it with
-                  `exitNode.tor`, or with `ray exit-node use <mesh> <peer>
+                  `exitNode.tor`, or with `irohif exit-node use <mesh> <peer>
                   --tor`, has its IPv4 TCP and its DNS handed to that client
                   instead of leaving through this node's own uplink. Everything
                   else is refused, every IPv6 packet included: only what Tor can
@@ -273,10 +273,10 @@ in
               address = lib.mkOption {
                 type = lib.types.str;
                 readOnly = true;
-                default = rayfishLib.meshAddress config.key;
+                default = irohifLib.meshAddress config.key;
                 defaultText = lib.literalMD "the mesh address derived from `key`";
                 description = ''
-                  `${name}`'s mesh address in the RFC 5952 text form `ray addr`
+                  `${name}`'s mesh address in the RFC 5952 text form `irohif addr`
                   prints, derived from `key` at evaluation time.
 
                   It is what the mesh actually routes to, so it can be used in
@@ -288,7 +288,7 @@ in
               addressFull = lib.mkOption {
                 type = lib.types.str;
                 readOnly = true;
-                default = rayfishLib.meshAddressFull config.key;
+                default = irohifLib.meshAddressFull config.key;
                 defaultText = lib.literalMD "`address` with all eight groups written out";
                 description = ''
                   The same address with all eight groups written out and zero
@@ -313,14 +313,14 @@ in
         entries with the same key, or two with the same name, are refused the
         same way.
 
-        The attribute name becomes a DNS label (`<peer>.<mesh>.ray`), so it has
+        The attribute name becomes a DNS label (`<peer>.<mesh>.iroh`), so it has
         to be a hostname-style label, and a node's name is how the rest of the
         mesh addresses it and the name a firewall rule suggests.
 
         A peer's `exitNode` says whether it offers internet access: it is what
-        makes that node a gateway and what lets `services.rayfish.exitNode.use`
+        makes that node a gateway and what lets `services.irohif.exitNode.use`
         name it. Its `exitTor` adds Tor egress to that offer, which is what
-        `services.rayfish.exitNode.tor` selects.
+        `services.irohif.exitNode.tor` selects.
       '';
     };
 
@@ -342,9 +342,9 @@ in
         same LAN is still reached directly.
 
         This is the choice the daemon starts with. It can be changed at runtime
-        with `ray exit-node use <mesh> <peer>` to switch the gateway, or
-        `ray exit-node none <mesh>` for direct internet again, each followed by
-        `ray up`. The file wins on the next start: the configured peer comes
+        with `irohif exit-node use <mesh> <peer>` to switch the gateway, or
+        `irohif exit-node none <mesh>` for direct internet again, each followed by
+        `irohif up`. The file wins on the next start: the configured peer comes
         back.
       '';
     };
@@ -369,15 +369,15 @@ in
         machine that runs the Tor client can serve it.
 
         Like `exitNode.use` this is the choice the daemon starts with;
-        `ray exit-node use <mesh> <peer> --tor` followed by `ray up` switches it
-        at runtime, and `ray exit-node use <mesh> <peer>` switches Tor back off
+        `irohif exit-node use <mesh> <peer> --tor` followed by `irohif up` switches it
+        at runtime, and `irohif exit-node use <mesh> <peer>` switches Tor back off
         without changing the gateway.
       '';
     };
 
     interface = lib.mkOption {
       type = lib.types.str;
-      default = "rayfish0";
+      default = "iroh0";
       description = ''
         The TUN interface the daemon creates for the mesh.
 
@@ -459,7 +459,7 @@ in
         "firewall.default-out" = "deny";
       };
       description = ''
-        Node settings, by the name `ray config` gives them: the `[settings]`
+        Node settings, by the name `irohif config` gives them: the `[settings]`
         table of the generated file. Every value is a string, since that is what
         the CLI takes.
 
@@ -477,10 +477,10 @@ in
         option (a setting that disagrees with it is refused, because the
         firewall rules are written against the option). `firewall.enabled`
         defaults to `"off"` because the NixOS firewall guards the interface
-        instead of rayfish's own. `on-demand` defaults to `"off"` — the opposite
+        instead of irohif's own. `on-demand` defaults to `"off"` — the opposite
         of the daemon's own default — because a static mesh holds a connection
-        to every peer and reconnects in the background, which is what lets `ray
-        status` (and `services.ray-cache`) tell who is online; with on-demand
+        to every peer and reconnects in the background, which is what lets `irohif
+        status` (and `services.irohif-cache`) tell who is online; with on-demand
         on, a peer stays idle until traffic arrives and looks offline until
         then. Override either default here; `interface` has to match the option.
       '';
@@ -493,21 +493,21 @@ in
       tunnel. Its local network sharing is the exception, and it allows private
       ranges only — the mesh is `200::/7`, which is neither private nor
       Mullvad's — so with Mullvad connected the peers are unreachable and their
-      `<peer>.<mesh>.ray` names resolve to an address nothing answers on.
+      `<peer>.<mesh>.iroh` names resolve to an address nothing answers on.
 
       Mullvad lets a connection through when the connection's conntrack mark is
       `0x00000f41`: the value its own split tunnelling sets to say that a
       connection may leave beside the tunnel, as `mullvad-exclude` does.
       Enabling this marks the mesh's traffic with that value.
       `networking.nftables.enable` is turned on, and the table
-      `rayfish-mullvad` (family `inet`) sets the mark on the output hook for
+      `irohif-mullvad` (family `inet`) sets the mark on the output hook for
       what goes into `<interface>` and on the input hook for what arrives from
       it — traffic inside the mesh, either direction.
 
       Only that traffic is marked. The daemon's encrypted UDP still leaves
       through the physical uplink, where Mullvad's rules see it and carry it
-      through the tunnel like anything else. Internet traffic routed through a
-      rayfish exit node (`exitNode.use`) goes the other way: it enters the mesh
+      through the tunnel like anything else. Internet traffic routed through an
+      irohif exit node (`exitNode.use`) goes the other way: it enters the mesh
       interface, is marked along with everything else on it, and leaves through
       the exit node instead of through Mullvad — it bypasses Mullvad, which is
       what makes an exit node usable at all while Mullvad is connected.
@@ -543,7 +543,7 @@ in
     configFile = lib.mkOption {
       type = lib.types.path;
       readOnly = true;
-      default = (pkgs.formats.toml { }).generate "rayfish.toml" (
+      default = (pkgs.formats.toml { }).generate "irohif.toml" (
         {
           identity_file = cfg.identityFile;
           mesh = {
@@ -580,12 +580,12 @@ in
       defaultText = lib.literalMD "the mesh file generated from `identityFile`, `mesh`, `exitNode`, `settings` and `tor`";
       description = ''
         The declarative mesh file the daemon is started with
-        (`ray daemon --config`), generated from the options above.
+        (`irohif daemon --config`), generated from the options above.
 
         Read-only: everything in it is an option, so change the option instead.
         It is exposed because it is the daemon's whole configuration and should
         be inspectable — read it to see what the daemon was actually told, or
-        copy it to a node that runs `ray daemon --config` by hand.
+        copy it to a node that runs `irohif daemon --config` by hand.
       '';
     };
   };
@@ -594,53 +594,53 @@ in
     assertions = [
       {
         assertion = builtins.match hostnameLabel cfg.mesh.name != null;
-        message = "services.rayfish.mesh.name: \"${cfg.mesh.name}\" is not a hostname-style label. Use 1-63 lowercase ASCII letters, digits or hyphens, not starting or ending with a hyphen: the name becomes the DNS label of <peer>.<mesh>.ray.";
+        message = "services.irohif.mesh.name: \"${cfg.mesh.name}\" is not a hostname-style label. Use 1-63 lowercase ASCII letters, digits or hyphens, not starting or ending with a hyphen: the name becomes the DNS label of <peer>.<mesh>.iroh.";
       }
       {
         assertion = builtins.match interfaceName cfg.interface != null;
-        message = "services.rayfish.interface: \"${cfg.interface}\" is not a usable interface name. Use 1-15 characters of ASCII letters, digits, '_', '.' or '-'.";
+        message = "services.irohif.interface: \"${cfg.interface}\" is not a usable interface name. Use 1-15 characters of ASCII letters, digits, '_', '.' or '-'.";
       }
       {
         assertion = !(cfg.settings ? interface) || cfg.settings.interface == cfg.interface;
-        message = "services.rayfish.settings.interface is \"${cfg.settings.interface}\", but the mesh interface is \"${cfg.interface}\" (services.rayfish.interface), and the firewall rules are written against the option. Set services.rayfish.interface instead of the setting, or make the two agree.";
+        message = "services.irohif.settings.interface is \"${cfg.settings.interface}\", but the mesh interface is \"${cfg.interface}\" (services.irohif.interface), and the firewall rules are written against the option. Set services.irohif.interface instead of the setting, or make the two agree.";
       }
       {
         assertion = exitUseValid;
-        message = "services.rayfish.exitNode.use = \"${toString cfg.exitNode.use}\" names no peer in services.rayfish.mesh.peers with exitNode = true. Set exitNode = true on that peer's entry — on the gateway itself that flag is what turns it into an exit node — or name a peer that already carries it.";
+        message = "services.irohif.exitNode.use = \"${toString cfg.exitNode.use}\" names no peer in services.irohif.mesh.peers with exitNode = true. Set exitNode = true on that peer's entry — on the gateway itself that flag is what turns it into an exit node — or name a peer that already carries it.";
       }
       {
         assertion = !cfg.exitNode.tor || cfg.exitNode.use != null;
-        message = "services.rayfish.exitNode.tor = true, but services.rayfish.exitNode.use is null. Tor egress leaves through an exit node, so name the gateway in services.rayfish.exitNode.use — or leave tor off and route directly.";
+        message = "services.irohif.exitNode.tor = true, but services.irohif.exitNode.use is null. Tor egress leaves through an exit node, so name the gateway in services.irohif.exitNode.use — or leave tor off and route directly.";
       }
       {
         assertion = exitTorValid;
-        message = "services.rayfish.exitNode.tor = true, but the peer services.rayfish.exitNode.use names (\"${toString cfg.exitNode.use}\") does not carry mesh.peers.\"${toString cfg.exitNode.use}\".exitTor = true. Only an exit node whose entry offers Tor egress — set exitTor = true on that entry, on every node's copy of the list, plus tor.exitEgress.enable on the gateway itself — runs the Tor client this would route through.";
+        message = "services.irohif.exitNode.tor = true, but the peer services.irohif.exitNode.use names (\"${toString cfg.exitNode.use}\") does not carry mesh.peers.\"${toString cfg.exitNode.use}\".exitTor = true. Only an exit node whose entry offers Tor egress — set exitTor = true on that entry, on every node's copy of the list, plus tor.exitEgress.enable on the gateway itself — runs the Tor client this would route through.";
       }
       {
         # A custom package that no one can `override` is used as it was handed
         # over, so nothing turns the feature on; the build has to have it.
         assertion =
           !cfg.tor.transport.enable || cfg.package ? override || (cfg.package.passthru.withTor or false);
-        message = "services.rayfish.tor.transport.enable = true, but services.rayfish.package is a package without an `override`, so the module cannot rebuild it with the `tor` Cargo feature, and the build it was given does not record carrying it (`passthru.withTor`). Build the package with `withTor = true` — `packages.rayfish-tor` of the rayfish flake is that build — or leave tor.transport off.";
+        message = "services.irohif.tor.transport.enable = true, but services.irohif.package is a package without an `override`, so the module cannot rebuild it with the `tor` Cargo feature, and the build it was given does not record carrying it (`passthru.withTor`). Build the package with `withTor = true` — `packages.irohif-tor` of the iroh-interface flake is that build — or leave tor.transport off.";
       }
       {
         # The daemon needs a private key to be a node at all, and the default
         # is the host key, which only exists when something generates it.
         assertion = cfg.identityFile != defaultIdentityFile || config.services.openssh.enable;
         message = ''
-          services.rayfish.identityFile is still the default, ${defaultIdentityFile}, but services.openssh is disabled, so nothing generates that host key and the daemon has no identity to run as.
+          services.irohif.identityFile is still the default, ${defaultIdentityFile}, but services.openssh is disabled, so nothing generates that host key and the daemon has no identity to run as.
 
-          Enable services.openssh (its host key is all the mesh needs), or set services.rayfish.identityFile to the OpenSSH ed25519 private key this node should be identified by.
+          Enable services.openssh (its host key is all the mesh needs), or set services.irohif.identityFile to the OpenSSH ed25519 private key this node should be identified by.
         '';
       }
     ]
     ++ lib.mapAttrsToList (name: _: {
       assertion = builtins.match hostnameLabel name != null;
-      message = "services.rayfish.mesh.peers.\"${name}\": the attribute name is the peer's name, and \"${name}\" is not a hostname-style label. Use 1-63 lowercase ASCII letters, digits or hyphens, not starting or ending with a hyphen: the name becomes the DNS label of <peer>.<mesh>.ray.";
+      message = "services.irohif.mesh.peers.\"${name}\": the attribute name is the peer's name, and \"${name}\" is not a hostname-style label. Use 1-63 lowercase ASCII letters, digits or hyphens, not starting or ending with a hyphen: the name becomes the DNS label of <peer>.<mesh>.iroh.";
     }) cfg.mesh.peers
     ++ lib.mapAttrsToList (name: peer: {
       assertion = !peer.exitTor || peer.exitNode;
-      message = "services.rayfish.mesh.peers.\"${name}\".exitTor = true needs exitNode = true on the same entry. A peer offers Tor egress as an exit node: the machine that already forwards the mesh's internet traffic is the one that runs the Tor client that traffic is redirected to.";
+      message = "services.irohif.mesh.peers.\"${name}\".exitTor = true needs exitNode = true on the same entry. A peer offers Tor egress as an exit node: the machine that already forwards the mesh's internet traffic is the one that runs the Tor client that traffic is redirected to.";
     }) cfg.mesh.peers;
 
     # Two configurations that work until a packet has to cross a firewall, and
@@ -650,25 +650,19 @@ in
       # daemon's own firewall is off in their favour — so with the NixOS
       # firewall off there is no guard on the mesh interface at all.
       lib.optional (!config.networking.firewall.enable && firewallRulesDeclared) ''
-        services.rayfish is set to open the mesh's firewall — openFirewall, firewall.allowedTCPPorts, firewall.allowedUDPPorts or firewall.trusted — but networking.firewall.enable is false, so none of those rules is applied, and with the daemon's own firewall off as well ("firewall.enabled" = "off") the mesh interface is unfiltered: every port on this machine is reachable from every peer in mesh.peers. Either enable networking.firewall, which is what makes these rules real, or set services.rayfish.settings."firewall.enabled" = "on" and manage the mesh interface with `ray firewall` rules at runtime — which is not declarative, and does not follow this configuration.
+        services.irohif is set to open the mesh's firewall — openFirewall, firewall.allowedTCPPorts, firewall.allowedUDPPorts or firewall.trusted — but networking.firewall.enable is false, so none of those rules is applied, and with the daemon's own firewall off as well ("firewall.enabled" = "off") the mesh interface is unfiltered: every port on this machine is reachable from every peer in mesh.peers. Either enable networking.firewall, which is what makes these rules real, or set services.irohif.settings."firewall.enabled" = "on" and manage the mesh interface with `irohif firewall` rules at runtime — which is not declarative, and does not follow this configuration.
       ''
       # Mullvad's firewall is not the NixOS one: it drops what it does not
       # route into its tunnel, and `mullvad.enable` is the option that lets the
       # mesh past it.
       ++ lib.optional (config.services.mullvad-vpn.enable && !cfg.mullvad.enable) ''
-        services.mullvad-vpn.enable is true and services.rayfish.mullvad.enable is false, so Mullvad's firewall will block the mesh while it is connected: it drops every packet that does not go through its tunnel, and its local network sharing allows private ranges only while the mesh is 200::/7, so mesh peers and their .ray names are unreachable. Set services.rayfish.mullvad.enable = true to mark the mesh's traffic with the mark Mullvad lets through.
+        services.mullvad-vpn.enable is true and services.irohif.mullvad.enable is false, so Mullvad's firewall will block the mesh while it is connected: it drops every packet that does not go through its tunnel, and its local network sharing allows private ranges only while the mesh is 200::/7, so mesh peers and their .iroh names are unreachable. Set services.irohif.mullvad.enable = true to mark the mesh's traffic with the mark Mullvad lets through.
       '';
 
-    # `ray` is not this file's alone: `mesa-demos` also ships a `bin/ray`, a
-    # GLUT demo that has nothing to do with the mesh, and
-    # `environment.systemPackages` resolves two files of the same name by build
-    # priority — the demos package otherwise wins and `ray` on the PATH is not
-    # the CLI the unit runs. `hiPrio` puts this build ahead of it, so the `ray`
-    # an operator types is the one `ray daemon` started.
-    environment.systemPackages = [ (lib.hiPrio rayfishPackage) ];
+    environment.systemPackages = [ irohifPackage ];
 
     # Magic DNS is systemd-resolved's: the daemon registers
-    # `<peer>.<mesh>.ray` with it over D-Bus each time the mesh comes up.
+    # `<peer>.<mesh>.iroh` with it over D-Bus each time the mesh comes up.
     services.resolved.enable = lib.mkDefault true;
 
     # The daemon opens /dev/net/tun itself. Without the module loaded that open
@@ -678,7 +672,7 @@ in
     # The daemon is what configures the mesh interface: it brings the TUN up and
     # assigns the address derived from this node's key. A DHCP client or
     # NetworkManager that also claimed the interface would race it — dhcpcd logs
-    # "rayfish0: waiting for 3rd party to configure IP address", and
+    # "iroh0: waiting for 3rd party to configure IP address", and
     # NetworkManager would put its own addressing and routes on a link it does
     # not own — so both are told to leave the interface alone. Each rule is
     # inert unless that daemon is enabled, so nothing changes on a host that
@@ -700,7 +694,7 @@ in
       # interface for the same reason. A Tor client's packets reach the
       # TransPort and the DNSPort only after the daemon has DNAT'd them to
       # 127.0.0.1 — and a DNAT'd packet is still an input packet on the
-      # interface it arrived on, `rayfish0`, which is the interface the filter
+      # interface it arrived on, `iroh0`, which is the interface the filter
       # chain sees. (The redirect itself is why the daemon sets
       # `route_localnet` on the interface: without it the kernel drops a packet
       # re-targeted at the loopback range as a martian.) Opening the ports on
@@ -742,7 +736,7 @@ in
     # mark belongs to in any case.
     networking.nftables = lib.mkIf cfg.mullvad.enable {
       enable = true;
-      tables.rayfish-mullvad = {
+      tables.irohif-mullvad = {
         family = "inet";
         content = ''
           chain output {
@@ -782,8 +776,8 @@ in
       CookieAuthentication = true;
     };
 
-    systemd.services.rayfish = {
-      description = "rayfish mesh VPN";
+    systemd.services.irohif = {
+      description = "irohif mesh VPN";
       wantedBy = [ "multi-user.target" ];
       # The network has to be up (iroh binds its socket and resolves the relay),
       # and Magic DNS needs resolved and the node's host key to exist. Tor joins
@@ -819,12 +813,12 @@ in
 
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${lib.getExe rayfishPackage} daemon --config ${cfg.configFile}";
+        ExecStart = "${lib.getExe irohifPackage} daemon --config ${cfg.configFile}";
         # A daemon that dies can leave DNS overrides and exit-node routes
         # behind; this hook is what removes them, so it runs whatever stopped
         # the daemon (the leading `-` keeps a failure here from masking the
         # real one).
-        ExecStopPost = "-${lib.getExe rayfishPackage} daemon --cleanup";
+        ExecStopPost = "-${lib.getExe irohifPackage} daemon --cleanup";
         Restart = "on-failure";
         RestartSec = 5;
         TimeoutStopSec = 20;

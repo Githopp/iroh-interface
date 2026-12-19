@@ -1,4 +1,4 @@
-//! The rayfish daemon: a long-lived, root-owned process that holds the iroh
+//! The irohif daemon: a long-lived, root-owned process that holds the iroh
 //! [`Endpoint`], the TUN device, the [`PeerTable`], and the [`ProtocolRouter`],
 //! and serves the unprivileged CLI over a Unix-socket IPC channel.
 //!
@@ -89,7 +89,7 @@ use crate::transport;
 #[cfg(not(embedded_tun))]
 use crate::tun;
 use crate::tun::{TunRead, TunWrite};
-use ray_proto::SuggestedFirewall;
+use irohif_proto::SuggestedFirewall;
 use smol_str::SmolStr;
 
 #[cfg(unix)]
@@ -158,7 +158,7 @@ pub use op::*;
 // `mod.rs` and the other `mesh/` submodules (via `use super::super::*`) call them
 // by bare name, as before the split.
 pub(crate) use mesh::*;
-// `run_daemon` (the `ray daemon` entry point) stays public for the binary.
+// `run_daemon` (the `irohif daemon` entry point) stays public for the binary.
 pub use mesh::run_daemon;
 // `build_headless` is the embedder (mobile) construction entry point.
 pub use mesh::build_headless;
@@ -168,7 +168,7 @@ pub use mesh::start_embedded_ipc;
 pub use mesh::{CleanupOutcome, cleanup_after_exit};
 
 /// Undo the host changes a daemon that dies without its own teardown leaves
-/// behind, for the panic hook and `ray daemon --cleanup`. Synchronous and
+/// behind, for the panic hook and `irohif daemon --cleanup`. Synchronous and
 /// best-effort, and each step is a no-op when its state is absent.
 ///
 /// - Hand DNS back to the OS: restore the backed-up resolv.conf, drop the
@@ -186,7 +186,7 @@ pub fn restore_host_state() {
     crate::exit_node::teardown_client_routing(None);
 }
 
-/// Legacy name for [`Daemon`], kept so embedders (`ray-mobile`) that were
+/// Legacy name for [`Daemon`], kept so embedders (`irohif-mobile`) that were
 /// written against `DaemonState` compile unchanged after the daemon refactor.
 pub type DaemonState = Daemon;
 
@@ -233,7 +233,7 @@ mod invite_delivery;
 mod invite_inbox;
 pub(crate) use connect_service::ConnectService;
 
-// Nodes seen on the local network over mDNS (`ray mdns scan`).
+// Nodes seen on the local network over mDNS (`irohif mdns scan`).
 mod lan_discovery;
 pub(crate) use lan_discovery::LanPeers;
 mod mdns;
@@ -246,13 +246,13 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// version - **bump it on any breaking change to the `PairMsg` handshake**;
 /// peers on different versions can't negotiate a connection (transport-enforced).
 /// Version 3 adds the unpair exchange (`PairMsg::UnpairRequest`).
-const PAIR_ALPN: &[u8] = b"rayfish/pair/3";
+const PAIR_ALPN: &[u8] = b"irohif/pair/3";
 
 /// The previous pairing protocol version, still served and offered so pairing
 /// and the network list keep working between builds. A connection that
 /// negotiates it is refused the version 3 messages, and it tells a device that
 /// its primary cannot record an unpair yet.
-const PAIR_V2_ALPN: &[u8] = b"rayfish/pair/2";
+const PAIR_V2_ALPN: &[u8] = b"irohif/pair/2";
 
 /// Dial `addr` for the pairing protocol, offering version 2 as well so that a
 /// primary on an older build still answers. The caller checks the negotiated
@@ -390,7 +390,7 @@ pub(crate) struct NetworkState {
     /// - `reusable_keys` are the join keys (keyed by hex `blake3(secret)`) that
     ///   any network-key holder validates redemptions against, reloaded on every
     ///   reconverge so any admin can admit and revocation propagates.
-    /// - `nullifiers` are device keys nullified on this network (`ray unpair`).
+    /// - `nullifiers` are device keys nullified on this network (`irohif unpair`).
     ///   A coordinator seeds them from its persisted `revoked_devices` and drops
     ///   nullified devices from `members`; a member adopts them on reconverge.
     ///   Admission, `MeshHello` and prune reject a cert whose device is listed.
@@ -456,7 +456,7 @@ pub(crate) struct NetworkState {
     /// that this one has not applied yet, and the member would then refuse that
     /// edit as stale.
     last_published_record: Option<SignedPacket>,
-    /// Materialized suggested rules awaiting manual `ray firewall accept` on a
+    /// Materialized suggested rules awaiting manual `irohif firewall accept` on a
     /// node that did not opt into `--auto-accept-firewall`. Empty when
     /// auto-accepting.
     pending_suggestions: Vec<firewall::FirewallRule>,
@@ -613,7 +613,7 @@ pub struct NetworkHandle {
     /// Set when this network's signed record advertises a mesh protocol version
     /// this build does not speak. The handle exists because the roster blob is
     /// not version-gated and registers fine; every dial on it is refused by the
-    /// versioned ALPN, so the flag is what stops `ray status` from showing the
+    /// versioned ALPN, so the flag is what stops `irohif status` from showing the
     /// network as healthy. Cleared by construction: the restore loop replaces
     /// the whole handle once the coordinator republishes at a version we speak.
     incompatible: Option<MeshVersionMismatch>,
@@ -652,7 +652,7 @@ impl NetworkHandle {
 /// Handles for the packet-forwarding tasks a [`Daemon::attach_tun`] call
 /// spawns (the TUN writer and the `run_mesh` reader loop), plus a dedicated
 /// cancellation token so the data plane can be stopped independently of a full
-/// daemon shutdown (used by [`Daemon::detach_tun`] / `ray-mobile`'s `down`).
+/// daemon shutdown (used by [`Daemon::detach_tun`] / `irohif-mobile`'s `down`).
 struct TunTasks {
     /// Cancels the `run_mesh` reader loop without touching `shutdown_token`.
     cancel: CancellationToken,
@@ -777,7 +777,7 @@ pub struct Daemon {
     /// In-flight file transfers, both directions, for progress reporting. Shared
     /// with [`FileService`] (receive side) and the send-side provider event pump.
     transfers: Arc<transfers::TransferRegistry>,
-    /// `ray connect` state + ALPN accept arm (see [`ConnectService`]). Shared with
+    /// `irohif connect` state + ALPN accept arm (see [`ConnectService`]). Shared with
     /// [`ProtocolRouter`], which runs the accept arm.
     connect: Arc<ConnectService>,
     /// Whether the VPN is currently active (TUN up, networks connected) or on
@@ -816,7 +816,7 @@ impl Drop for Daemon {
 /// Map key-holding status to a [`NetworkRole`].
 ///
 /// A node that holds the per-network secret key (original coordinator or one
-/// promoted via `ray admin add`) runs as `Coordinator`; all other nodes run
+/// promoted via `irohif admin add`) runs as `Coordinator`; all other nodes run
 /// as `Member`.
 fn role_for_key_holder(holds_network_key: bool) -> NetworkRole {
     if holds_network_key {
@@ -916,7 +916,7 @@ impl Daemon {
         );
     }
 
-    /// Part of the embedding API (used by `ray-mobile`): the host OS observed a
+    /// Part of the embedding API (used by `irohif-mobile`): the host OS observed a
     /// network change (Wi-Fi/cellular switch, roam, airplane mode). On desktop,
     /// netwatch sees route changes itself; on Android its route monitor is a
     /// stub (apps cannot subscribe to netlink route updates), so without this
@@ -953,7 +953,7 @@ impl Daemon {
     /// [`detach_tun`] the next `attach_tun` swaps in a new sender and a new writer,
     /// so forwarding resumes. This is the exact VPN off/on toggle path on Android.
     ///
-    /// This is the embedding API (used by `ray-mobile` and future embedders) and
+    /// This is the embedding API (used by `irohif-mobile` and future embedders) and
     /// is also how `run_daemon` wires the desktop OS TUN device. The forwarding
     /// loop runs under a child of `shutdown_token`, and its handles are stored so a
     /// later `down()`/detach can stop the data plane without tearing down the whole
@@ -1081,7 +1081,7 @@ impl Daemon {
         self.registry.poll_nudge.notify_waiters();
     }
 
-    /// Part of the embedding API (used by `ray-mobile`'s `down`): stop the
+    /// Part of the embedding API (used by `irohif-mobile`'s `down`): stop the
     /// packet-forwarding data plane started by [`attach_tun`] (the TUN writer and
     /// the `run_mesh` reader loop) WITHOUT tearing down the control plane. The
     /// iroh endpoint and every network connection stay live, so the node remains
@@ -1104,7 +1104,7 @@ impl Daemon {
         }
     }
 
-    /// Point the Magic DNS resolver at the given upstream servers so non-`.ray`
+    /// Point the Magic DNS resolver at the given upstream servers so non-`.iroh`
     /// queries are forwarded there instead of refused. The desktop path captures
     /// upstreams from the system resolver config; Android has none to capture, so
     /// the platform reads the underlying network's DNS servers and passes them in.
@@ -1113,7 +1113,7 @@ impl Daemon {
     }
 
     /// Point the Magic DNS resolver at explicit `ip:port` upstreams. Android uses
-    /// this to target a loopback `DnsResolver.rawQuery` proxy so non-`.ray`
+    /// this to target a loopback `DnsResolver.rawQuery` proxy so non-`.iroh`
     /// lookups honor the system Private DNS (DoT/DoH) rather than being forwarded
     /// as cleartext UDP on port 53.
     pub fn set_dns_upstream_addrs(&self, servers: Vec<SocketAddr>) {
@@ -1124,7 +1124,7 @@ impl Daemon {
     // Hostname
     // -----------------------------------------------------------------------
 
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     pub async fn set_hostname(&self, network: &str, hostname: &str) -> OpResult<Done> {
         use crate::hostname;
 
@@ -1274,7 +1274,7 @@ impl Daemon {
 ///
 /// The keys that used to own an IPC variant keep the exact string their handler
 /// produced: collapsing the handlers was the point of this refactor, changing
-/// what the user reads was not. The rest get the generic wording `ray config
+/// what the user reads was not. The rest get the generic wording `irohif config
 /// set` has always used.
 ///
 /// The "Restart the daemon" clause on `download-dir`/`download-user` is
@@ -1298,7 +1298,7 @@ fn global_set_message(cfg: &AppConfig, key: GlobalKey, reset: bool) -> String {
         ),
         GlobalKey::Dns => match cfg.dns_mode {
             config::DnsMode::On => "DNS enabled.".to_string(),
-            config::DnsMode::Partial => "DNS limited to .ray names.".to_string(),
+            config::DnsMode::Partial => "DNS limited to .iroh names.".to_string(),
             config::DnsMode::Off => "DNS disabled.".to_string(),
         },
         GlobalKey::QuicEngine => {
@@ -1467,7 +1467,7 @@ async fn open_and_send(conn: &Connection, net: Option<EndpointId>, msg: &Control
 }
 
 /// Send one control message on a fresh stream and wait until the peer has
-/// acknowledged all of it. For a sender about to close the link: `ray leave`
+/// acknowledged all of it. For a sender about to close the link: `irohif leave`
 /// tears the network down right after, which closes every link sharing no other
 /// network, and a close discards whatever is still unsent (the same wait as
 /// `send_welcome`).
@@ -1487,7 +1487,7 @@ async fn send_confirmed(
     Ok(())
 }
 
-/// Reply to a `ray ping` probe by echoing `Pong{nonce}` over a fresh stream
+/// Reply to a `irohif ping` probe by echoing `Pong{nonce}` over a fresh stream
 /// (see [`open_and_send`] for why the reply can't ride the request stream back).
 /// Connection-level (`net = None`): the ping/pong path isn't tied to a network.
 async fn respond_pong(conn: &Connection, nonce: u64) {
@@ -1568,7 +1568,7 @@ fn leave_recipients(
 
 /// Dial the roster members [`broadcast_member_sync`] could not reach over an
 /// existing connection and deliver the trigger there. Spawned rather than
-/// awaited: a coordinator's `ray kick` must not block on dialing every device on
+/// awaited: a coordinator's `irohif kick` must not block on dialing every device on
 /// the roster, and the trigger is a hint whose only cost when late is a slower
 /// reconverge.
 fn spawn_absent_member_sync(

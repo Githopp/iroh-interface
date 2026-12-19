@@ -4,7 +4,7 @@
 use super::super::*;
 use std::future::Future;
 // The macOS exit-node helpers below match on underlay addresses. macOS without
-// the desktop feature (the ray-mobile host build) still needs the import.
+// the desktop feature (the irohif-mobile host build) still needs the import.
 #[cfg(target_os = "macos")]
 use std::net::IpAddr;
 #[cfg(target_os = "linux")]
@@ -17,7 +17,7 @@ use tokio::time::MissedTickBehavior;
 use super::super::network_registry::RegistrationClaim;
 use super::create_join::{RestoredGroupBlob, mesh_version_is_speakable};
 
-/// How long `ray exit-node use` waits for the exit peer to answer through the
+/// How long `irohif exit-node use` waits for the exit peer to answer through the
 /// finished tunnel before returning anyway. Long enough to cover a re-punch after
 /// the routing change (the netwatch-driven rebind lands a few seconds in), short
 /// enough that a broken exit node does not hang the command.
@@ -32,7 +32,7 @@ const EXIT_KERNEL_CHECK: Duration = Duration::from_secs(30);
 #[cfg(target_os = "macos")]
 const NUDGE_REPLY_WAIT: Duration = Duration::from_millis(500);
 
-/// The roster rows one `ray kick` removes: the named identity and every device
+/// The roster rows one `irohif kick` removes: the named identity and every device
 /// held by the same user. Returns `(targets, any_is_coordinator, display)`, or
 /// `None` when nothing in the roster matches.
 ///
@@ -43,7 +43,7 @@ const NUDGE_REPLY_WAIT: Duration = Duration::from_millis(500);
 /// network. Removing the whole user is the only reading that matches what the
 /// rest of the daemon does with a pairing: the firewall resolves a
 /// device to its user and grants on that, so access cannot be taken away one
-/// device at a time. Revoking a single device is `ray unpair`, which nullifies
+/// device at a time. Revoking a single device is `irohif unpair`, which nullifies
 /// its cert mesh-wide rather than editing one network's roster.
 fn kick_targets(
     members: &MemberList,
@@ -549,7 +549,7 @@ impl NetworkRegistry {
         // every device they hold rather than whichever roster row matched first.
         // It used to take the first: naming a paired secondary resolved to its
         // primary, and since the primary's row is normally seated earlier,
-        // `ray kick <phone>` removed the *laptop* and left the phone in place.
+        // `irohif kick <phone>` removed the *laptop* and left the phone in place.
         // The removed member's own row is matched too, so a device with no live
         // pairing (a stale row from a reinstall) is still kickable by its own id.
         let (targets, is_coord, display) = {
@@ -560,7 +560,7 @@ impl NetworkRegistry {
             t
         };
         if targets.contains(&self.transport.endpoint.id()) {
-            return ipc_err("cannot kick yourself — use `ray leave` or `ray nuke`");
+            return ipc_err("cannot kick yourself — use `irohif leave` or `irohif nuke`");
         }
         if is_coord {
             return ipc_err(format!(
@@ -635,9 +635,9 @@ impl NetworkRegistry {
     /// needs working DNS and a route off the box. After an abrupt reboot the
     /// daemon can start before either is true: the service manager brings us up
     /// as soon as the network target is nominally ready, and on Linux a leftover
-    /// rayfish `/etc/resolv.conf` points the process resolver at our own Magic
+    /// irohif `/etc/resolv.conf` points the process resolver at our own Magic
     /// DNS before it has upstreams. A one-shot restore turned that transient
-    /// failure into a permanent one: the network never registered, `ray status`
+    /// failure into a permanent one: the network never registered, `irohif status`
     /// showed it inactive, and only restarting the daemon brought it back. So
     /// retry with backoff until the join lands, the network is gone from the
     /// config (leave/nuke), or the daemon shuts down.
@@ -645,7 +645,7 @@ impl NetworkRegistry {
     /// `claim` is this loop's hold on the name. A warm resume registers the
     /// network at once, so it gives the claim up before checking the record's
     /// mesh version: an offline boot can leave that record unreadable for as
-    /// long as it lasts, and `ray network rename` is refused while the name is
+    /// long as it lasts, and `irohif network rename` is refused while the name is
     /// claimed.
     async fn restore_member_network(
         self: Arc<Self>,
@@ -709,7 +709,7 @@ impl NetworkRegistry {
         loop {
             attempt += 1;
             // A network already registered as version-incompatible was built from
-            // its signed blob alone: it is visible and marked in `ray status`, but
+            // its signed blob alone: it is visible and marked in `irohif status`, but
             // no peer on it is reachable until its coordinator republishes at a
             // version this build speaks. Re-running the join would only be refused
             // as "already in network", so watch the record instead and rebuild
@@ -768,13 +768,13 @@ impl NetworkRegistry {
                 }
                 // Queued for live approval on a closed network. `TryJoin::Pending`
                 // and `dial_reconnect` both document that the caller retries until
-                // `ray accept` lets us in, so retry: settling here strands the
+                // `irohif accept` lets us in, so retry: settling here strands the
                 // network until someone notices and restarts the daemon.
                 Ok(TryJoin::Pending) => {
                     tracing::warn!(network = %name, attempt, retry_in = ?delay, "restore queued for approval on a closed network, retrying");
                 }
                 Err(e) => {
-                    // Keep the reason where `ray status` can read it: a saved
+                    // Keep the reason where `irohif status` can read it: a saved
                     // network that never registers otherwise renders as a bare
                     // "inactive" with the explanation only in the daemon log.
                     self.restore_errors
@@ -843,7 +843,7 @@ impl NetworkRegistry {
     /// Every exit from the restore loop has to be greppable, otherwise a network
     /// that is saved but not live has no explanation anywhere. A registration
     /// flagged version-incompatible is not an exit: it holds the network open
-    /// (and marked) in `ray status` while the loop waits for its coordinator to
+    /// (and marked) in `irohif status` while the loop waits for its coordinator to
     /// republish at a version this build speaks.
     async fn after_attempt(&self, name: &str, delay: &mut Duration, attempt: u32) -> bool {
         tokio::select! {
@@ -885,7 +885,7 @@ impl NetworkRegistry {
     /// Tearing down is the only thing this touches, and only on a version that
     /// now matches: a mismatch that still holds must leave the registration
     /// exactly where it is, or each retry would take the network out of
-    /// `ray status` and put it back.
+    /// `irohif status` and put it back.
     async fn mesh_version_recovered(
         &self,
         name: &str,
@@ -972,7 +972,7 @@ impl NetworkRegistry {
     /// restore that failed once) and nothing revisits the decision, leaving a
     /// network that is saved but dead until someone notices and restarts the
     /// daemon. A node in that state looks healthy: it stays connected to its
-    /// peers and answers `ray ping`, while every packet for the missing network
+    /// peers and answers `irohif ping`, while every packet for the missing network
     /// is dropped as belonging to an unknown one.
     pub(crate) async fn run_restore_supervisor(self: Arc<Self>) {
         loop {
@@ -1041,7 +1041,7 @@ impl NetworkRegistry {
 
     /// Connect to every saved network (control plane). Run once at daemon
     /// startup so mesh connections follow the daemon lifecycle, not the data
-    /// plane: `ray down` keeps these connected so the node stays online to
+    /// plane: `irohif down` keeps these connected so the node stays online to
     /// peers. Connections are dropped only on leave/nuke/shutdown.
     pub(crate) async fn connect_all_networks(self: &Arc<Self>) {
         let app_config = match config::load() {
@@ -1056,7 +1056,7 @@ impl NetworkRegistry {
             if !net.static_peers.is_empty() {
                 // A static network has no coordinator and no DHT record: it is
                 // started straight from its peer list. Local and fast, so it is
-                // awaited inline and `ray status` is right after startup.
+                // awaited inline and `irohif status` is right after startup.
                 if let Err(e) = self.restore_static_network(net).await {
                     tracing::error!(
                         network = %net.name,
@@ -1078,7 +1078,7 @@ impl NetworkRegistry {
         // Barrier: wait until every saved coordinator network has registered (its
         // local restore (roster + accept handler) is done) before returning, so
         // `run_daemon` opens the IPC server only once these networks are visible to
-        // `ray status`. Peer dialing runs in the background (see
+        // `irohif status`. Peer dialing runs in the background (see
         // `restore_coordinator_network`), so this never blocks on connectivity;
         // member networks reconnect via their own loop and appear as they connect.
         for restore in coordinator_restores {
@@ -1182,7 +1182,7 @@ impl Daemon {
     /// Required link or peer-route failures return `Error` after standby cleanup.
     /// Optional services return `Ok` with warnings. Windows publishes its active
     /// state only after setup finishes and serializes setup with disconnect.
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// bring the data plane up (mark active, configure Magic DNS). On Android the
     /// packet interface + routes are the `VpnService`'s job, so those desktop
     /// route calls are skipped.
@@ -1190,7 +1190,7 @@ impl Daemon {
         #[cfg(windows)]
         let _lifecycle = self.data_plane_lifecycle.lock().await;
         // Persist the personal default hostname first (before the already-active
-        // short-circuit) so `ray up --hostname X` records the new default even
+        // short-circuit) so `irohif up --hostname X` records the new default even
         // when the VPN is already up. Used as the fallback for future
         // creates/joins; doesn't rename networks already joined.
         if let Some(h) = hostname {
@@ -1233,7 +1233,7 @@ impl Daemon {
         self.registry.poll_nudge.notify_waiters();
 
         // Non-fatal problems hit while activating. The daemon stays up, but we
-        // return these to the client so `ray up` can tell the user something is
+        // return these to the client so `irohif up` can tell the user something is
         // wrong instead of silently reporting success on a degraded VPN.
         let mut warnings: Vec<String> = Vec::new();
 
@@ -1256,7 +1256,7 @@ impl Daemon {
             }
 
             // Linux drops the TUN's global IPv6 address whenever the link goes
-            // down (`ray down`) and never restores it, so re-assign it here or
+            // down (`irohif down`) and never restores it, so re-assign it here or
             // this node answers on IPv4 only for the rest of the daemon's life.
             #[cfg(target_os = "linux")]
             if let Err(e) = tun::ensure_ipv6_addr(&tun_name, my_v6).await {
@@ -1398,7 +1398,7 @@ impl Daemon {
     /// gateway allow policy and its kernel forwarding/NAT, and the client selection
     /// and its full-tunnel routing. Both halves are idempotent and both directions
     /// (install / remove) are handled, so this is the single entry point used by
-    /// `activate` and by any `ray exit-node` change made while up. Returns a
+    /// `activate` and by any `irohif exit-node` change made while up. Returns a
     /// user-facing warning if either half could not be put in place.
     pub(crate) async fn apply_exit_node(&self) -> Option<String> {
         // One reconcile at a time (see `Daemon::exit_reconcile`): the kernel
@@ -1468,7 +1468,7 @@ impl Daemon {
         // waiting out the announce tick.
         self.registry.announce_exit_tor().await;
         // This runs inside the IPC request, so anything slow here is time the user
-        // spends staring at `ray exit-node use`. Timed per phase because a stall in
+        // spends staring at `irohif exit-node use`. Timed per phase because a stall in
         // any of them is indistinguishable from the outside.
         tracing::debug!(
             lock = ?locked,
@@ -1577,7 +1577,7 @@ impl Daemon {
     /// reconverge nudges [`NetworkRegistry::exit_reapply`]: the roster just gained
     /// the exit peer a pending selection has been waiting for (boot before the
     /// first reconverge), so the full tunnel can finally go in without waiting for
-    /// the next `ray up`. A channel rather than a direct call because the kernel
+    /// the next `irohif up`. A channel rather than a direct call because the kernel
     /// plumbing lives here on `Daemon`, above the registry in the service graph.
     pub(crate) fn spawn_exit_reapply_listener(self: &Arc<Self>) {
         let daemon = Arc::clone(self);
@@ -1670,7 +1670,7 @@ impl Daemon {
         }
         let started = tokio::time::Instant::now();
         let guard = self.exit_reconcile.lock().await;
-        // `ray down` may have run while this waited for the lock. It tears the
+        // `irohif down` may have run while this waited for the lock. It tears the
         // exit state down under the same lock, so re-applying now would put
         // back the forwarding and NAT it just removed.
         if !self.active.load(Ordering::SeqCst) {
@@ -1692,7 +1692,7 @@ impl Daemon {
         }
         tracing::warn!(
             missing = %missing.join(", "),
-            "exit-node kernel state was removed from outside rayfish (a firewall \
+            "exit-node kernel state was removed from outside irohif (a firewall \
              reload or `nft flush ruleset`?); re-applying"
         );
         if let Some(warning) = self.apply_exit_node_locked(&guard, started).await {
@@ -1732,18 +1732,18 @@ impl Daemon {
         .ok()
     }
 
-    /// After a `ray exit-node` mutation: if the data plane is up, reconcile the
+    /// After a `irohif exit-node` mutation: if the data plane is up, reconcile the
     /// runtime state and kernel plumbing now (otherwise `activate()` picks it up
-    /// on `ray up`), folding any reconcile warning into the reply so a failed
+    /// on `irohif up`), folding any reconcile warning into the reply so a failed
     /// install is never reported as plain success.
     pub(crate) async fn reconcile_exit_node(&self, resp: IpcMessage) -> IpcMessage {
         if !self.active.load(Ordering::SeqCst) {
-            // Data plane on standby: persisted but not in effect until `ray up`.
+            // Data plane on standby: persisted but not in effect until `irohif up`.
             // (When the data plane is up we fall through and apply it now, so the
-            // reply must not claim `ray up` is needed.)
+            // reply must not claim `irohif up` is needed.)
             return match resp {
                 IpcMessage::Ok { message } => IpcMessage::Ok {
-                    message: format!("{message} (takes effect on `ray up`)"),
+                    message: format!("{message} (takes effect on `irohif up`)"),
                 },
                 other => other,
             };
@@ -1862,7 +1862,7 @@ impl Daemon {
         };
         // Re-apply system DNS to match the now-settled full-tunnel state: route
         // *all* DNS through Magic DNS while the tunnel is up (so resolution goes
-        // out via the exit), split `.ray`-only otherwise.
+        // out via the exit), split `.iroh`-only otherwise.
         self.registry.dns.reassert_os_config(tun_name).await;
         result
     }
@@ -1891,7 +1891,7 @@ impl Daemon {
         // *second* QUIC connection to the same peer, and with one reader per peer
         // the two ends settle on different connections: we send every exit packet
         // down ours while the gateway reads its own, and nothing crosses in either
-        // direction. Same gate the on-demand data path and `ray ping` use.
+        // direction. Same gate the on-demand data path and `irohif ping` use.
         if let Some(conn) = self.registry.peers.conn_for_ip(&sel.ipv6) {
             return Some(conn);
         }
@@ -1901,7 +1901,7 @@ impl Daemon {
     }
 
     /// Block until the exit peer answers over the finished tunnel, so
-    /// `ray exit-node use` returns only once traffic through it actually works.
+    /// `irohif exit-node use` returns only once traffic through it actually works.
     ///
     /// The readiness signal is a control ping that comes *back*. Path state is not
     /// enough: every failure this feature has had (the transport pinned into its own
@@ -1991,7 +1991,7 @@ impl Daemon {
     async fn apply_exit_client(&self, _tun_name: &str) -> Option<String> {
         self.registry.exit_client.is_active().then(|| {
             "using an exit node is not supported on this platform yet; traffic still \
-             leaves this host directly. Clear it with `ray exit-node none`."
+             leaves this host directly. Clear it with `irohif exit-node none`."
                 .to_string()
         })
     }
@@ -2072,7 +2072,7 @@ impl Daemon {
         self.registry.exit_client.set(None);
         let _ = self.apply_exit_client(&tun_name).await;
         // Standby is not a failed install: leaving the last one recorded would
-        // have `ray exit-node status` blame it for a tunnel that is down because
+        // have `irohif exit-node status` blame it for a tunnel that is down because
         // the user put it down.
         self.registry.exit_install_error.store(None);
         // With the tunnel gone this drops any DNS override, so standby does not
@@ -2086,7 +2086,7 @@ impl Daemon {
         }
     }
 
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// leave a network (close connections, tear down runtime, forget config).
     #[tracing::instrument(skip(self), fields(net = name))]
     pub async fn leave_network(&self, name: &str) -> OpResult<Done> {
@@ -2357,7 +2357,7 @@ mod kick_target_tests {
     #[test]
     fn kicking_a_paired_device_takes_the_whole_user() {
         let (members, laptop, phone) = roster();
-        // What `ray kick <phone>` resolves to: the phone's id, and the user
+        // What `irohif kick <phone>` resolves to: the phone's id, and the user
         // identity its cert names, which is the laptop.
         let (targets, _, display) = kick_targets(&members, phone, laptop).unwrap();
         assert_eq!(targets.len(), 2, "both devices of the user must be removed");

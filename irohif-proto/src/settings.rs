@@ -40,7 +40,7 @@ macro_rules! setting_keys {
         }
 
         impl $name {
-            /// Every key in this scope, in the order `ray config get` prints them.
+            /// Every key in this scope, in the order `irohif config get` prints them.
             pub const ALL: &'static [Self] = &[ $( Self::$variant ),* ];
 
             /// The wire name, which is also what the user types.
@@ -48,7 +48,7 @@ macro_rules! setting_keys {
                 match self { $( Self::$variant => $key, )* }
             }
 
-            /// One-line description, for the `ray config` help text (see
+            /// One-line description, for the `irohif config` help text (see
             /// [`node_key_help`]).
             pub const fn help(self) -> &'static str {
                 match self { $( Self::$variant => $help, )* }
@@ -87,7 +87,7 @@ setting_keys! {
         DnsUpstreams = "dns-upstreams", "Magic DNS upstream forwarders, including mesh peer IPv6 addresses (comma-separated)";
         OnDemand = "on-demand", "dial peers lazily on first packet (on|off)";
         V4Bridge = "v4-bridge", "reach this host's IPv4-only listeners over the mesh (on|off)";
-        Interface = "interface", "mesh network interface name, applies on restart (default rayfish0)";
+        Interface = "interface", "mesh network interface name, applies on restart (default iroh0)";
         FileAutoAcceptPeers = "file-auto-accept-peers", "trusted file senders (peer identities, comma-separated; -identity to remove)";
         Inbound = "inbound", "who may send connect requests and invitations (anyone|known|none)";
         Blocked = "blocked", "identities refused on the connect channel (comma-separated; -identity to remove)";
@@ -137,7 +137,7 @@ pub enum NodeKey {
 }
 
 impl NodeKey {
-    /// Every node-scoped key, globals first, in `ray config get` order.
+    /// Every node-scoped key, globals first, in `irohif config get` order.
     pub fn all() -> impl Iterator<Item = Self> {
         GlobalKey::ALL
             .iter()
@@ -167,7 +167,7 @@ impl fmt::Display for NodeKey {
     }
 }
 
-/// Every node key with its one-line description, for `ray config --help`.
+/// Every node key with its one-line description, for `irohif config --help`.
 /// Generated rather than written out, so a key cannot exist without being
 /// documented where the user goes looking for it.
 pub fn node_key_help() -> String {
@@ -225,13 +225,13 @@ impl FromStr for NetworkKey {
         if FirewallKey::parse(s).is_some() {
             return Err(format!(
                 "'{s}' is a firewall setting, not a per-network one \
-                 (set it with `ray config set {s} <value>`)"
+                 (set it with `irohif config set {s} <value>`)"
             ));
         }
         if GlobalKey::parse(s).is_some() {
             return Err(format!(
                 "'{s}' is a global setting, not a per-network one \
-                 (set it with `ray config set {s} <value>`)"
+                 (set it with `irohif config set {s} <value>`)"
             ));
         }
         Err(format!(
@@ -272,7 +272,7 @@ impl_key_serde!(NetworkKey);
 mod tests {
     use super::*;
 
-    /// The `ray config --help` listing is generated, so a key added tomorrow is
+    /// The `irohif config --help` listing is generated, so a key added tomorrow is
     /// documented without anyone remembering to edit clap. This pins that it
     /// really covers all of them rather than a snapshot of today's set.
     #[test]
@@ -320,14 +320,14 @@ mod tests {
         assert_eq!(
             err,
             "'mdns' is a global setting, not a per-network one \
-             (set it with `ray config set mdns <value>`)"
+             (set it with `irohif config set mdns <value>`)"
         );
 
         let err = "firewall.reject".parse::<NetworkKey>().unwrap_err();
         assert_eq!(
             err,
             "'firewall.reject' is a firewall setting, not a per-network one \
-             (set it with `ray config set firewall.reject <value>`)"
+             (set it with `irohif config set firewall.reject <value>`)"
         );
     }
 

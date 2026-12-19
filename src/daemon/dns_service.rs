@@ -1,6 +1,6 @@
 //! `DnsService`: Magic DNS, a leaf service in the daemon dependency graph.
 //!
-//! Holds the `.ray` naming tables (the single source of truth that the mesh
+//! Holds the `.iroh` naming tables (the single source of truth that the mesh
 //! roster writes and the in-daemon resolver reads), the resolver itself, and the
 //! OS-DNS configurator/re-assert handles owned while the data plane is active.
 //! It depends on nothing above it and holds no back-reference to the daemon: all
@@ -43,12 +43,12 @@ fn search_domains_for_mode(
 const UPSTREAM_REFRESH_TICK: Duration = Duration::from_secs(15);
 
 pub(crate) struct DnsService {
-    /// `.ray` forward lookup table (hostname → IP). Shared with the
+    /// `.iroh` forward lookup table (hostname → IP). Shared with the
     /// resolver; the roster is the single source of truth that writes it.
     pub(crate) hostname_table: dns::HostnameTable,
-    /// `.ray` reverse lookup table (IP → hostname).
+    /// `.iroh` reverse lookup table (IP → hostname).
     pub(crate) reverse_table: dns::ReverseLookupTable,
-    /// In-daemon Magic DNS resolver (answers `.ray` queries intercepted via TUN).
+    /// In-daemon Magic DNS resolver (answers `.iroh` queries intercepted via TUN).
     pub(crate) resolver: std::sync::Arc<crate::dns::resolver::Resolver>,
     /// The system-DNS configurator owned while active, so `revert` can undo it and
     /// `reassert_os_config` can re-apply it. `Arc` (not `Box`) so a re-apply can
@@ -92,17 +92,17 @@ impl DnsService {
         }
     }
 
-    /// Drop the `.ray` name a network holds for `ip`.
+    /// Drop the `.iroh` name a network holds for `ip`.
     pub(crate) async fn remove_by_ip(&self, network: &str, ip: Ipv6Addr) {
         dns::remove_hostname_by_ip(&self.hostname_table, &self.reverse_table, network, ip).await;
     }
 
-    /// Drop a network's `.ray` names entirely (on leave / nuke / kick).
+    /// Drop a network's `.iroh` names entirely (on leave / nuke / kick).
     pub(crate) async fn clear_network(&self, network: &str) {
         dns::remove_network(&self.hostname_table, &self.reverse_table, network).await;
     }
 
-    /// Resolve a fully-qualified `.ray` name against the forward table. Reader
+    /// Resolve a fully-qualified `.iroh` name against the forward table. Reader
     /// side (packet path); returns `None` for names outside the mesh.
     pub(crate) async fn resolve(&self, name: &str, suffix: &str) -> Option<dns::HostnameEntry> {
         dns::resolve_name(name, suffix, &self.hostname_table).await
@@ -111,7 +111,7 @@ impl DnsService {
     /// Point system DNS at the in-daemon Magic DNS resolver: detect the OS DNS
     /// backend, merge any user-configured upstreams over the captured ones, and
     /// spawn the re-assert watcher the platform's backend needs.
-    /// Failures are non-fatal: pushed to `warnings` so `ray up` can surface them.
+    /// Failures are non-fatal: pushed to `warnings` so `irohif up` can surface them.
     pub(crate) async fn configure(self: &Arc<Self>, tun_name: &str, warnings: &mut Vec<String>) {
         // Android's VpnService and iOS NetworkExtension configure DNS. Desktop
         // backend detection is permanently unsupported there; retrying it only
@@ -122,7 +122,7 @@ impl DnsService {
         if !config::load().map(|c| c.dns_mode.enabled()).unwrap_or(true) {
             return;
         }
-        // Already holding a backend (`ray config set dns on` while up): undo it
+        // Already holding a backend (`irohif config set dns on` while up): undo it
         // first. Otherwise the stale-backup sweep below would read our own live
         // file as a crash leftover, and the old backend's re-assert watcher
         // would keep writing its render over the new one.
@@ -134,7 +134,7 @@ impl DnsService {
         if held {
             self.revert(tun_name).await;
         }
-        // Configure system DNS to route .ray queries to our in-daemon resolver.
+        // Configure system DNS to route .iroh queries to our in-daemon resolver.
         dns_config::restore_stale_backups();
         if let Some(retry) = self.configure_retry.lock().unwrap().take() {
             retry.cancel();
@@ -144,7 +144,7 @@ impl DnsService {
             Err(e) => {
                 tracing::warn!(error = %e, "failed to configure system DNS, retrying in the background");
                 warnings.push(format!(
-                    "failed to configure system DNS, so .ray names won't resolve yet: {e}"
+                    "failed to configure system DNS, so .iroh names won't resolve yet: {e}"
                 ));
                 self.spawn_configure_retry(tun_name.to_string(), DNS_CONFIG_RETRY_MIN);
             }
@@ -168,7 +168,7 @@ impl DnsService {
         let search_handle = c.search_handle();
         let fallbacks = c.fallback_upstreams();
         // Sharing the file with another mesh means the stub has its resolver
-        // listed after ours, so a name outside `.ray` can be declined and the
+        // listed after ours, so a name outside `.iroh` can be declined and the
         // stub will ask it directly. Both halves are required: somebody to
         // share with, and a live server behind us to decline *to*.
         let defer_off_mesh = c.shared_resolver().is_some() && !fallbacks.is_empty();
@@ -182,7 +182,7 @@ impl DnsService {
         // The registry announces the search domains when networks are restored,
         // which at startup is before any of this ran. Install what it said into
         // the backend we just adopted, or a host on a file-owning backend gets
-        // `.ray` without the domains that make a bare `box` resolve.
+        // `.iroh` without the domains that make a bare `box` resolve.
         let domains = self.search_domains.lock().unwrap().clone();
         if let Err(e) = c.set_search_domains(&domains, tun_name).await {
             tracing::warn!(error = %e, "failed to install search domains");
@@ -226,10 +226,10 @@ impl DnsService {
 
         // macOS: another VPN's DNS handling walks every service in the dynamic
         // store, ours included. Mullvad writes its own resolver over
-        // `State:/Network/Service/rayfish/DNS` while it is connected and
+        // `State:/Network/Service/irohif/DNS` while it is connected and
         // *removes* the key on disconnect instead of restoring what it found,
-        // so `.ray` stopped resolving the moment the other VPN went away and
-        // nothing brought it back before the next `ray up`. Poll the key and
+        // so `.iroh` stopped resolving the moment the other VPN went away and
+        // nothing brought it back before the next `irohif up`. Poll the key and
         // re-apply when it is gone.
         #[cfg(target_os = "macos")]
         {
@@ -257,7 +257,7 @@ impl DnsService {
     /// old router in the list, and another VPN connecting or disconnecting
     /// swaps the resolvers wholesale. The damaging order is connecting that VPN
     /// and *then* restarting, because the capture takes its resolvers and keeps
-    /// forwarding to them after it goes, so every non-`.ray` name dies with the
+    /// forwarding to them after it goes, so every non-`.iroh` name dies with the
     /// tunnel that is no longer there.
     ///
     /// Liveness is decided by probing, not by reading the configuration, because
@@ -320,9 +320,9 @@ impl DnsService {
     /// Mullvad's `talpid_dns` enumerates every service in the dynamic store when
     /// it connects, ours included, writes its own resolver over each one, and on
     /// disconnect *removes* them rather than putting back what it found. Our key
-    /// is a session key, so nothing reclaims it for us: `.ray` went quiet when
+    /// is a session key, so nothing reclaims it for us: `.iroh` went quiet when
     /// the other VPN was switched off, not while it was up, and stayed that way
-    /// until the next `ray up`.
+    /// until the next `irohif up`.
     ///
     /// Only a key that is *gone* is repaired. One that somebody else is holding
     /// is left to them: a VPN that owns DNS for the length of its tunnel
@@ -348,7 +348,7 @@ impl DnsService {
                         warned = true;
                         tracing::warn!(
                             "another program has taken the macOS DNS configuration for our \
-                             service; leaving it to them, so .ray names will not resolve \
+                             service; leaving it to them, so .iroh names will not resolve \
                              until they release it"
                         );
                     }
@@ -356,7 +356,7 @@ impl DnsService {
                 DnsKeyState::Gone => {
                     tracing::warn!(
                         "the macOS DNS configuration was removed under us; \
-                         re-asserting rayfish DNS"
+                         re-asserting irohif DNS"
                     );
                     warned = false;
                     self.reassert_os_config(&tun_name).await;
@@ -381,7 +381,7 @@ impl DnsService {
     /// Re-running detection rather than patching in place is what keeps the
     /// forwarder honest. The upstreams we forward to were captured and probed
     /// from this file, so when its nameservers change, ours have to be captured
-    /// and probed again: merging means forwarding everything outside `.ray` to
+    /// and probed again: merging means forwarding everything outside `.iroh` to
     /// the other VPN's resolver, and reclaiming means noticing that resolver is
     /// gone before we send the host's DNS to an address that stopped answering.
     ///
@@ -461,7 +461,7 @@ impl DnsService {
 
     /// [`Self::set_search_domains`] with the mode already read. `Off` stops
     /// before the OS: an empty list is not a no-op there, since the Linux and
-    /// Windows set paths always route `.ray`.
+    /// Windows set paths always route `.iroh`.
     async fn set_search_domains_for_mode(
         &self,
         network_names: &[String],
@@ -476,7 +476,7 @@ impl DnsService {
         let configurator = self.configurator.lock().unwrap().clone();
         let result = match configurator.as_ref() {
             Some(c) => c.set_search_domains(&domains, tun_name).await,
-            // Windows routes `.ray` on every set, and with no backend held
+            // Windows routes `.iroh` on every set, and with no backend held
             // nothing serves it, so lookups would time out. `configure`
             // installs the cached list when it adopts one.
             None if cfg!(windows) => return,
@@ -492,7 +492,7 @@ impl DnsService {
     /// failed. Detection refuses to take DNS over when the host has no working
     /// upstream to forward to, which is exactly the state a machine is in when
     /// the daemon starts before the network settles after a reboot. Without a
-    /// retry that verdict was permanent: `.ray` names stayed unresolvable for
+    /// retry that verdict was permanent: `.iroh` names stayed unresolvable for
     /// the daemon's lifetime even once the host's DNS came back. Cancelled by
     /// `revert` (the data plane going down) and by a later `configure`.
     ///
@@ -679,7 +679,7 @@ mod tests {
     }
 
     /// With DNS off, a join or leave must not reach the OS. The Linux and
-    /// Windows set paths route `.ray` even for an empty list, so passing one
+    /// Windows set paths route `.iroh` even for an empty list, so passing one
     /// through would undo `off`.
     #[tokio::test]
     async fn off_mode_leaves_the_os_search_domains_alone() {

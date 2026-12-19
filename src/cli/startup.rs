@@ -1,4 +1,4 @@
-//! Process setup for the `ray` binary: the root check, tracing, and the panic
+//! Process setup for the `irohif` binary: the root check, tracing, and the panic
 //! hook.
 
 use crate::*;
@@ -10,14 +10,14 @@ pub(crate) fn check_root() {
             return;
         }
         eprintln!(
-            "rayfish needs root or CAP_NET_ADMIN to create TUN devices. Run with sudo, or use the systemd unit (which grants CAP_NET_ADMIN to a dynamic user)."
+            "irohif needs root or CAP_NET_ADMIN to create TUN devices. Run with sudo, or use the systemd unit (which grants CAP_NET_ADMIN to a dynamic user)."
         );
         std::process::exit(1);
     }
 }
 
 /// Whether this process holds CAP_NET_ADMIN — i.e. it is running under a
-/// unit like the bundled `rayfish.service`, which drops full root but keeps
+/// unit like the bundled `irohif.service`, which drops full root but keeps
 /// the network-administration capability the daemon needs for TUN, routes
 /// and DNS. Linux only; elsewhere this is always false.
 #[cfg(target_os = "linux")]
@@ -56,7 +56,7 @@ pub(crate) fn init_tracing() {
     // `RUST_LOG` wins when set; otherwise the console default, which keeps the
     // per-send iroh span quiet while leaving everything else at `info`.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(format!("info,{}", rayfish::QUIET_HOT_PATH_LOGS))
+        tracing_subscriber::EnvFilter::new(format!("info,{}", iroh_interface::QUIET_HOT_PATH_LOGS))
     });
 
     // Color only when stdout is a terminal: under systemd stdout is a pipe to
@@ -102,7 +102,7 @@ pub(crate) fn install_panic_hook() {
         );
         // Hand DNS back to the OS and remove the exit-node kernel state before
         // we abort, so a crash leaves neither a dead resolver nor an open router.
-        rayfish::daemon::restore_host_state();
+        iroh_interface::daemon::restore_host_state();
 
         // Print the standard panic message to stderr (journal), then fail fast so
         // the service manager restarts the daemon cleanly.
@@ -111,20 +111,20 @@ pub(crate) fn install_panic_hook() {
     }));
 }
 
-/// `ray daemon --cleanup`: the service manager's post-stop hook.
+/// `irohif daemon --cleanup`: the service manager's post-stop hook.
 pub(crate) fn cmd_daemon_cleanup() -> Result<()> {
     #[cfg(unix)]
     {
         match daemon::cleanup_after_exit()? {
             daemon::CleanupOutcome::Cleaned => tracing::info!("post-stop cleanup done"),
             daemon::CleanupOutcome::DaemonRunning => {
-                tracing::info!("a rayfish daemon is running; leaving its state alone")
+                tracing::info!("an irohif daemon is running; leaving its state alone")
             }
         }
         Ok(())
     }
     #[cfg(not(unix))]
-    anyhow::bail!("ray daemon --cleanup is not used on this platform")
+    anyhow::bail!("irohif daemon --cleanup is not used on this platform")
 }
 
 #[cfg(test)]
@@ -136,7 +136,7 @@ mod tests {
     /// the relay and IP submodules and the rest of iroh still log at info.
     #[test]
     fn default_filter_quiets_only_the_send_span() {
-        let filter = tracing_subscriber::EnvFilter::try_new(rayfish::DEFAULT_LOG_FILTER)
+        let filter = tracing_subscriber::EnvFilter::try_new(iroh_interface::DEFAULT_LOG_FILTER)
             .expect("default directives parse");
         let subscriber = tracing_subscriber::registry().with(filter);
         tracing::subscriber::with_default(subscriber, || {

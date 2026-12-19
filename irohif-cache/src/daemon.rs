@@ -1,4 +1,4 @@
-//! The live peer list, asked of the local rayfish daemon.
+//! The live peer list, asked of the local irohif daemon.
 //!
 //! Nix asks a substituter for hundreds of narinfos over one build, so a `Status`
 //! round trip per narinfo would put the daemon's socket on the path of every
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use http::Uri;
-use ray_proto::ipc::{self, IpcMessage, NodeStatus, PeerState};
+use irohif_proto::ipc::{self, IpcMessage, NodeStatus, PeerState};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
@@ -46,7 +46,7 @@ const IPC_TIMEOUT: Duration = Duration::from_secs(1);
 ///
 /// `mesh` narrows the answer to the network of that name; `None` takes every
 /// network the daemon is in. A peer is named by its hostname, which is what
-/// `ray status` shows and what the router puts in `/peer/<name>/` URLs, falling
+/// `irohif status` shows and what the router puts in `/peer/<name>/` URLs, falling
 /// back to the short endpoint id for a peer that has none.
 ///
 /// The result is sorted by name and deduplicated: a peer shows up once per
@@ -97,7 +97,7 @@ struct Cache {
     reachable: Option<bool>,
 }
 
-/// The peer source backed by the local rayfish daemon.
+/// The peer source backed by the local irohif daemon.
 #[derive(Debug)]
 pub struct DaemonPeers {
     /// The one network to take peers from; `None` takes every network.
@@ -132,7 +132,7 @@ async fn daemon_status() -> anyhow::Result<NodeStatus> {
     let round_trip = async {
         let mut stream = ipc::connect()
             .await
-            .context("connecting to the rayfish daemon")?;
+            .context("connecting to the irohif daemon")?;
         ipc::send(&mut stream, IpcMessage::Status)
             .await
             .context("sending a status request")?;
@@ -142,14 +142,14 @@ async fn daemon_status() -> anyhow::Result<NodeStatus> {
         {
             IpcMessage::StatusResponse(status) => Ok(status),
             IpcMessage::Error { message } => {
-                anyhow::bail!("the rayfish daemon refused the request: {message}")
+                anyhow::bail!("the irohif daemon refused the request: {message}")
             }
             other => anyhow::bail!("unexpected reply to a status request: {other:?}"),
         }
     };
     timeout(IPC_TIMEOUT, round_trip)
         .await
-        .map_err(|_| anyhow::anyhow!("the rayfish daemon did not answer within {IPC_TIMEOUT:?}"))?
+        .map_err(|_| anyhow::anyhow!("the irohif daemon did not answer within {IPC_TIMEOUT:?}"))?
 }
 
 impl PeerSource for DaemonPeers {
@@ -168,7 +168,7 @@ impl PeerSource for DaemonPeers {
                 if cache.reachable == Some(false) {
                     tracing::warn!(
                         peers = upstreams.len(),
-                        "the rayfish daemon is answering again; peers are back"
+                        "the irohif daemon is answering again; peers are back"
                     );
                 }
                 cache.reachable = Some(true);
@@ -181,7 +181,7 @@ impl PeerSource for DaemonPeers {
                     let err = format!("{err:#}");
                     tracing::warn!(
                         error = %err,
-                        "cannot ask the rayfish daemon which peers are online; answering with no peers"
+                        "cannot ask the irohif daemon which peers are online; answering with no peers"
                     );
                 }
                 cache.reachable = Some(false);
@@ -198,7 +198,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::net::Ipv6Addr;
 
-    use ray_proto::ipc::{NetworkRole, NetworkStatus, NodeStatus, PeerState, PeerStatus};
+    use irohif_proto::ipc::{NetworkRole, NetworkStatus, NodeStatus, PeerState, PeerStatus};
 
     use super::*;
 

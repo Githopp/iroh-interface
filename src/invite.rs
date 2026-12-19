@@ -3,7 +3,7 @@
 //! An invite is a single-use, expiring credential that lets a new machine join a
 //! closed network without live operator approval. The coordinator mints invites
 //! and is the *only* node that can verify and burn them: the ledger lives on the
-//! coordinator's machine at `~/.config/rayfish/invites/<network>.toml` and is
+//! coordinator's machine at `~/.config/irohif/invites/<network>.toml` and is
 //! never published into the GroupBlob.
 //!
 //! The invite *code* handed to a joiner is `bs58(network_pubkey || coordinator ||
@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 // one early), acceptable for a TTL credential.
 use crate::membership::now_secs;
 
-use ray_proto::invite::MAX_CODE_LEN;
-pub use ray_proto::invite::{DecodedInvite, SECRET_LEN, decode_invite_code, encode_invite_code};
+use irohif_proto::invite::MAX_CODE_LEN;
+pub use irohif_proto::invite::{DecodedInvite, SECRET_LEN, decode_invite_code, encode_invite_code};
 
 /// Lifecycle state of a single invite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +57,7 @@ pub struct Invite {
     /// networks). `None` = the joiner's `--hostname` claim is used as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
-    /// Set for an invite delivered privately (`ray apply --invite-missing`).
+    /// Set for an invite delivered privately (`irohif apply --invite-missing`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
 }
@@ -96,7 +96,7 @@ pub struct Delivery {
     pub code: InviteCode,
     /// The recipient's daemon acknowledged storing the offer.
     pub delivered: bool,
-    /// The recipient runs a Rayfish too old to receive offers. The sweep
+    /// The recipient runs an irohif too old to receive offers. The sweep
     /// skips it; a manual delivery tries again in case it has upgraded.
     #[serde(default)]
     pub unsupported: bool,
@@ -135,7 +135,7 @@ struct InviteFile {
     invites: Vec<Invite>,
 }
 
-/// A flattened, display-ready view of an invite (used for `ray invite list`).
+/// A flattened, display-ready view of an invite (used for `irohif invite list`).
 pub struct InviteView {
     pub id: String,
     /// `pending`, `redeemed`, `revoked`, `expired`, or a refusal with its reason.
@@ -257,7 +257,7 @@ impl InviteStore {
     /// Mint a new invite valid for `ttl`, persist it, and return `(secret, id)`.
     /// The raw secret is returned only here so it can be encoded into the code.
     /// `hostname` (trusted networks) is assigned authoritatively on redemption,
-    /// so the holder joins with `ray join <code>` and no `--hostname`.
+    /// so the holder joins with `irohif join <code>` and no `--hostname`.
     pub fn mint(
         &mut self,
         ttl: Duration,
@@ -608,7 +608,7 @@ mod tests {
             serde_json::from_str::<InviteCode>(&json(&format!(" {}", valid.as_str()))).is_err()
         );
         let offer = crate::control::ConnectMsg::InviteOffer {
-            network: ray_proto::ipc::NetworkName::new("sample-net".into()),
+            network: irohif_proto::ipc::NetworkName::new("sample-net".into()),
             code: InviteCode("1".repeat(65_000)),
         };
         let body = rmp_serde::to_vec(&offer).unwrap();

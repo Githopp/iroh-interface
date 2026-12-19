@@ -3,13 +3,13 @@
 //! DNS overrides.
 
 use super::*;
-pub use ray_proto::ipc::NetworkGroup;
+pub use irohif_proto::ipc::NetworkGroup;
 
-/// How Rayfish integrates its resolver with the host.
+/// How irohif integrates its resolver with the host.
 ///
-/// - [`On`](Self::On): `.ray` routes to us and the `<network>.ray` and `ray`
+/// - [`On`](Self::On): `.iroh` routes to us and the `<network>.iroh` and `iroh`
 ///   search domains are installed, so bare `host` and `host.<network>` resolve.
-/// - [`Partial`](Self::Partial), the default: `.ray` routes to us and nothing
+/// - [`Partial`](Self::Partial), the default: `.iroh` routes to us and nothing
 ///   else. No search domains, so the host's own search path is left alone.
 /// - [`Off`](Self::Off): the host's resolver is not touched.
 #[derive(
@@ -38,14 +38,14 @@ impl DnsMode {
         self != Self::Off
     }
 
-    /// Whether names outside `.ray` are answered. Only [`On`](Self::On)
+    /// Whether names outside `.iroh` are answered. Only [`On`](Self::On)
     /// installs the search domains that make them meaningful.
     pub fn short_names(self) -> bool {
         self == Self::On
     }
 }
 
-/// Who may reach this node on the connect channel (`ray connect` requests and
+/// Who may reach this node on the connect channel (`irohif connect` requests and
 /// invitations). "Known" means sharing a network with this node.
 #[derive(
     Debug,
@@ -302,7 +302,7 @@ pub struct NetworkConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub my_hostname: Option<String>,
     /// A locally-requested rename not yet confirmed by the signed blob. Set by
-    /// `ray hostname` on a member; the durable "deliver this rename to the
+    /// `irohif hostname` on a member; the durable "deliver this rename to the
     /// coordinator" intent. Survives daemon restarts and is *not* clobbered when
     /// a reconverge applies a stale blob (unlike `my_hostname`), so the rename
     /// keeps being re-sent until the coordinator publishes it. Cleared once the
@@ -350,42 +350,42 @@ pub struct NetworkConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport: Option<TransportMode>,
     /// This node auto-installs coordinator-suggested firewall rules without a
-    /// manual review queue. Set per-network by `ray join --auto-accept-firewall`
-    /// or toggled later with `ray firewall auto-accept <net> on|off`.
+    /// manual review queue. Set per-network by `irohif join --auto-accept-firewall`
+    /// or toggled later with `irohif firewall auto-accept <net> on|off`.
     #[serde(default, alias = "allow_trusted")]
     pub auto_accept_firewall: bool,
     /// Auto-accept incoming file offers from our own paired devices on this
-    /// network (no manual `ray files accept`). Own-devices-only (the sender's
+    /// network (no manual `irohif files accept`). Own-devices-only (the sender's
     /// user identity must match ours), so it is safe on by default. Opt out per
-    /// network with `ray join --no-auto-accept-files` or `ray files auto-accept
+    /// network with `irohif join --no-auto-accept-files` or `irohif files auto-accept
     /// <net> off`.
     #[serde(default = "default_true")]
     pub auto_accept_files: bool,
     /// Identities this coordinator has granted the per-network secret key to
-    /// (`ray admin add`). Local tracking only: the key is shared and not
+    /// (`irohif admin add`). Local tracking only: the key is shared and not
     /// attributable, so this is the coordinator's record of grants, not a
     /// verifiable roster. Never published in the GroupBlob.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admins: Vec<EndpointId>,
     /// Identities queued to receive the per-network secret key as soon as a
-    /// live mesh connection to them is established (`ray admin add`). Persisted
+    /// live mesh connection to them is established (`irohif admin add`). Persisted
     /// across restarts and cleared once the peer confirms saving the key or is
     /// no longer a member of the network.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_admins: Vec<EndpointId>,
-    /// This is an auto-minted 2-peer "direct connection" network (`ray connect`),
-    /// not a user-created mesh. Tagged so `ray status` can label it `[direct]`
+    /// This is an auto-minted 2-peer "direct connection" network (`irohif connect`),
+    /// not a user-created mesh. Tagged so `irohif status` can label it `[direct]`
     /// and suppress its (non-shareable) room id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct: bool,
     /// The one peer this direct network was minted for, recorded at
-    /// `ray connect approve` time.
+    /// `irohif connect approve` time.
     ///
     /// Admission hands the network *secret key* to a pre-approved peer on a
     /// direct network, because a direct link is symmetric and both ends
     /// coordinate it. `direct` alone is a property of the network, so that rule
     /// read as "any peer ever approved here becomes a co-coordinator", and a
-    /// later `ray requests accept` on the same network would silently give away
+    /// later `irohif requests accept` on the same network would silently give away
     /// the key.
     /// Naming the peer keeps the grant to the link it was meant for.
     ///
@@ -394,7 +394,7 @@ pub struct NetworkConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_peer: Option<EndpointId>,
     /// Node-local, per-network aliases (`alias name -> identity string`), set via
-    /// `ray alias`. Display-only convenience: shown inline in `ray status` and
+    /// `irohif alias`. Display-only convenience: shown inline in `irohif status` and
     /// used to render route labels. Never published in the
     /// GroupBlob.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -408,7 +408,7 @@ pub struct NetworkConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ephemeral_ttl_secs: Option<u64>,
     /// Users permitted to route their internet-bound traffic out through this
-    /// node as an exit node (`ray exit-node allow <net> <user|*>`). Each entry
+    /// node as an exit node (`irohif exit-node allow <net> <user|*>`). Each entry
     /// is a peer's user-identity (hex [`EndpointId`]) or `"*"` (any member).
     /// A non-empty list means this node offers itself as an exit node on this
     /// network and is what gates real forwarding; the offer is also advertised
@@ -417,14 +417,14 @@ pub struct NetworkConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exit_allow: Vec<String>,
     /// The peer this node routes all non-mesh traffic through as an exit node
-    /// (`ray exit-node use <net> <peer>`), stored as the peer's user-identity or
+    /// (`irohif exit-node use <net> <peer>`), stored as the peer's user-identity or
     /// endpoint-id string. `None` = direct egress (default). Local only; drives
-    /// default-route install and forward-loop routing on `ray up`.
+    /// default-route install and forward-loop routing on `irohif up`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_node_use: Option<String>,
     /// The selected exit node must send this node's traffic through its Tor
     /// client rather than out of its own uplink (`[exit] tor = true`, or
-    /// `ray exit-node use --tor`). Client side only, and meaningless without
+    /// `irohif exit-node use --tor`). Client side only, and meaningless without
     /// `exit_node_use`; the daemon tells the gateway with
     /// [`ControlMsg::ExitTor`](crate::control::ControlMsg::ExitTor) and only
     /// accepts the selection on a static mesh whose file says the gateway
@@ -499,7 +499,7 @@ pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 120;
 
 /// Default name of the mesh TUN interface. Fixed rather than kernel-assigned so
 /// that nftables rules, which match on the interface name, can name the device.
-pub const DEFAULT_INTERFACE: &str = "rayfish0";
+pub const DEFAULT_INTERFACE: &str = "iroh0";
 
 pub(super) fn validate_http_url(s: &str) -> Result<()> {
     let u = url::Url::parse(s).with_context(|| format!("invalid URL: {s}"))?;
@@ -566,7 +566,7 @@ pub fn resolve_upstreams(o: &ServerOverride, captured: Vec<IpAddr>) -> Vec<IpAdd
 }
 
 /// Tailscale's Magic DNS resolver owns its split-DNS rules. Keep it first when
-/// present while Rayfish intercepts `.ray` queries and forwards other names.
+/// present while irohif intercepts `.iroh` queries and forwards other names.
 pub(super) fn prefer_tailscale_dns(mut upstreams: Vec<IpAddr>) -> Vec<IpAddr> {
     let tailscale = IpAddr::V4(Ipv4Addr::new(100, 100, 100, 100));
     if let Some(index) = upstreams.iter().position(|ip| *ip == tailscale) {
@@ -636,7 +636,7 @@ pub(crate) fn empty_network_config(name: &str) -> NetworkConfig {
     }
 }
 
-/// Apply a `ray config set`/`unset` to the in-memory config. Delegates to the
+/// Apply a `irohif config set`/`unset` to the in-memory config. Delegates to the
 /// settings registry; kept as a thin wrapper so existing callers don't need to
 /// know about `settings::apply_global`.
 pub fn config_set(
@@ -657,7 +657,7 @@ pub(crate) fn render_override(o: &ServerOverride) -> String {
     }
 }
 
-/// Render global settings as `(key, value)` rows for `ray config get`. With a
+/// Render global settings as `(key, value)` rows for `irohif config get`. With a
 /// key, returns just that one; without, every global key. Driven off
 /// `GlobalKey::ALL` rather than a hand-kept list, so a new key shows up here
 /// the moment it exists instead of being silently unlistable.
@@ -679,7 +679,7 @@ pub struct PendingJoinEntry {
     /// The local display name to use once admitted, if the user gave one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The transport asked for (`ray join --tor`), saved on the network once
+    /// The transport asked for (`irohif join --tor`), saved on the network once
     /// admitted. Absent in entries written before it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport: Option<TransportMode>,
@@ -707,7 +707,7 @@ pub enum UnpairPhase {
     Request,
 }
 
-/// A device `ray unpair` revoked that has yet to confirm its cleanup. See
+/// A device `irohif unpair` revoked that has yet to confirm its cleanup. See
 /// [`AppConfig::pending_unpair_notices`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingUnpairNotice {
@@ -738,7 +738,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub operator_uid: Option<u32>,
     /// Personal default hostname used when creating/joining a network without an
-    /// explicit `--hostname`. Set via `ray up --hostname <name>`. `None` falls
+    /// explicit `--hostname`. Set via `irohif up --hostname <name>`. `None` falls
     /// back to a random generated name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_hostname: Option<String>,
@@ -749,17 +749,17 @@ pub struct AppConfig {
     /// records. With `replace`, public discovery uses the configured servers.
     #[serde(default)]
     pub discovery_dns: ServerOverride,
-    /// Custom Magic DNS upstream forwarders for non-`.ray` queries (IPv4 only).
+    /// Custom Magic DNS upstream forwarders for non-`.iroh` queries (IPv4 only).
     #[serde(default)]
     pub dns_upstreams: ServerOverride,
-    /// Whether Magic DNS resolves short names, only `.ray` names, or nothing.
+    /// Whether Magic DNS resolves short names, only `.iroh` names, or nothing.
     #[serde(
         default,
         alias = "dns_enabled",
         deserialize_with = "deserialize_dns_mode"
     )]
     pub dns_mode: DnsMode,
-    /// QUIC forwarding engine (`ray config set quic-engine`).
+    /// QUIC forwarding engine (`irohif config set quic-engine`).
     #[serde(
         default,
         alias = "quic_congestion",
@@ -786,13 +786,13 @@ pub struct AppConfig {
     )]
     pub endpoint_hints: Vec<EndpointHint>,
     /// Global toggle for bridging this host's IPv4-only listeners onto the mesh
-    /// address (`ray config set v4-bridge off`). On by default: the mesh
+    /// address (`irohif config set v4-bridge off`). On by default: the mesh
     /// firewall still denies inbound by default, so the only ports it changes
     /// are ones a rule already opened and which silently did not answer. See
     /// `crate::v4bridge`.
     #[serde(default = "default_true")]
     pub v4_bridge: bool,
-    /// Name of the mesh TUN interface (`ray config set interface`), which Linux
+    /// Name of the mesh TUN interface (`irohif config set interface`), which Linux
     /// only takes at creation, so a change applies on restart. `None` uses
     /// [`DEFAULT_INTERFACE`]. Fixed rather than kernel-picked so nftables rules
     /// can name the device.
@@ -804,7 +804,7 @@ pub struct AppConfig {
     /// needs it, and tears down connections idle past [`idle_timeout_secs`].
     ///
     /// On by default; a latency-sensitive server or always-push coordinator can turn
-    /// it off (`ray config set on-demand off`) to stay eagerly connected.
+    /// it off (`irohif config set on-demand off`) to stay eagerly connected.
     #[serde(default = "default_true")]
     pub on_demand: bool,
     /// Seconds of no traffic before an on-demand node closes a peer connection.
@@ -822,11 +822,11 @@ pub struct AppConfig {
     pub blocked: Vec<EndpointId>,
     /// Absolute directory where auto-accepted files are written.
     /// `None` falls back to `download_user`, then the operator's ~/Downloads.
-    /// Set via `ray files download-dir <path>`.
+    /// Set via `irohif files download-dir <path>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<String>,
     /// Unix uid that owns auto-accepted files (and whose ~/Downloads receives
-    /// them when `download_dir` is unset). Set via `ray files download-user`.
+    /// them when `download_dir` is unset). Set via `irohif files download-user`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_user: Option<u32>,
     #[serde(default)]
@@ -852,7 +852,7 @@ pub struct AppConfig {
     /// above it. See `daemon::mesh::unpair`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub device_generations: Vec<DeviceGeneration>,
-    /// Device keys this user has nullified (hex `EndpointId`), by `ray unpair` or
+    /// Device keys this user has nullified (hex `EndpointId`), by `irohif unpair` or
     /// at a paired device's own request (`PairMsg::UnpairRequest`). The
     /// coordinator's durable nullifier seed: it survives a restart and is unioned
     /// into every coordinated network's signed blob (`GroupBlob.nullifiers`) at seal
@@ -869,7 +869,7 @@ pub struct AppConfig {
     /// is saved, which cancels it. See `daemon::mesh::unpair`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_unpairs: Vec<PendingUnpair>,
-    /// Devices `ray unpair` revoked that have not yet confirmed their cleanup,
+    /// Devices `irohif unpair` revoked that have not yet confirmed their cleanup,
     /// each with the generation of the pairing revoked. Saved with the
     /// revocation, before the device is told (`ControlMsg::PairingRevoked`).
     /// The notice is repeated, after a restart too, until the device confirms

@@ -1,21 +1,22 @@
 [package]
-name = "rayfish"
+name = "iroh-interface"
 version = "0.5.21"
 edition = "2024"
 rust-version = "1.91"
 authors = ["Dario <dario@rayfish.xyz>"]
 description = "P2P mesh VPN powered by iroh — connect peers by cryptographic identity, not IP address"
 license = "MPL-2.0"
-repository = "https://github.com/rayfish/rayfish"
-homepage = "https://github.com/rayfish/rayfish"
+repository = "https://github.com/Githopp/iroh-interface"
+homepage = "https://github.com/Githopp/iroh-interface"
 readme = "README.md"
 keywords = ["vpn", "p2p", "mesh", "networking", "iroh"]
 categories = ["network-programming", "command-line-utilities"]
 
-# The repo root is both the `rayfish` package (binary `ray`) and the workspace
-# root. `ray-proto` is a member crate holding the shared IPC wire protocol.
+# The repo root is both the `iroh-interface` package (binary `irohif`) and the
+# workspace root. `irohif-proto` is a member crate holding the shared IPC wire
+# protocol.
 [workspace]
-members = ["ray-proto", "ray-cache"]
+members = ["irohif-proto", "irohif-cache"]
 
 # Strip debug symbols from release builds.
 # Fat LTO with one codegen unit makes the daemon's data path about 12% faster
@@ -27,9 +28,9 @@ lto = "fat"
 codegen-units = 1
 
 [[bin]]
-name = "ray"
+name = "irohif"
 path = "src/main.rs"
-# The `ray` CLI/daemon binary drives the TUN device, which only the `desktop`
+# The `irohif` CLI/daemon binary drives the TUN device, which only the `desktop`
 # feature pulls in. A `--no-default-features` build (a library-only consumer)
 # then compiles just the library and skips this target instead of failing on
 # desktop-only code.
@@ -44,7 +45,7 @@ desktop = ["dep:uzers"]
 tor = ["dep:iroh-tor-transport"]
 
 [dependencies]
-ray-proto = { path = "ray-proto", version = "0.1.22" }
+irohif-proto = { path = "irohif-proto", version = "0.1.22" }
 anyhow = "1"
 thiserror = "2"
 hickory-resolver = { version = "0.26.1", features = ["https-ring", "webpki-roots"] }

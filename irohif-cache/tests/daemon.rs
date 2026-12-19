@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use http::Uri;
-use ray_cache::daemon::DaemonPeers;
-use ray_cache::router::{PeerSource, Upstream};
-use ray_proto::ipc::{
+use irohif_cache::daemon::DaemonPeers;
+use irohif_cache::router::{PeerSource, Upstream};
+use irohif_proto::ipc::{
     self, IpcMessage, NetworkRole, NetworkStatus, NodeStatus, PeerState, PeerStatus,
 };
 use tokio::net::UnixListener;
@@ -106,7 +106,7 @@ impl Drop for Daemon {
 
 impl Daemon {
     async fn start(dir: &Path, peers: Vec<PeerStatus>) -> Self {
-        let path = dir.join("rayfish.sock");
+        let path = dir.join("irohif.sock");
         let listener = UnixListener::bind(&path).expect("bind the fake daemon socket");
         let requests = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&requests);
@@ -166,7 +166,7 @@ fn names(live: &[Upstream]) -> Vec<String> {
 #[tokio::test]
 async fn daemon_peers_follow_the_daemon() {
     let dir = tempfile::tempdir().expect("a directory for the socket");
-    ipc::set_socket_path(dir.path().join("rayfish.sock"))
+    ipc::set_socket_path(dir.path().join("irohif.sock"))
         .expect("the socket path is set once per process");
 
     let daemon = Daemon::start(

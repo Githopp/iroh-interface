@@ -257,7 +257,7 @@ async fn listed(primary: &Node, device: EndpointId, cert: control::DeviceCert) {
         .await;
 }
 
-/// A ticket for a pairing `primary` opens now, as `ray pair` shows it: the
+/// A ticket for a pairing `primary` opens now, as `irohif pair` shows it: the
 /// primary's id and the secret.
 async fn ticket(primary: &Node) -> (EndpointId, [u8; 32]) {
     let daemon = primary.daemon();
@@ -985,7 +985,7 @@ async fn a_notice_read_after_pairing_again_leaves_the_new_pairing() {
     primary.stop().await;
 }
 
-/// `ray unpair` of an offline device saves the revocation and the notice,
+/// `irohif unpair` of an offline device saves the revocation and the notice,
 /// keeps the notice across the primary's restart, and tells the device once it
 /// is back. The device cleans up and confirms, which ends the notice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1084,7 +1084,7 @@ async fn a_notice_stays_until_the_device_confirms_or_pairs_again() {
     );
     assert_eq!(primary.settings().await.pending_unpair_notices, []);
 
-    // Told again, as after another `ray unpair`, then paired again.
+    // Told again, as after another `irohif unpair`, then paired again.
     let pending = notice(device_id, cert.generation);
     primary
         .run(async move {

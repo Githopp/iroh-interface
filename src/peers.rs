@@ -82,7 +82,7 @@ pub struct PeerTable {
     /// incompatible mesh protocol). Node-wide: the mesh version is a per-node
     /// property, not per-network. Set by the dialer on an ALPN-mismatch failure,
     /// cleared automatically in [`Self::add`] on any successful (re)connection.
-    /// `ray status` reads it to flag such peers instead of showing plain offline.
+    /// `irohif status` reads it to flag such peers instead of showing plain offline.
     version_incompatible: Arc<DashSet<EndpointId>>,
     /// Actual local TUN limit, shared with readers across TUN reattachments.
     local_mtu: Arc<AtomicU16>,
@@ -186,7 +186,7 @@ impl ActiveConnection {
 /// always export this fixed, small amount of material.
 fn connection_selection_id(conn: &Connection) -> [u8; 32] {
     let mut id = [0; 32];
-    conn.export_keying_material(&mut id, b"EXPORTER-rayfish-mesh-selection-v1", b"")
+    conn.export_keying_material(&mut id, b"EXPORTER-irohif-mesh-selection-v1", b"")
         .expect("established TLS session exports a 32-byte connection ID");
     id
 }
@@ -333,7 +333,7 @@ impl PeerEntry {
     /// tell us, stays in our set for good, since our own roster is the record
     /// nothing else corrects. The peer drops any datagram tagged with a network
     /// it does not share ([`PeerTable::resolve_inbound`]), so tagging one
-    /// black-holes the peer entirely while its `.ray` names keep resolving from
+    /// black-holes the peer entirely while its `.iroh` names keep resolving from
     /// that same stale roster. `in_handles` is the peer's own statement of what
     /// this connection carries and is already on the wire, so preferring it
     /// costs nothing and routes over a network that actually works.
@@ -797,7 +797,7 @@ impl PeerTable {
     /// while the roster is still converging (a restart, a fresh join) leaves the
     /// connection carrying a network the peer table doesn't know about. Nothing
     /// else repairs that: the entry is only rebuilt by a fresh dial, and until
-    /// then `resolve_inbound` drops the network's datagrams and `ray status`
+    /// then `resolve_inbound` drops the network's datagrams and `irohif status`
     /// reports the peer `Idle` on it while it is plainly connected on another.
     ///
     /// [`handle_member_hello`]: crate::daemon::mesh
@@ -1121,7 +1121,7 @@ mod tests {
     use iroh::endpoint::presets;
     use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 
-    const MESH_TEST_ALPN: &[u8] = b"rayfish/test/mesh";
+    const MESH_TEST_ALPN: &[u8] = b"irohif/test/mesh";
 
     async fn loopback_endpoint() -> Endpoint {
         Endpoint::builder(presets::N0)
@@ -1241,7 +1241,7 @@ mod tests {
         // exporter identifies the physical session identically at both ends.
         let session_id = |conn: &Connection| {
             let mut id = [0; 32];
-            conn.export_keying_material(&mut id, b"rayfish/test/session-id", b"")
+            conn.export_keying_material(&mut id, b"irohif/test/session-id", b"")
                 .unwrap();
             id
         };
@@ -1427,7 +1427,7 @@ mod tests {
         table.add(ipv6, conn.clone(), peer, "n1");
 
         // Before the repair the peer is invisible on n2 (this is what shows as
-        // `Idle` in `ray status` while it is Active on n1).
+        // `Idle` in `irohif status` while it is Active on n1).
         assert!(table.peers_for_network_with_conn("n2").is_empty());
 
         let handle = table

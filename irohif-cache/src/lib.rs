@@ -1,4 +1,4 @@
-//! One always-up Nix binary cache for a rayfish mesh.
+//! One always-up Nix binary cache for an irohif mesh.
 //!
 //! Nix treats a substituter it cannot reach as a build error, so pointing it at
 //! the cache of every peer directly breaks every build while any one peer is
@@ -7,7 +7,7 @@
 //!
 //! Where that peer list comes from is the one thing that varies:
 //!
-//! - [`daemon::DaemonPeers`] asks the local rayfish daemon, which is also the
+//! - [`daemon::DaemonPeers`] asks the local irohif daemon, which is also the
 //!   only side that knows which peers hold a live connection. That is the
 //!   normal source.
 //! - [`StaticPeers`] is a fixed list, for a host without a running daemon and

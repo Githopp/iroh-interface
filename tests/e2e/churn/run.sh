@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rayfish churn / lifecycle-under-churn end-to-end test.
+# irohif churn / lifecycle-under-churn end-to-end test.
 #
 # Topology:
 #   srv-a  coordinator of a closed network `churn`
@@ -16,7 +16,7 @@
 #
 #   - repeated hard flap (`systemctl stop/start`) of one member, then of two at
 #     once, with a full reconvergence + data-plane check after each round
-#   - `ray down` / `ray up` flap: the data plane goes away and comes back while
+#   - `irohif down` / `irohif up` flap: the data plane goes away and comes back while
 #     the control plane never drops, which is a different code path from a
 #     daemon restart and the one a laptop lid actually takes
 #   - the same flap on a host with no `ip` binary at all: the link state is the
@@ -30,7 +30,7 @@
 #     unresponsive after all of it
 #
 # Reads tests/e2e/churn/.servers (written by provision.sh). Does NOT modify
-# infra. Re-runnable (resets rayfish state each run unless KEEP_STATE=1).
+# infra. Re-runnable (resets irohif state each run unless KEEP_STATE=1).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -49,7 +49,7 @@ D="$(server_ip "$SERVERS" srv-d || true)"
 
 NET=churn
 ROUNDS="${ROUNDS:-3}"          # hard-flap rounds in step 2
-DOWN_ROUNDS="${DOWN_ROUNDS:-3}" # ray down/up rounds in step 4
+DOWN_ROUNDS="${DOWN_ROUNDS:-3}" # irohif down/up rounds in step 4
 
 # ---------------------------------------------------------------------------
 # Churn helpers. Every one of these is a *host* action plus the wait that makes
@@ -58,22 +58,22 @@ DOWN_ROUNDS="${DOWN_ROUNDS:-3}" # ray down/up rounds in step 4
 # ---------------------------------------------------------------------------
 
 # daemon_stop <ip> : take a node's whole daemon down (endpoint included).
-daemon_stop(){ on "$1" 'systemctl stop rayfish' >/dev/null 2>&1 || true; }
+daemon_stop(){ on "$1" 'systemctl stop irohif' >/dev/null 2>&1 || true; }
 
 # daemon_start <ip> : bring it back the way a boot does, and wait for IPC.
-# `ray up` after the start: activation is not persisted across a stop in every
+# `irohif up` after the start: activation is not persisted across a stop in every
 # path the suite exercises, and re-running it on an already-active daemon is a
 # no-op. Mirrors tests/e2e/restore-offline.
 daemon_start(){
-  on "$1" 'systemctl start rayfish' >/dev/null 2>&1 || true
-  # Wait for IPC *before* `ray up`, not after. A 1-vCPU droplet can take well
+  on "$1" 'systemctl start irohif' >/dev/null 2>&1 || true
+  # Wait for IPC *before* `irohif up`, not after. A 1-vCPU droplet can take well
   # over a fixed sleep to bring up the TUN, bind the endpoint and dial its saved
-  # networks; `ray up` then cannot reach the socket, `|| true` swallows it, and
+  # networks; `irohif up` then cannot reach the socket, `|| true` swallows it, and
   # the node comes back in standby. The control plane still converges, so
   # `wait_back` passes and only the data-plane assertions of that round fail.
-  retry_until 60 "on '$1' 'ray status' >/dev/null 2>&1" || return 1
-  on "$1" 'ray up' >/dev/null 2>&1 || true
-  retry_until 30 "on '$1' 'ray status' >/dev/null 2>&1"
+  retry_until 60 "on '$1' 'irohif status' >/dev/null 2>&1" || return 1
+  on "$1" 'irohif up' >/dev/null 2>&1 || true
+  retry_until 30 "on '$1' 'irohif status' >/dev/null 2>&1"
 }
 
 # wait_gone <observer-ip> <peer-host> <secs> : block until <observer> reports the
@@ -95,7 +95,7 @@ wait_all_ssh "$A" "$B" "$C" "$D"
 seed_known_hosts "$A" "$B" "$C" "$D"
 reset_state "$A" "$B" "$C" "$D"
 deploy_all "$ROOT" "$A" "$B" "$C" "$D"
-for h in "$A" "$B" "$C" "$D"; do on "$h" 'ray up' >/dev/null 2>&1 || true; done
+for h in "$A" "$B" "$C" "$D"; do on "$h" 'irohif up' >/dev/null 2>&1 || true; done
 wait_daemons "$A" "$B" "$C" "$D"
 
 # The health sweep at the end reads the journal, and a `.servers` fleet is reused
@@ -110,8 +110,8 @@ done
 
 # ---------------------------------------------------------------------------
 step "1. closed network, four nodes, full mesh"
-CREATE="$(on "$A" "ray create --name $NET --hostname srv-a" | strip)"
-ROOM="$(echo "$CREATE" | sed -n 's/.*ray join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1)"
+CREATE="$(on "$A" "irohif create --name $NET --hostname srv-a" | strip)"
+ROOM="$(echo "$CREATE" | sed -n 's/.*irohif join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1)"
 [[ -n "$ROOM" ]] && pass "network '$NET' created (room ${ROOM:0:12}…)" \
   || { fail "create failed"; summary; }
 
@@ -119,7 +119,7 @@ for pair in "B:srv-b" "C:srv-c" "D:srv-d"; do
   host="${pair%%:*}"; name="${pair##*:}"
   code="$(mint_invite "$A" "$NET" "$name")"
   [[ -n "$code" ]] || { fail "no invite minted for $name"; summary; }
-  on "${!host}" "ray join $code --hostname $name" 2>&1 | strip | sed "s/^/   ${name}| /"
+  on "${!host}" "irohif join $code --hostname $name" 2>&1 | strip | sed "s/^/   ${name}| /"
 done
 
 wait_roster "$A" srv-b srv-c srv-d
@@ -250,25 +250,25 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-step "4. data-plane flap: 'ray down' / 'ray up' on srv-d $DOWN_ROUNDS times"
+step "4. data-plane flap: 'irohif down' / 'irohif up' on srv-d $DOWN_ROUNDS times"
 # `down` is standby: the TUN and routes go, the peer connections stay. So the
 # assertion is the pair: traffic stops, and the roster entry does *not* drop.
 for r in $(seq 1 "$DOWN_ROUNDS"); do
-  on "$D" 'ray down' >/dev/null 2>&1 || true
+  on "$D" 'irohif down' >/dev/null 2>&1 || true
   if retry_until 30 "! on '$B' 'ping -c 1 -W 2 $IP_D' >/dev/null 2>&1"; then
-    pass "round $r: srv-d stops answering on the data plane after 'ray down'"
+    pass "round $r: srv-d stops answering on the data plane after 'irohif down'"
   else
     fail "round $r: srv-d still answers pings while down"
   fi
   # Standby keeps the control plane: srv-b must still have srv-d in its roster.
   [[ -n "$(peer_ip "$B" srv-d "$NET")" ]] \
     && pass "round $r: srv-d stays in srv-b's roster while in standby" \
-    || fail "round $r: 'ray down' dropped srv-d out of the roster (standby is not leave)"
-  on "$D" 'ray up' >/dev/null 2>&1 || true
+    || fail "round $r: 'irohif down' dropped srv-d out of the roster (standby is not leave)"
+  on "$D" 'irohif up' >/dev/null 2>&1 || true
   if retry_until 60 "on '$B' 'ping -c 2 -W 3 $IP_D' >/dev/null 2>&1"; then
-    pass "round $r: srv-d answers again after 'ray up'"
+    pass "round $r: srv-d answers again after 'irohif up'"
   else
-    fail "round $r: srv-d does not answer after 'ray up'"
+    fail "round $r: srv-d does not answer after 'irohif up'"
   fi
 done
 
@@ -279,7 +279,7 @@ step "4b. the same flap on a host with no 'ip' binary"
 # did not, a host whose service PATH had no `ip` failed that one step and
 # succeeded at every other, so the daemon activated onto a link it had never
 # brought up. The kernel then flushed the address and refused the connected
-# route, `ray ping` kept answering (that rides the control plane, not the TUN),
+# route, `irohif ping` kept answering (that rides the control plane, not the TUN),
 # and every packet through the tunnel vanished. Standby had the mirror of it,
 # leaving the link up with `200::/7` still routed at nothing.
 TUN_D="$(on "$D" "ip -6 route 2>/dev/null | awk '/^200::\\/7 /{print \$3; exit}'" | tr -d '[:space:]')"
@@ -303,23 +303,23 @@ else
   else
     pass "srv-d has no 'ip' binary to spawn"
 
-    on "$D" 'ray down' >/dev/null 2>&1 || true
+    on "$D" 'irohif down' >/dev/null 2>&1 || true
     if retry_until 30 '! link_up'; then
-      pass "'ray down' takes the link down with no 'ip' on the host"
+      pass "'irohif down' takes the link down with no 'ip' on the host"
     else
-      fail "srv-d's $TUN_D is still up after 'ray down' (the state never reached the kernel)"
+      fail "srv-d's $TUN_D is still up after 'irohif down' (the state never reached the kernel)"
     fi
 
-    on "$D" 'ray up' >/dev/null 2>&1 || true
+    on "$D" 'irohif up' >/dev/null 2>&1 || true
     if retry_until 30 'link_up'; then
-      pass "'ray up' brings the link back with no 'ip' on the host"
+      pass "'irohif up' brings the link back with no 'ip' on the host"
     else
-      fail "srv-d's $TUN_D never came up after 'ray up'"
+      fail "srv-d's $TUN_D never came up after 'irohif up'"
     fi
     if retry_until 30 "on '$D' \"'$PROBE' -6 route show 2>/dev/null | grep -q '^200::/7 '\""; then
       pass "the 200::/7 route is back on srv-d"
     else
-      fail "srv-d has no 200::/7 route after 'ray up' (peer traffic would take the default route)"
+      fail "srv-d has no 200::/7 route after 'irohif up' (peer traffic would take the default route)"
     fi
     if retry_until 60 "on '$B' 'ping -c 2 -W 3 $IP_D' >/dev/null 2>&1"; then
       pass "srv-b reaches srv-d again over the tunnel"
@@ -329,7 +329,7 @@ else
 
     # The warning this used to produce was the only trace of the whole failure,
     # and it went to the journal where nobody was looking. Assert it is absent.
-    tunfail="$(on "$D" "journalctl -u rayfish --utc --since '${SINCE[$D]}' --no-pager 2>/dev/null | grep -c 'bring TUN interface'" | tr -d '[:space:]')"
+    tunfail="$(on "$D" "journalctl -u irohif --utc --since '${SINCE[$D]}' --no-pager 2>/dev/null | grep -c 'bring TUN interface'" | tr -d '[:space:]')"
     if [[ ! "$tunfail" =~ ^[0-9]+$ ]]; then
       fail "srv-d: could not read the journal, so the link-state check proves nothing"
     elif [[ "$tunfail" == "0" ]]; then
@@ -353,7 +353,7 @@ step "5. kick srv-d while srv-c is offline"
 daemon_stop "$C"
 wait_gone "$B" srv-c 60 || fail "srv-c did not go offline before the kick"
 
-on "$A" "ray kick $NET srv-d" 2>&1 | strip | sed 's/^/   a| /'
+on "$A" "irohif kick $NET srv-d" 2>&1 | strip | sed 's/^/   a| /'
 
 # 5a. The coordinator drops it.
 if wait_unlisted "$A" srv-d 60; then
@@ -419,7 +419,7 @@ fi
 # ---------------------------------------------------------------------------
 step "7. the kicked node cannot walk back in on the bare room id"
 # A single-use invite is spent and the kick removed the approval, so the only way
-# back is a fresh admission. Anything else would make `ray kick` advisory.
+# back is a fresh admission. Anything else would make `irohif kick` advisory.
 #
 # Read from the COORDINATOR'S roster rather than from `has_net` on the joiner.
 # Both are true assertions (a queued join returns before `finalize_join`, so a
@@ -428,7 +428,7 @@ step "7. the kicked node cannot walk back in on the bare room id"
 # while the coordinator's roster is admission itself. Keep them separate, or a
 # regression in the leave path shows up here as an admission failure.
 FRESH="$(mint_invite "$A" "$NET" srv-d)"
-on "$D" "ray join $ROOM --hostname srv-d" 2>&1 | strip | sed 's/^/   d| /'
+on "$D" "irohif join $ROOM --hostname srv-d" 2>&1 | strip | sed 's/^/   d| /'
 sleep 15
 if [[ -z "$(peer_ip "$A" srv-d "$NET")" ]]; then
   pass "a bare room id does not re-admit the kicked node (not in the coordinator's roster)"
@@ -445,7 +445,7 @@ fi
 # A fresh invite does let it back: a kick is a removal, not a permanent ban, and
 # the recovery path has to work.
 if [[ -n "$FRESH" ]]; then
-  on "$D" "ray join $FRESH --hostname srv-d" 2>&1 | strip | sed 's/^/   d| /'
+  on "$D" "irohif join $FRESH --hostname srv-d" 2>&1 | strip | sed 's/^/   d| /'
   if retry_until 120 "[[ -n \"\$(peer_ip '$A' srv-d '$NET')\" ]]"; then
     pass "a fresh invite re-admits srv-d into the coordinator's roster"
   else
@@ -470,7 +470,7 @@ step "8. nuke the network while srv-c is offline"
 daemon_stop "$C"
 wait_gone "$B" srv-c 60 || fail "srv-c did not go offline before the nuke"
 
-on "$A" "ray nuke $NET --force" 2>&1 | strip | sed 's/^/   a| /'
+on "$A" "irohif nuke $NET --force" 2>&1 | strip | sed 's/^/   a| /'
 if retry_until 60 "! has_net '$A' '$NET'"; then
   pass "nuke removed the network from the coordinator"
 else
@@ -487,13 +487,13 @@ if retry_until 60 "! on '$B' 'ping -c 1 -W 2 $IP_A' >/dev/null 2>&1"; then
 else
   fail "srv-b still reaches srv-a after the nuke"
 fi
-if retry_until 90 "on '$B' 'ray status' >/dev/null 2>&1 && ! has_net '$B' '$NET'"; then
+if retry_until 90 "on '$B' 'irohif status' >/dev/null 2>&1 && ! has_net '$B' '$NET'"; then
   pass "online member removed the destroyed network"
 else
   fail "online member kept the destroyed network"
 fi
 daemon_start "$C"
-if retry_until 120 "on '$C' 'ray status' >/dev/null 2>&1 && ! has_net '$C' '$NET'"; then
+if retry_until 120 "on '$C' 'irohif status' >/dev/null 2>&1 && ! has_net '$C' '$NET'"; then
   pass "returning member discovered the deletion and removed the network"
 else
   fail "returning member kept the destroyed network"
@@ -508,7 +508,7 @@ step "9. health sweep: nothing crashed on the way through"
 for pair in "A:srv-a" "B:srv-b" "C:srv-c" "D:srv-d"; do
   host="${pair%%:*}"; name="${pair##*:}"; ip="${!host}"
   # Every daemon still answers IPC after all of it.
-  if on "$ip" 'ray status' >/dev/null 2>&1; then
+  if on "$ip" 'irohif status' >/dev/null 2>&1; then
     pass "$name daemon still responds to IPC"
   else
     fail "$name daemon is not responding after the churn"
@@ -519,17 +519,17 @@ for pair in "A:srv-a" "B:srv-b" "C:srv-c" "D:srv-d"; do
   since="${SINCE[$ip]}"
   # The daemon's own hook logs `panic: <msg>`; a panic before it is installed, or
   # on a thread that bypasses it, still logs the default `panicked at`.
-  panics="$(on "$ip" "journalctl -u rayfish --utc --since '$since' --no-pager 2>/dev/null | grep -cE 'panicked at|panic: '" | tr -d '[:space:]')"
+  panics="$(on "$ip" "journalctl -u irohif --utc --since '$since' --no-pager 2>/dev/null | grep -cE 'panicked at|panic: '" | tr -d '[:space:]')"
   if [[ ! "$panics" =~ ^[0-9]+$ ]]; then
     fail "$name: could not read the journal, so the panic check proves nothing"
   elif [[ "$panics" == "0" ]]; then
     pass "$name logged no panic"
   else
-    fail "$name logged $panics panic line(s) (journalctl -u rayfish --since '$since' | grep -E 'panicked at|panic: ')"
+    fail "$name logged $panics panic line(s) (journalctl -u irohif --since '$since' | grep -E 'panicked at|panic: ')"
   fi
   # A crash-restart is systemd's own line, and it survives the manual stops this
   # test performs. Anything here is a daemon that died rather than one we stopped.
-  crashes="$(on "$ip" "journalctl -u rayfish --utc --since '$since' --no-pager 2>/dev/null | grep -c 'Scheduled restart job'" | tr -d '[:space:]')"
+  crashes="$(on "$ip" "journalctl -u irohif --utc --since '$since' --no-pager 2>/dev/null | grep -c 'Scheduled restart job'" | tr -d '[:space:]')"
   if [[ ! "$crashes" =~ ^[0-9]+$ ]]; then
     fail "$name: could not read the journal, so the crash check proves nothing"
   elif [[ "$crashes" == "0" ]]; then

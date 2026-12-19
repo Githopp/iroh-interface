@@ -62,7 +62,7 @@ fn global_keys_keep_the_exact_wording_their_handlers_printed() {
         "download-user cleared. Restart the daemon for changes to take effect."
     );
 
-    // A key that never had a handler of its own keeps `ray config set`'s
+    // A key that never had a handler of its own keeps `irohif config set`'s
     // generic wording, set and unset.
     let cfg = AppConfig::default();
     assert_eq!(

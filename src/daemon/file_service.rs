@@ -453,7 +453,7 @@ pub(crate) struct OutboxEntry {
     pub(crate) blob_hash: blake3::Hash,
 }
 
-/// A received file offer awaiting `ray files accept`, or one being received.
+/// A received file offer awaiting `irohif files accept`, or one being received.
 ///
 /// Saved in `pending-files.json` together with the receives in progress, so
 /// both survive a restart. `accepted` marks a receive in progress; files saved
@@ -539,7 +539,7 @@ pub(crate) struct PairingSession {
 /// queue is memory a stranger can grow one dial at a time. Same policy as the
 /// join and connect queues: at the cap the oldest unanswered offer makes way.
 ///
-/// The offer is only a description; the bytes are not fetched until `ray files
+/// The offer is only a description; the bytes are not fetched until `irohif files
 /// accept`, so an evicted entry costs nothing that was not already the sender's
 /// to retry.
 pub(crate) const MAX_PENDING_FILES: usize = 256;
@@ -586,7 +586,7 @@ pub(crate) fn take_pending(pending: &mut Vec<PendingFile>, id: u64) -> Option<Pe
 ///
 /// Nothing else closes it. A wrong secret deliberately does not (that was the bug
 /// this replaced: any dialer could end the user's pairing window), a successful
-/// pair does, and there is no cancel command, so without a deadline `ray pair` on
+/// pair does, and there is no cancel command, so without a deadline `irohif pair` on
 /// a machine that was then interrupted would leave a standing "sign a DeviceCert
 /// for whoever presents these 32 bytes" on a public ALPN until the daemon
 /// restarted. The ticket is a QR code people screenshot and paste, so the
@@ -693,7 +693,7 @@ impl FileOfferOutcome {
 }
 
 pub(crate) struct FileService {
-    /// Received file offers awaiting `ray files accept`.
+    /// Received file offers awaiting `irohif files accept`.
     pub(crate) pending_files: Arc<Mutex<Vec<PendingFile>>>,
     /// Monotonic id source for pending offers.
     file_id_counter: AtomicU64,
@@ -782,7 +782,7 @@ impl FileService {
         }
     }
 
-    /// `FILES_ALPN`: read a single `FileOffer` and queue it for `ray files`.
+    /// `FILES_ALPN`: read a single `FileOffer` and queue it for `irohif files`.
     /// Rejects offers whose claimed sender doesn't match the dialing identity.
     /// An idle Android node also checks the current roster before reading an
     /// offer, so unknown endpoints cannot make the phone process file metadata.
@@ -977,13 +977,13 @@ impl FileService {
 
         // Placement must be explicitly resolvable (download-dir / download-user /
         // operator). With none configured we do not write as root: leave the
-        // offer queued for manual `ray files accept`.
+        // offer queued for manual `irohif files accept`.
         let (dir, cred) = match resolve_download_target() {
             Some((dir, cred)) => (dir, cred),
             None => {
                 tracing::warn!(
                     from = %from.fmt_short(),
-                    "auto-accept: no download target configured (set `ray files download-dir` or `download-user`); leaving offer queued"
+                    "auto-accept: no download target configured (set `irohif files download-dir` or `download-user`); leaving offer queued"
                 );
                 return;
             }
@@ -1060,7 +1060,7 @@ impl FileService {
                 .await?,
         );
         Ok(Done(format!(
-            "receiving file {id}; see `ray files` for progress"
+            "receiving file {id}; see `irohif files` for progress"
         )))
     }
 
@@ -1129,7 +1129,7 @@ impl FileService {
         Ok(Written { staged, dir })
     }
 
-    /// `ray pair list`: enumerate this user's other paired devices as roster
+    /// `irohif pair list`: enumerate this user's other paired devices as roster
     /// members sharing our `user_identity` but a different device id.
     pub(crate) fn list_paired_devices(&self) -> IpcMessage {
         let own_user = self.registry.own_identity();
@@ -1172,7 +1172,7 @@ impl FileService {
     /// Add a file to the blob store and offer it to a peer over `FILES_ALPN`.
     /// The read happens daemon-side, so this only works for paths the daemon
     /// itself can see; IPC clients use `send_file_fd`. Kept for in-process
-    /// callers (ray-mobile), where daemon and app share one privilege domain.
+    /// callers (irohif-mobile), where daemon and app share one privilege domain.
     pub(crate) async fn send_file(self: &Arc<Self>, path: &str, peer: &str) -> OpResult<Done> {
         self.send_file_named(path, None, peer).await
     }
@@ -1226,7 +1226,7 @@ impl FileService {
 
     /// `send_file` for a descriptor received over IPC (`SendFileFd`): the
     /// client opened the file with its own privileges, the daemon never
-    /// resolves a path. This is what lets `ray send` reach TCC-protected
+    /// resolves a path. This is what lets `irohif send` reach TCC-protected
     /// folders on macOS and files the daemon can't read but the caller can.
     #[cfg(unix)]
     pub(crate) async fn send_file_fd(
@@ -1354,7 +1354,7 @@ impl FileService {
             format!("sending {} ({}) to {}", filename, format_size(size), peer)
         } else {
             format!(
-                "queued {} ({}) for {}; it delivers when the peer comes online (see `ray files`)",
+                "queued {} ({}) for {}; it delivers when the peer comes online (see `irohif files`)",
                 filename,
                 format_size(size),
                 peer
@@ -1675,7 +1675,7 @@ impl FileService {
         }
     }
 
-    /// `ray files cancel <id>`: drop a queued send that hasn't been delivered.
+    /// `irohif files cancel <id>`: drop a queued send that hasn't been delivered.
     pub(crate) fn cancel_send(&self, id: u64) -> OpResult<Done> {
         let removed = {
             let mut outbox = self.outbox.lock().unwrap();
@@ -1707,7 +1707,7 @@ impl FileService {
         if let Some(cancel) = self.receives.lock().unwrap().get(&id) {
             cancel.cancel();
             return Ok(Done(format!(
-                "canceled file transfer {id}; the offer stays in `ray files`"
+                "canceled file transfer {id}; the offer stays in `irohif files`"
             )));
         }
         match self.transfers.cancel(id) {
@@ -1745,7 +1745,7 @@ impl FileService {
         save_json_list(outbox_path(), &entries)
     }
 
-    /// List pending file offers awaiting `ray files accept`, tagging each with
+    /// List pending file offers awaiting `irohif files accept`, tagging each with
     /// whether it came from one of our own paired devices.
     pub(crate) fn list_files(&self) -> FileQueues {
         let pending = self.pending_files.lock().unwrap();
@@ -2001,7 +2001,7 @@ impl FileService {
                                 }
                                 // The pairing's generation, one above the device's
                                 // last, saved before it gets the cert signed at it,
-                                // in the same write that ends the notices `ray
+                                // in the same write that ends the notices `irohif
                                 // unpair` left it. A notice or request about an
                                 // earlier pairing names a lower generation, so
                                 // neither undoes this one if it is acted on late.
@@ -2413,7 +2413,7 @@ mod tests {
         let lookup = iroh::address_lookup::memory::MemoryLookup::new();
         let sender_endpoint = file_endpoint(lookup.clone()).await;
         let receiver_endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .alpns(vec![b"rayfish/files/2".to_vec()])
+            .alpns(vec![b"irohif/files/2".to_vec()])
             .relay_mode(iroh::RelayMode::Disabled)
             .bind()
             .await
@@ -2767,7 +2767,7 @@ mod tests {
         assert!(!tmp.path().join("escaped.bin").exists());
     }
 
-    /// `ray files accept` and `ray files reject` both consume the offer, so a
+    /// `irohif files accept` and `irohif files reject` both consume the offer, so a
     /// second command on the same id must find nothing left to act on.
     #[test]
     fn taking_a_pending_offer_removes_only_that_one() {

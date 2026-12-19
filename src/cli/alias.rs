@@ -1,5 +1,5 @@
-//! `ray alias` handlers: bind/list/remove node-local, per-network aliases for a
-//! user identity. Aliases are display-only (shown inline in `ray status`); they
+//! `irohif alias` handlers: bind/list/remove node-local, per-network aliases for a
+//! user identity. Aliases are display-only (shown inline in `irohif status`); they
 //! never reach the signed blob.
 
 use std::collections::BTreeMap;
@@ -39,7 +39,7 @@ pub(crate) async fn cmd_alias(network: &str, action: AliasAction) -> Result<()> 
 }
 
 /// Bind `alias` to the identity named by `key`. `key` is either an identity
-/// string (from `ray identityof`) or a currently-joined hostname resolved to its
+/// string (from `irohif identityof`) or a currently-joined hostname resolved to its
 /// identity locally.
 async fn alias_set(network: &str, key: &str, alias: &str) -> Result<()> {
     if !hostname::is_valid_hostname(alias) {
@@ -62,7 +62,7 @@ async fn alias_set(network: &str, key: &str, alias: &str) -> Result<()> {
                 resolve_host_identity(net, &self_id, key).ok_or_else(|| {
                     anyhow::anyhow!(
                         "'{key}' is neither a valid identity nor a joined hostname on '{network}' \
-                         (copy an identity from `ray identityof <host>`)"
+                         (copy an identity from `irohif identityof <host>`)"
                     )
                 })?;
             identity.to_string()

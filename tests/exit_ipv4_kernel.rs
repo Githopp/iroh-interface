@@ -6,12 +6,12 @@ use std::process::{Child, Command};
 use std::time::Duration;
 
 use anyhow::Result;
-use rayfish::config::{AppConfig, ServerOverride};
-use rayfish::exit_node::{
+use iroh_interface::config::{AppConfig, ServerOverride};
+use iroh_interface::exit_node::{
     ExitServer, disable, install_client_routing, ipv4, teardown_client_routing,
 };
-use rayfish::membership::ExitFamilies;
-use rayfish::tun::{self, TunRead, TunWrite};
+use iroh_interface::membership::ExitFamilies;
+use iroh_interface::tun::{self, TunRead, TunWrite};
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
 
@@ -54,11 +54,11 @@ impl Drop for Cleanup {
 #[ignore = "requires an isolated network namespace and CAP_NET_ADMIN"]
 async fn ipv4_client_and_gateway_round_trip() -> Result<()> {
     anyhow::ensure!(
-        std::env::var("RAYFISH_ISOLATED_KERNEL_TEST").as_deref() == Ok("1"),
+        std::env::var("IROHIF_ISOLATED_KERNEL_TEST").as_deref() == Ok("1"),
         "run tests/exit-ipv4-kernel.sh"
     );
     let dir = tempfile::tempdir()?;
-    rayfish::config::set_config_dir_override(dir.path().to_owned());
+    iroh_interface::config::set_config_dir_override(dir.path().to_owned());
     run(&["ip", "netns", "add", "internet"])?;
     run(&[
         "ip", "link", "add", "uplink", "type", "veth", "peer", "name", "remote",
@@ -150,7 +150,7 @@ while True:
 
     // A marked underlay socket must reach the uplink without entering the TUN.
     let bypass = UdpSocket::bind("0.0.0.0:0").await?;
-    socket2::SockRef::from(&bypass).set_mark(rayfish::exit_node::SOCKET_MARK)?;
+    socket2::SockRef::from(&bypass).set_mark(iroh_interface::exit_node::SOCKET_MARK)?;
     bypass.send_to(b"underlay", "8.8.8.8:9000").await?;
     let length = timeout(Duration::from_secs(3), bypass.recv(&mut response)).await??;
     anyhow::ensure!(
@@ -245,7 +245,7 @@ while True:
         },
         ..AppConfig::default()
     };
-    let (endpoint, _) = rayfish::transport::create_endpoint_with_alpns(
+    let (endpoint, _) = iroh_interface::transport::create_endpoint_with_alpns(
         iroh::SecretKey::generate(),
         vec![b"test/1".to_vec()],
         false,
@@ -329,11 +329,11 @@ while True:
 #[ignore = "requires an isolated network namespace and CAP_NET_ADMIN"]
 fn gateway_uplinks_follow_policy_routing() -> Result<()> {
     anyhow::ensure!(
-        std::env::var("RAYFISH_ISOLATED_KERNEL_TEST").as_deref() == Ok("1"),
+        std::env::var("IROHIF_ISOLATED_KERNEL_TEST").as_deref() == Ok("1"),
         "run tests/exit-ipv4-kernel.sh"
     );
     // Each test needs its own routing tables, including when the suite runs in parallel.
-    if std::env::var("RAYFISH_UPLINK_TEST_CHILD").as_deref() != Ok("1") {
+    if std::env::var("IROHIF_UPLINK_TEST_CHILD").as_deref() != Ok("1") {
         let status = Command::new("unshare")
             .args(["--net"])
             .arg(std::env::current_exe()?)
@@ -343,14 +343,14 @@ fn gateway_uplinks_follow_policy_routing() -> Result<()> {
                 "gateway_uplinks_follow_policy_routing",
                 "--nocapture",
             ])
-            .env("RAYFISH_UPLINK_TEST_CHILD", "1")
+            .env("IROHIF_UPLINK_TEST_CHILD", "1")
             .status()?;
         anyhow::ensure!(status.success(), "isolated uplink regression failed");
         return Ok(());
     }
 
     let dir = tempfile::tempdir()?;
-    rayfish::config::set_config_dir_override(dir.path().to_owned());
+    iroh_interface::config::set_config_dir_override(dir.path().to_owned());
     run(&["ip", "link", "add", "uplink", "type", "dummy"])?;
     run(&["ip", "link", "set", "uplink", "up"])?;
     run(&["ip", "addr", "add", "192.0.2.1/24", "dev", "uplink"])?;

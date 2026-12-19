@@ -2,7 +2,7 @@
 
 The other scenarios each take one lifecycle event on a quiet mesh. This one takes
 the events they skip and runs them while the mesh is moving: repeated flap,
-`ray kick` and `ray nuke` delivered while a member is offline, and a health sweep
+`irohif kick` and `irohif nuke` delivered while a member is offline, and a health sweep
 at the end. Four hosts; shared plumbing lives in `tests/lib/`.
 
 ## Topology
@@ -38,7 +38,7 @@ what it knows when it returns came from the signed blob and not from a broadcast
    the members hold the mesh together while it is down, it comes back with the
    *same* roster, and it is still the coordinator rather than demoted by its own
    restore.
-4. **Data-plane flap.** Three `ray down` / `ray up` cycles on `srv-d`. Standby is
+4. **Data-plane flap.** Three `irohif down` / `irohif up` cycles on `srv-d`. Standby is
    not leave, so the assertion is a pair: traffic stops, and the roster entry does
    not drop.
 4b. **The same flap with no `ip` binary.** `srv-d`'s iproute2 is moved aside and
@@ -46,7 +46,7 @@ what it knows when it returns came from the signed blob and not from a broadcast
    `200::/7` route and carry traffic, and the journal must hold no link-state
    failure. Link state is netlink's job, not a spawned process's, and while it
    was not, a service PATH without iproute2 failed that one step and succeeded at
-   every other, activating onto a link that had never come up. `ray ping` answers
+   every other, activating onto a link that had never come up. `irohif ping` answers
    over the control plane throughout, so the node looked reachable while the
    tunnel swallowed everything. The binary is restored on every exit path.
 5. **A kick the absentee never sees.** `srv-c` is stopped, then `srv-d` is kicked.
@@ -82,8 +82,8 @@ ROUNDS=6 DOWN_ROUNDS=6 tests/e2e.sh churn   # more flap cycles
 ```
 
 The docker backend runs it unchanged: every host action here is `systemctl` and
-`ray`, both of which the container image provides. Cloud hosts are still the
+`irohif`, both of which the container image provides. Cloud hosts are still the
 better signal for the reconnect timings, since a single bridge hides NAT
 traversal and relay fallback entirely.
 
-Re-runnable: each run resets rayfish state on all four hosts unless `KEEP_STATE=1`.
+Re-runnable: each run resets irohif state on all four hosts unless `KEEP_STATE=1`.

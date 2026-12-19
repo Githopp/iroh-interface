@@ -44,7 +44,7 @@ const ROOT: Groups = &[
     ("Setup", &["config", "addr", "completions", "version"]),
 ];
 
-/// `ray firewall`, the one page with enough actions to need headings: rules to
+/// `irohif firewall`, the one page with enough actions to need headings: rules to
 /// edit, switches that change how they are enforced, and the
 /// coordinator-suggestion queue.
 const FIREWALL: Groups = &[
@@ -72,14 +72,14 @@ const PAGES: &[(&[&str], Groups)] = &[(&[], ROOT), (&["firewall"], FIREWALL)];
 ///
 /// The `Arguments:` block appears only when the page has positionals. The root
 /// has none, but omitting the block unconditionally would silently swallow
-/// `<NETWORK>` the day someone groups `ray invite`.
+/// `<NETWORK>` the day someone groups `irohif invite`.
 fn template(cmd: &Command, path: &[&str]) -> String {
     let args = if cmd.get_positionals().next().is_some() {
         "\n\nArguments:\n{positionals}"
     } else {
         ""
     };
-    // `ray help firewall <command>` on a nested page, `ray help <command>` at
+    // `irohif help firewall <command>` on a nested page, `irohif help <command>` at
     // the root.
     let prefix = match path.is_empty() {
         true => String::new(),
@@ -92,7 +92,7 @@ fn template(cmd: &Command, path: &[&str]) -> String {
          Options:\n\
          {{options}}\n\
          \n\
-         Run `ray help {prefix}<command>` for the full description of one command."
+         Run `irohif help {prefix}<command>` for the full description of one command."
     )
 }
 
@@ -218,7 +218,7 @@ mod tests {
         path.iter().fold(cmd, |parent, name| {
             parent.find_subcommand(name).unwrap_or_else(|| {
                 panic!(
-                    "`ray {}` is a grouped page but not a command",
+                    "`irohif {}` is a grouped page but not a command",
                     path.join(" ")
                 )
             })
@@ -257,7 +257,7 @@ mod tests {
                 .collect();
             assert!(
                 missing.is_empty(),
-                "not listed in any `ray {} -h` group: {missing:?}",
+                "not listed in any `irohif {} -h` group: {missing:?}",
                 path.join(" ")
             );
         }
@@ -277,7 +277,7 @@ mod tests {
                 .collect();
             assert!(
                 dangling.is_empty(),
-                "grouped under `ray {}` but not a subcommand of it: {dangling:?}",
+                "grouped under `irohif {}` but not a subcommand of it: {dangling:?}",
                 path.join(" ")
             );
         }
@@ -295,7 +295,7 @@ mod tests {
                 .collect();
             assert!(
                 dupes.is_empty(),
-                "listed under more than one `ray {}` group: {dupes:?}",
+                "listed under more than one `irohif {}` group: {dupes:?}",
                 path.join(" ")
             );
         }
@@ -305,7 +305,7 @@ mod tests {
     /// listing pads to the widest name just as `render` does. So the constraint
     /// is the same one at every depth: a subcommand's `about` has to fit beside
     /// its name inside 80 columns, and the rest belongs in the paragraph below
-    /// it, where `ray help <command>` serves it as the long description.
+    /// it, where `irohif help <command>` serves it as the long description.
     ///
     /// Asserted against the clap model rather than the rendered page because
     /// `about` is the thing this file controls. clap's `Arguments:` and
@@ -320,7 +320,7 @@ mod tests {
         };
 
         let mut long = Vec::new();
-        let mut stack = vec![(String::from("ray"), &cmd)];
+        let mut stack = vec![(String::from("irohif"), &cmd)];
         while let Some((path, parent)) = stack.pop() {
             let visible: Vec<&Command> = parent
                 .get_subcommands()
@@ -373,7 +373,7 @@ mod tests {
                 .collect();
             assert!(
                 long.is_empty(),
-                "these `ray {} -h` lines wrap at {LIMIT} columns: {long:#?}",
+                "these `irohif {} -h` lines wrap at {LIMIT} columns: {long:#?}",
                 path.join(" ")
             );
         }
@@ -381,9 +381,9 @@ mod tests {
 
     /// `--json` has to be `global` *within* the command that declares it. Half
     /// these commands dispatch to an action subcommand, and the documented
-    /// spelling puts the flag last (`ray firewall show --json`), which a
+    /// spelling puts the flag last (`irohif firewall show --json`), which a
     /// non-global flag rejects: it would only parse before the action, as
-    /// `ray firewall --json show`. Being global here does not put the flag back
+    /// `irohif firewall --json show`. Being global here does not put the flag back
     /// on the root, which is the whole point of moving it off `Cli`.
     #[test]
     fn every_json_flag_is_global_within_its_command() {
@@ -407,11 +407,11 @@ mod tests {
     #[test]
     fn json_parses_after_a_nested_action() {
         for line in [
-            vec!["ray", "firewall", "show", "--json"],
-            vec!["ray", "pair", "list", "--json"],
-            vec!["ray", "exit-node", "status", "--json"],
-            vec!["ray", "v4-bridge", "--json"],
-            vec!["ray", "firewall", "test", "laptop", "tcp:22", "--json"],
+            vec!["irohif", "firewall", "show", "--json"],
+            vec!["irohif", "pair", "list", "--json"],
+            vec!["irohif", "exit-node", "status", "--json"],
+            vec!["irohif", "v4-bridge", "--json"],
+            vec!["irohif", "firewall", "test", "laptop", "tcp:22", "--json"],
         ] {
             assert!(
                 command().try_get_matches_from(line.clone()).is_ok(),
@@ -428,11 +428,11 @@ mod tests {
     #[test]
     fn the_old_spellings_still_parse() {
         for line in [
-            vec!["ray", "accept", "net", "abc123"],
-            vec!["ray", "deny", "net", "abc123"],
-            vec!["ray", "connections"],
-            vec!["ray", "connections", "approve", "abc123"],
-            vec!["ray", "open", "rayfish://join/abc"],
+            vec!["irohif", "accept", "net", "abc123"],
+            vec!["irohif", "deny", "net", "abc123"],
+            vec!["irohif", "connections"],
+            vec!["irohif", "connections", "approve", "abc123"],
+            vec!["irohif", "open", "irohif://join/abc"],
         ] {
             assert!(
                 command().try_get_matches_from(line.clone()).is_ok(),
@@ -446,14 +446,14 @@ mod tests {
     #[test]
     fn the_new_spellings_parse() {
         for line in [
-            vec!["ray", "requests", "net"],
-            vec!["ray", "requests", "net", "accept", "abc123"],
-            vec!["ray", "requests", "net", "deny", "abc123"],
-            vec!["ray", "connect"],
-            vec!["ray", "connect", "someidentity"],
-            vec!["ray", "connect", "approve", "abc123"],
-            vec!["ray", "connect", "accept", "abc123"],
-            vec!["ray", "config", "set", "on-demand", "on"],
+            vec!["irohif", "requests", "net"],
+            vec!["irohif", "requests", "net", "accept", "abc123"],
+            vec!["irohif", "requests", "net", "deny", "abc123"],
+            vec!["irohif", "connect"],
+            vec!["irohif", "connect", "someidentity"],
+            vec!["irohif", "connect", "approve", "abc123"],
+            vec!["irohif", "connect", "accept", "abc123"],
+            vec!["irohif", "config", "set", "on-demand", "on"],
         ] {
             assert!(
                 command().try_get_matches_from(line.clone()).is_ok(),
@@ -465,7 +465,7 @@ mod tests {
 
     /// A command that prints "run this next" has to name a spelling the reader
     /// can then find. Three of them kept pointing at commands this file had just
-    /// hidden (`ray connect` told you to run `ray connections approve`), which
+    /// hidden (`irohif connect` told you to run `irohif connections approve`), which
     /// is the one way hiding a spelling can still break someone: not by failing
     /// to parse, but by being advertised and then absent from `-h` and from tab
     /// completion.
@@ -490,9 +490,9 @@ mod tests {
                     continue;
                 }
                 for name in hidden {
-                    if line.contains(&format!("ray {name}")) {
+                    if line.contains(&format!("irohif {name}")) {
                         bad.push(format!(
-                            "{}:{}: names hidden `ray {name}`",
+                            "{}:{}: names hidden `irohif {name}`",
                             path.file_name().unwrap().to_string_lossy(),
                             n + 1
                         ));
@@ -518,7 +518,7 @@ mod tests {
             let sub = cmd
                 .find_subcommand(name)
                 .unwrap_or_else(|| panic!("`{name}` should still exist, just hidden"));
-            assert!(sub.is_hide_set(), "`ray {name}` should be hidden");
+            assert!(sub.is_hide_set(), "`irohif {name}` should be hidden");
         }
     }
 
@@ -527,9 +527,9 @@ mod tests {
     #[test]
     fn json_is_rejected_where_it_does_nothing() {
         for line in [
-            vec!["ray", "--json", "status"],
-            vec!["ray", "version", "--json"],
-            vec!["ray", "up", "--json"],
+            vec!["irohif", "--json", "status"],
+            vec!["irohif", "version", "--json"],
+            vec!["irohif", "up", "--json"],
         ] {
             assert!(
                 command().try_get_matches_from(line.clone()).is_err(),

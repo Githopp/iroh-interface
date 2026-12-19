@@ -7,7 +7,7 @@
 //! `main.rs` then does `use cli::*;`, so every handler (in root or any
 //! submodule) resolves the others through the crate-root namespace. Submodules
 //! are kept private (`mod`, not `pub mod`) so only their *contents* are
-//! re-exported, avoiding a name clash with the `use rayfish::{firewall, …}`
+//! re-exported, avoiding a name clash with the `use iroh_interface::{firewall, …}`
 //! aliases in the crate root.
 //!
 //! `complete` is the one exception: its contents are generic names (`networks`,
@@ -65,7 +65,7 @@ pub(crate) async fn ipc_request(request: IpcMessage) -> anyhow::Result<IpcMessag
 ///
 /// The daemon parses the word again through the settings registry, which is the
 /// authority; this pre-check exists for two reasons the registry cannot serve.
-/// The `ray firewall` handler prints a daemon error and still
+/// The `irohif firewall` handler prints a daemon error and still
 /// return `Ok(())`, so a typo caught only server-side would exit 0 instead of 1.
 /// And the wording here is the one those commands have always printed, which
 /// differs from the registry's.

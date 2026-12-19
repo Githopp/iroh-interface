@@ -1,4 +1,4 @@
-# Shared helpers for the rayfish e2e / benchmark test orchestrators.
+# Shared helpers for the irohif e2e / benchmark test orchestrators.
 # Sourced (not executed) by each scenario's run.sh after it sets DIR/ROOT/SERVERS.
 # Provides SSH plumbing, PASS/FAIL accounting, and host-lifecycle helpers
 # (wait-for-ssh, state reset, deploy, daemon-up) so the run.sh scripts contain
@@ -44,7 +44,7 @@ on(){ local ip="$1"; shift
   return $rc
 }
 
-# strip : remove ANSI colour codes from rayfish CLI output (stdin -> stdout).
+# strip : remove ANSI colour codes from irohif CLI output (stdin -> stdout).
 strip(){ sed -r 's/\x1B\[[0-9;]*[mGKH]//g'; }
 
 # own_ip <status-text> : extract a node's own mesh IPv6 (the 200::/7 range).
@@ -63,7 +63,7 @@ own_ip(){
 
 # peer_host <status-text> : the first peer row's hostname. Peer rows carry a
 # status dot (●/○) and a mesh IP; the hostname is the token right after the dot.
-# (The status peer row prints the bare hostname, not the `.ray` FQDN.)
+# (The status peer row prints the bare hostname, not the `.iroh` FQDN.)
 peer_host(){ echo "$1" | sed 's/\x1b\[[0-9;]*m//g' | awk '/[●○]/ && /2[0-9a-f][0-9a-f]:/ {for(i=1;i<=NF;i++) if($i=="●"||$i=="○"){print $(i+1); exit}}'; }
 
 # ping_loss <from-ip> <target-ip> : echo the packet-loss percentage (number only).
@@ -104,21 +104,21 @@ seed_known_hosts(){
 
 # reset_state <ip...> : clean-slate the daemon (stop + wipe the config tree) so
 # runs are reproducible on already-used servers. Set KEEP_STATE=1 to skip.
-# Linux config lives in /etc/rayfish; /root/.config/rayfish is the pre-migration
+# Linux config lives in /etc/irohif; /root/.config/irohif is the pre-migration
 # location (wiped too so an upgraded VM doesn't migrate stale state back in).
 reset_state(){
   [[ "${KEEP_STATE:-0}" == "1" ]] && return 0
-  step "reset rayfish state on all hosts (KEEP_STATE=1 to skip)"
+  step "reset irohif state on all hosts (KEEP_STATE=1 to skip)"
   local h
   for h in "$@"; do
-    on "$h" 'systemctl stop rayfish 2>/dev/null; rm -rf /etc/rayfish /root/.config/rayfish' && echo "   reset $h"
+    on "$h" 'systemctl stop irohif 2>/dev/null; rm -rf /etc/irohif /root/.config/irohif' && echo "   reset $h"
   done
 }
 
-# deploy_all <root> <ip...> : cross-build once + rsync + ray up on each host; abort on failure.
+# deploy_all <root> <ip...> : cross-build once + rsync + irohif up on each host; abort on failure.
 deploy_all(){
   local root="$1"; shift
-  step "deploy ray to all hosts (cross build once + rsync + ray up)"
+  step "deploy irohif to all hosts (cross build once + rsync + irohif up)"
   echo ">> just cross"
   if ( cd "$root" && just cross ); then pass "cross build"; else fail "cross build"; echo "aborting"; exit 1; fi
   local ip
@@ -128,26 +128,26 @@ deploy_all(){
   done
 }
 
-# deploy_old <bin> <ip...> : install a prebuilt `ray` from a local file (an
+# deploy_old <bin> <ip...> : install a prebuilt `irohif` from a local file (an
 # older release, for mixed-version runs) on each host, the way `just scp`
 # installs the cross build. Run it after deploy_all, or on hosts deploy_all
 # skipped; other scenarios never call it. Aborts on failure.
 deploy_old(){
   local bin="$1"; shift
-  step "deploy the older ray ($(basename "$bin")) to: $*"
+  step "deploy the older irohif ($(basename "$bin")) to: $*"
   [[ -f "$bin" ]] || { fail "older binary not found: $bin"; echo "aborting"; exit 1; }
   local ip
   for ip in "$@"; do
-    if rsync -az -e "ssh ${SSH_OPTS[*]} -i $KEY" "$bin" "root@$([[ $ip == *:* ]] && echo "[$ip]" || echo "$ip"):/tmp/ray-old" \
-       && on "$ip" "getent group rayfish >/dev/null || groupadd rayfish; install -m 755 /tmp/ray-old /usr/local/bin/ray && (systemctl restart rayfish 2>/dev/null || ray up)" >/dev/null; then
-      pass "deploy older ray to $ip"
+    if rsync -az -e "ssh ${SSH_OPTS[*]} -i $KEY" "$bin" "root@$([[ $ip == *:* ]] && echo "[$ip]" || echo "$ip"):/tmp/irohif-old" \
+       && on "$ip" "getent group irohif >/dev/null || groupadd irohif; install -m 755 /tmp/irohif-old /usr/local/bin/irohif && (systemctl restart irohif 2>/dev/null || irohif up)" >/dev/null; then
+      pass "deploy older irohif to $ip"
     else
-      fail "deploy older ray to $ip"; echo "aborting"; exit 1
+      fail "deploy older irohif to $ip"; echo "aborting"; exit 1
     fi
   done
 }
 
-# daemon_ready <ip> : require an IPC-backed status response. `ray status` exits
+# daemon_ready <ip> : require an IPC-backed status response. `irohif status` exits
 # successfully even when the daemon is absent and prints its config fallback.
 # Standby daemons are ready too: .active must be boolean, not necessarily true.
 daemon_ready(){
@@ -164,7 +164,7 @@ wait_daemons(){
   done
 }
 
-# activate_daemons <ip...> : wait for IPC before `ray up`, then verify activation.
+# activate_daemons <ip...> : wait for IPC before `irohif up`, then verify activation.
 # Type=simple service starts return before the daemon's IPC socket is ready.
 activate_daemons(){
   local ip
@@ -172,7 +172,7 @@ activate_daemons(){
     if ! retry_until 60 "daemon_ready '$ip'"; then
       fail "daemon not responding on $ip"; return 1
     fi
-    if ! on "$ip" 'ray up'; then
+    if ! on "$ip" 'irohif up'; then
       fail "could not activate daemon on $ip"; return 1
     fi
     if retry_until 30 "status_json '$ip' | jq -e '.active == true' >/dev/null 2>&1"; then
@@ -184,15 +184,15 @@ activate_daemons(){
 }
 
 # ---------------------------------------------------------------------------
-# JSON-backed status helpers. Every `ray` subcommand takes a global `--json`
+# JSON-backed status helpers. Every `irohif` subcommand takes a global `--json`
 # flag (color/spinners off, machine-readable). We run it on the remote host and
 # parse the JSON *locally* with jq, so assertions don't scrape coloured tables.
 # jq is already a provisioning prerequisite (see tests/e2e/README.md).
 # ---------------------------------------------------------------------------
 
-# status_json <ip> : echo `ray status --json` from a host (raw JSON).
+# status_json <ip> : echo `irohif status --json` from a host (raw JSON).
 # A stuck daemon response must not prevent retry_until from making progress.
-status_json(){ on "$1" 'timeout --kill-after=2s 10s ray status --json' 2>/dev/null; }
+status_json(){ on "$1" 'timeout --kill-after=2s 10s irohif status --json' 2>/dev/null; }
 
 # my_ip <ip> [net] : this node's own mesh IPv6, for the named network or the
 # first if omitted. Fatal when absent, for the same reason as `own_ip`.
@@ -317,7 +317,7 @@ net_absent(){
 
 # holds_key <ip> <net> : exit 0 if this node holds the network key (admin/coordinator).
 holds_key(){
-  on "$1" "ray admin $2 list --json" 2>/dev/null | jq -e 'any(.[]; .self == true)' >/dev/null 2>&1
+  on "$1" "irohif admin $2 list --json" 2>/dev/null | jq -e 'any(.[]; .self == true)' >/dev/null 2>&1
 }
 
 # ---------------------------------------------------------------------------
@@ -526,15 +526,15 @@ fw_denies(){
 }
 
 # fw_pending_count <ip> <net> : number of suggested rules queued for review on a
-# node (from `ray firewall pending <net> --json`).
+# node (from `irohif firewall pending <net> --json`).
 fw_pending_count(){
-  on "$1" "ray firewall pending $2 --json" 2>/dev/null | jq -r '(.rules // []) | length'
+  on "$1" "irohif firewall pending $2 --json" 2>/dev/null | jq -r '(.rules // []) | length'
 }
 
 # fw_suggested_count <ip> [net] : number of *installed* rules tagged as suggested
-# (optionally by a specific network), from `ray firewall show --json`.
+# (optionally by a specific network), from `irohif firewall show --json`.
 fw_suggested_count(){
-  on "$1" 'ray firewall show --json' 2>/dev/null | jq -r --arg n "${2:-}" \
+  on "$1" 'irohif firewall show --json' 2>/dev/null | jq -r --arg n "${2:-}" \
     '[ (.rules // [])[] | select(.suggested_by != null) | select($n == "" or .suggested_by == $n) ] | length'
 }
 
@@ -545,34 +545,34 @@ fw_suggested_count(){
 # mint_invite <coord-ip> <net> <hostname> : mint a single-use, hostname-bound
 # invite and echo its join code.
 mint_invite(){
-  on "$1" "ray invite $2 create --hostname $3" | strip \
-    | sed -n 's/.*ray join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1
+  on "$1" "irohif invite $2 create --hostname $3" | strip \
+    | sed -n 's/.*irohif join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1
 }
 
 # mint_reusable <coord-ip> <net> : mint a reusable (multi-use) key, echo the code.
 mint_reusable(){
-  on "$1" "ray invite $2 create --reusable" | strip \
-    | sed -n 's/.*ray join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1
+  on "$1" "irohif invite $2 create --reusable" | strip \
+    | sed -n 's/.*irohif join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1
 }
 
 # request_id <coord-ip> <net> <hostname> : the short id of a queued join request
-# matching <hostname> (from `ray requests <net> --json`). Empty if none.
+# matching <hostname> (from `irohif requests <net> --json`). Empty if none.
 request_id(){
-  on "$1" "ray requests $2 --json" 2>/dev/null \
+  on "$1" "irohif requests $2 --json" 2>/dev/null \
     | jq -r --arg h "$3" 'map(select((.hostname // "") == $h)) | .[0].id // empty'
 }
 
-# request_cleared <coord-ip> <net> <hostname> : exit 0 iff `ray requests <net> --json`
+# request_cleared <coord-ip> <net> <hostname> : exit 0 iff `irohif requests <net> --json`
 # succeeds and outputs a valid array that does NOT contain <hostname>.
 # Returns non-zero if the query fails, JSON is malformed, or <hostname> is still queued.
 request_cleared(){
   local json
-  json="$(on "$1" "ray requests $2 --json" 2>/dev/null)" || return 1
+  json="$(on "$1" "irohif requests $2 --json" 2>/dev/null)" || return 1
   echo "$json" | jq -e --arg h "$3" 'type == "array" and all(.[]; (.hostname // "") != $h)' >/dev/null 2>&1
 }
 
 # peer_endpoint <ip> <peer-hostname> [net] : a peer's full endpoint id as seen by
-# <ip> (for `ray admin add`, which prefix-matches). Empty if absent.
+# <ip> (for `irohif admin add`, which prefix-matches). Empty if absent.
 peer_endpoint(){
   status_json "$1" | jq -r --arg h "$2" --arg n "${3:-}" '
     (.networks // [])
@@ -580,25 +580,25 @@ peer_endpoint(){
     | [ .[].peers[] | select((.hostname // "") == $h) ] | .[0].endpoint_id // empty'
 }
 
-# send_recv <from-ip> <to-ip> <to-peer-hostname> <label> : ray send a 1MiB random
-# file and verify the sha256 round-trips after `ray files accept`. SR_PREFIX sets
-# the temp-file path prefix (default /tmp/ray_e2e).
+# send_recv <from-ip> <to-ip> <to-peer-hostname> <label> : irohif send a 1MiB random
+# file and verify the sha256 round-trips after `irohif files accept`. SR_PREFIX sets
+# the temp-file path prefix (default /tmp/irohif_e2e).
 send_recv(){
   local from="$1" to="$2" peer="$3" label="$4"
-  local pfx="${SR_PREFIX:-/tmp/ray_e2e}"
+  local pfx="${SR_PREFIX:-/tmp/irohif_e2e}"
   on "$from" "head -c 1048576 /dev/urandom > ${pfx}_src.bin; sha256sum ${pfx}_src.bin | cut -d' ' -f1 > ${pfx}_src.sha"
   local src_sha; src_sha="$(on "$from" "cat ${pfx}_src.sha")"
-  on "$from" "ray send $peer ${pfx}_src.bin" 2>&1 | strip | sed 's/^/      send| /'
-  # `ray files` rows are `<id> <from> <size> <file> …` with a numeric id; the
+  on "$from" "irohif send $peer ${pfx}_src.bin" 2>&1 | strip | sed 's/^/      send| /'
+  # `irohif files` rows are `<id> <from> <size> <file> …` with a numeric id; the
   # header row's first column is the literal "id", so match a numeric id.
   local fid=""
   for _ in $(seq 1 12); do
-    fid="$(on "$to" 'ray files' 2>/dev/null | strip | awk '$1 ~ /^[0-9]+$/ {print $1; exit}')"
+    fid="$(on "$to" 'irohif files' 2>/dev/null | strip | awk '$1 ~ /^[0-9]+$/ {print $1; exit}')"
     [[ -n "$fid" ]] && break
     sleep 3
   done
   if [[ -z "$fid" ]]; then fail "$label: no incoming file offer on receiver"; return; fi
-  on "$to" "rm -rf ${pfx}_recv && mkdir -p ${pfx}_recv && ray files accept $fid --output ${pfx}_recv" 2>&1 | strip | sed 's/^/      recv| /'
+  on "$to" "rm -rf ${pfx}_recv && mkdir -p ${pfx}_recv && irohif files accept $fid --output ${pfx}_recv" 2>&1 | strip | sed 's/^/      recv| /'
   local dst_sha=""
   for _ in $(seq 1 10); do
     dst_sha="$(on "$to" "f=\$(find ${pfx}_recv -type f | head -1); [ -n \"\$f\" ] && sha256sum \"\$f\" | cut -d' ' -f1")"
@@ -618,17 +618,17 @@ wait_ping(){
   if retry_until 60 "ping_ok '$1' '$2'"; then pass "ping $3"; else fail "ping $3 ($2)"; fi
 }
 # The journal since the scenario started; the caller fills SINCE[<ip>].
-journal(){ on "$1" "journalctl -u rayfish --utc --since '${SINCE[$1]}' --no-pager -o cat 2>/dev/null"; }
+journal(){ on "$1" "journalctl -u irohif --utc --since '${SINCE[$1]}' --no-pager -o cat 2>/dev/null"; }
 restart_daemon(){
-  on "$1" 'systemctl restart rayfish' >/dev/null 2>&1 || return 1
+  on "$1" 'systemctl restart irohif' >/dev/null 2>&1 || return 1
   retry_until 60 "daemon_ready '$1'" || return 1
-  on "$1" 'ray up' >/dev/null 2>&1 || true
+  on "$1" 'irohif up' >/dev/null 2>&1 || true
   retry_until 30 "status_json '$1' | jq -e '.active == true' >/dev/null 2>&1"
 }
 ether_devs(){
   on "$1" "ip -o link show | awk -F': ' '/link\\/ether/ {print \$2}' | cut -d@ -f1" 2>/dev/null
 }
-files_json(){ on "$1" 'timeout --kill-after=2s 15s ray files --json' 2>/dev/null; }
+files_json(){ on "$1" 'timeout --kill-after=2s 15s irohif files --json' 2>/dev/null; }
 # offer_id <filename>: id of the pending offer on $B with that file name.
 offer_id(){
   files_json "$B" | jq -r --arg f "$1" '[.pending[] | select(.filename == $f)] | .[0].id // empty'

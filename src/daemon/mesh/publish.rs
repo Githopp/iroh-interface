@@ -1,6 +1,6 @@
 //! DHT publishers for the mesh core: the notify-driven network-record
 //! publisher, the lazy co-coordinator publisher, and the shared snapshot-refresh + publish step.
-//! Also holds the thin `Daemon` direct-connection (`ray connect`) handlers that
+//! Also holds the thin `Daemon` direct-connection (`irohif connect`) handlers that
 //! delegate to `ConnectService`.
 
 use iroh_dns::pkarr::SignedPacket;
@@ -833,12 +833,12 @@ pub(crate) async fn update_snapshot_and_publish(
 }
 
 impl Daemon {
-    /// `ray connect <identity>`: request a direct connection to that identity.
+    /// `irohif connect <identity>`: request a direct connection to that identity.
     pub async fn connect(&self, peer: &str, hostname: Option<String>) -> OpResult<ConnectOutcome> {
         self.connect.connect(peer, hostname).await
     }
 
-    /// `ray connect`: list pending incoming connect requests.
+    /// `irohif connect`: list pending incoming connect requests.
     pub fn list_connections(&self) -> Vec<ipc::PendingRequestInfo> {
         self.connect.list_connections()
     }
@@ -849,23 +849,23 @@ impl Daemon {
         self.connect.reject_connection(id_prefix)
     }
 
-    /// `ray connect approve <id>`: approve a pending connect request, minting
+    /// `irohif connect approve <id>`: approve a pending connect request, minting
     /// a 2-peer network with the requester pre-approved.
     pub async fn approve_connection(&self, id_prefix: &str) -> OpResult<Done> {
         self.connect.approve_connection(id_prefix).await
     }
 
-    /// `ray connect deny <id>`: drop a pending request and block the requester.
+    /// `irohif connect deny <id>`: drop a pending request and block the requester.
     pub async fn deny_connection(&self, id_prefix: &str) -> OpResult<Done> {
         self.connect.deny_connection(id_prefix).await
     }
 
-    /// `ray invitations`: invitations received from coordinators.
+    /// `irohif invitations`: invitations received from coordinators.
     pub async fn list_invitations(&self) -> OpResult<Vec<ipc::InvitationInfo>> {
         self.connect.list_invitations().await
     }
 
-    /// `ray invitations accept <id>`: join the invited network.
+    /// `irohif invitations accept <id>`: join the invited network.
     pub async fn accept_invitation(
         &self,
         id: &str,
@@ -874,7 +874,7 @@ impl Daemon {
         self.connect.accept_invitation(id, hostname).await
     }
 
-    /// `ray invitations decline <id>`.
+    /// `irohif invitations decline <id>`.
     pub async fn decline_invitation(&self, id: &str) -> OpResult<Done> {
         self.connect.decline_invitation(id).await
     }

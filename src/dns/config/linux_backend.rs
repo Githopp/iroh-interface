@@ -7,12 +7,12 @@ use super::*;
 /// The `(domain, routing_only)` list resolved gets for our link.
 ///
 /// Each domain goes in once. resolved keys its per-link list by name and a
-/// repeat overwrites the flag of the first, so the old `~ray` followed by a
-/// plain `ray` search entry left no routing-only domain at all.
+/// repeat overwrites the flag of the first, so the old `~iroh` followed by a
+/// plain `iroh` search entry left no routing-only domain at all.
 ///
-/// When `ray` is a search domain (short names on), it is sent as a plain search
-/// domain: resolved routes on search domains too, so `.ray` still comes to us,
-/// and a bare name still gets `.ray` appended. When it is not, `~ray` is sent
+/// When `iroh` is a search domain (short names on), it is sent as a plain search
+/// domain: resolved routes on search domains too, so `.iroh` still comes to us,
+/// and a bare name still gets `.iroh` appended. When it is not, `~iroh` is sent
 /// routing-only. Tailscale makes the same choice for a domain that is both. The
 /// cost is that a link with no routing-only domain is one resolved would make a
 /// default DNS route on its own, which is why `apply` also turns DefaultRoute
@@ -49,7 +49,7 @@ pub(super) fn resolvectl_domain_args(search: &[SearchDomain]) -> Vec<String> {
 
 #[cfg(target_os = "linux")]
 pub(super) async fn set_search_domains_linux(
-    rayfish_domains: &[SearchDomain],
+    irohif_domains: &[SearchDomain],
     tun_name: &str,
 ) -> Result<()> {
     let ifindex = linux::get_ifindex(tun_name);
@@ -58,9 +58,9 @@ pub(super) async fn set_search_domains_linux(
     if let Some(idx) = ifindex
         && let Ok(conn) = Connection::system().await
     {
-        // `.ray` is the only routing domain; bare network names are not
+        // `.iroh` is the only routing domain; bare network names are not
         // registered, so a network named `dev` never captures `*.dev`.
-        let domains = resolved_link_domains(rayfish_domains);
+        let domains = resolved_link_domains(irohif_domains);
         let reply = resolved_call(&conn, "SetLinkDomains", &(idx as i32, &domains)).await;
         if reply.is_ok() {
             resolved_best_effort(&conn, "FlushCaches", &()).await;
@@ -76,7 +76,7 @@ pub(super) async fn set_search_domains_linux(
         .is_ok_and(|o| o.status.success())
     {
         let mut args = vec!["domain".to_string(), tun_name.to_string()];
-        args.extend(resolvectl_domain_args(rayfish_domains));
+        args.extend(resolvectl_domain_args(irohif_domains));
         let status = Command::new("resolvectl")
             .args(&args)
             .status()
@@ -89,8 +89,8 @@ pub(super) async fn set_search_domains_linux(
 
 /// Drop everything resolved holds for our link: servers, domains, and the
 /// per-link settings `apply` made. Used on the way down, where an empty search
-/// list has to mean no `.ray` routing either, which `SetLinkDomains` with our
-/// list cannot say (it always carries `.ray`).
+/// list has to mean no `.iroh` routing either, which `SetLinkDomains` with our
+/// list cannot say (it always carries `.iroh`).
 #[cfg(target_os = "linux")]
 pub(super) async fn revert_resolved_link(tun_name: &str) {
     let Some(idx) = linux::get_ifindex(tun_name) else {
@@ -133,7 +133,7 @@ where
 /// Call a resolved manager method whose failure should not fail the apply.
 ///
 /// These are the per-link settings that make the link behave, not the ones
-/// that make `.ray` reach us, so a resolved that refuses one still resolves our
+/// that make `.iroh` reach us, so a resolved that refuses one still resolves our
 /// names. An old systemd that lacks the method entirely (DefaultRoute arrived
 /// in 240) is expected and only logged at debug.
 #[cfg(target_os = "linux")]
@@ -173,11 +173,11 @@ async fn resolvectl_best_effort(args: &[&str]) {
 /// domains, as `(D-Bus method, resolvectl verb, value)`.
 ///
 /// DefaultRoute off keeps the link from becoming a default DNS route: with
-/// `ray` sent as a plain search domain (see [`resolved_link_domains`]) the link
+/// `iroh` sent as a plain search domain (see [`resolved_link_domains`]) the link
 /// has no routing-only domain, and resolved would otherwise send every name on
 /// the host to us. DNSSEC, LLMNR and mDNS are off because the magic resolver
 /// signs nothing and has no neighbours to multicast to; a global `DNSSEC=yes`
-/// would fail every `.ray` answer. DNS over TLS is off because the magic
+/// would fail every `.iroh` answer. DNS over TLS is off because the magic
 /// resolver answers plain UDP only.
 #[cfg(target_os = "linux")]
 const RESOLVED_LINK_SETTINGS: [LinkSetting; 5] = [
@@ -514,8 +514,8 @@ impl ResolvconfVariant {
     /// `<interface>.<program>`; openresolv takes the bare interface.
     fn record(&self) -> &'static str {
         match self {
-            Self::Debian => "tun-rayfish.inet",
-            Self::Openresolv => "tun-rayfish",
+            Self::Debian => "tun-irohif.inet",
+            Self::Openresolv => "tun-irohif",
         }
     }
 }
@@ -590,7 +590,7 @@ impl Resolvconf {
 
     /// resolvconf merges every registered interface into one flat
     /// `/etc/resolv.conf`, and glibc stops at the first nameserver that answers
-    /// (an NXDOMAIN included). Second place therefore never sees a `.ray`
+    /// (an NXDOMAIN included). Second place therefore never sees a `.iroh`
     /// query. Nothing to fix from here, since the file is resolvconf's and not
     /// ours to rewrite, so say so instead of reporting a success the host will
     /// not show.
@@ -603,14 +603,14 @@ impl Resolvconf {
         };
         // A loopback stub (resolved's 127.0.0.53, an NM/dnsmasq 127.0.0.1) is
         // not a competitor: it is a forwarder we registered *with*, so it is
-        // reached first by design and hands `.ray` back to us.
+        // reached first by design and hands `.iroh` back to us.
         if first == resolver_addr() || first.is_loopback() {
             return;
         }
         tracing::warn!(
             ahead_of_us = %first,
             other_vpn = ?foreign_mesh_resolver(&merged),
-            "resolvconf put another resolver ahead of ours in /etc/resolv.conf, so `.ray` \
+            "resolvconf put another resolver ahead of ours in /etc/resolv.conf, so `.iroh` \
              queries stop there and never reach us; give our stanza priority in resolvconf's \
              interface order, or run systemd-resolved so each VPN registers its own domains"
         );
@@ -755,7 +755,7 @@ pub(super) const MAX_NAMESERVERS: usize = 3;
 /// On a host we share with another mesh VPN they are load-bearing rather than a
 /// safety net. Their resolver is among them (it is what their file named, so it
 /// is what we captured), and the in-daemon resolver *declines* names outside
-/// `.ray` on such a host, which means these lines are the path every other name
+/// `.iroh` on such a host, which means these lines are the path every other name
 /// on the box takes. All of them are written, not just the first, because the
 /// second and third are what the stub tries next.
 #[cfg(any(target_os = "linux", test))]
@@ -783,11 +783,11 @@ pub(super) fn render_direct_resolv_conf_with(
 }
 
 #[cfg(target_os = "linux")]
-pub(super) const BACKUP_SUFFIX: &str = ".before-rayfish";
+pub(super) const BACKUP_SUFFIX: &str = ".before-irohif";
 #[cfg(any(target_os = "linux", test))]
-pub(super) const HEADER_COMMENT: &str = "# Added by rayfish - do not edit\n";
+pub(super) const HEADER_COMMENT: &str = "# Added by irohif - do not edit\n";
 
-/// True iff `/etc/resolv.conf` contents are ours (carry the rayfish marker).
+/// True iff `/etc/resolv.conf` contents are ours (carry the irohif marker).
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn resolv_conf_is_ours(contents: &str) -> bool {
     contents.contains(HEADER_COMMENT.trim_end())
@@ -851,7 +851,7 @@ pub(super) async fn reassert_resolv_conf(
     let current = tokio::fs::read_to_string(path).await.unwrap_or_default();
     let decision = reassert_decision(&current, merged_with);
     if decision == Reassert::Rewrite {
-        tracing::warn!("/etc/resolv.conf was overwritten; re-asserting rayfish DNS");
+        tracing::warn!("/etc/resolv.conf was overwritten; re-asserting irohif DNS");
         write_resolv_file(
             path,
             render_direct_resolv_conf(&search.load(), fallbacks).as_bytes(),
@@ -1028,7 +1028,7 @@ pub enum Recapture {
 /// The merge is what makes the *content* of that race harmless (either file
 /// resolves both meshes); this is what stops the race itself. One write a
 /// minute converges just as surely, and the cost of being slow here is that
-/// `.ray` resolves through the stub a minute late.
+/// `.iroh` resolves through the stub a minute late.
 #[cfg(target_os = "linux")]
 pub(super) const MERGE_COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -1079,7 +1079,7 @@ pub(super) async fn pass(
 #[cfg(target_os = "linux")]
 pub(super) const NM_CONF_DIR: &str = "/etc/NetworkManager/conf.d";
 #[cfg(target_os = "linux")]
-pub(super) const NM_DROPIN: &str = "/etc/NetworkManager/conf.d/rayfish-dns.conf";
+pub(super) const NM_DROPIN: &str = "/etc/NetworkManager/conf.d/irohif-dns.conf";
 
 /// The `dns=none` drop-in that tells NetworkManager to stop managing resolv.conf.
 #[cfg(any(target_os = "linux", test))]
@@ -1183,8 +1183,8 @@ pub(super) fn backup_path(original: &Path) -> PathBuf {
 ///
 /// Never captures a file that is already ours, and it can be: the other VPN
 /// backed the file up *while we owned it*, so when that VPN leaves it restores
-/// our old rayfish file and the next detection finds that as "the host's".
-/// Storing it as the baseline would mean a later `ray down` restores a
+/// our old irohif file and the next detection finds that as "the host's".
+/// Storing it as the baseline would mean a later `iroh down` restores a
 /// resolv.conf whose first nameserver is the magic IP with no daemon behind it,
 /// and every lookup on the host eats a resolver timeout before falling through
 /// to the second line. With no backup, `restore_file` takes its marker-based
@@ -1287,7 +1287,7 @@ pub(super) fn strip_our_resolv_entries(contents: &str) -> String {
     let mut kept: Vec<String> = Vec::new();
     for line in contents.lines() {
         let t = line.trim();
-        if t == HEADER_COMMENT.trim() || t.starts_with("# Added by rayfish") {
+        if t == HEADER_COMMENT.trim() || t.starts_with("# Added by irohif") {
             continue;
         }
         let fields: Vec<&str> = t.split_whitespace().collect();
@@ -1317,7 +1317,7 @@ pub(super) fn strip_our_resolv_entries(contents: &str) -> String {
 }
 
 /// Synchronous emergency restore of the direct-mode DNS artifacts, safe to call
-/// from the panic hook just before `abort()`, and from `ray daemon --cleanup`
+/// from the panic hook just before `abort()`, and from `iroh daemon --cleanup`
 /// after the daemon has exited. Undoes exactly what [`DirectResolvConf`]
 /// installs: puts the backed-up `/etc/resolv.conf` back (so it stops pointing at
 /// our now-dead resolver) and removes the `dns=none` NetworkManager drop-in,
@@ -1365,7 +1365,7 @@ pub fn emergency_restore_resolv_conf() {
 }
 
 /// Withdraw our resolvconf stanza after a daemon that died without its own
-/// revert, for the panic hook and `ray daemon --cleanup`. Without it the
+/// revert, for the panic hook and `iroh daemon --cleanup`. Without it the
 /// merged `/etc/resolv.conf` keeps naming a resolver that no longer answers.
 /// Skipped when there is no real resolvconf (systemd's `resolvectl` shim
 /// forgets the link with the interface). Deleting a record that was never
@@ -1454,7 +1454,7 @@ pub(super) struct DirectResolvConf {
     /// instead of accumulating ours on top of the previous render.
     captured_search: Vec<SearchDomain>,
     /// What actually goes in the file: [`Self::captured_search`] plus the
-    /// rayfish domains, swapped whole on every join/leave and shared with the
+    /// irohif domains, swapped whole on every join/leave and shared with the
     /// re-assert task so a trample-repair writes the current list.
     search: SearchDomains,
     /// The operator named a *usable* `dns_upstreams` in the config. Their explicit
@@ -1475,7 +1475,7 @@ pub(super) struct DirectResolvConf {
     /// Another mesh VPN's resolver, if the file we captured names one. Means
     /// this apply is a merge: it is already in [`Self::captured_upstreams`], so
     /// it is what we render behind ours and what the forwarder sends everything
-    /// outside `.ray` to. See [`foreign_mesh_resolver`].
+    /// outside `.iroh` to. See [`foreign_mesh_resolver`].
     foreign_resolver: Option<Ipv4Addr>,
 }
 
@@ -1526,7 +1526,7 @@ pub(super) fn other_overlay_resolver(contents: &str) -> Option<Ipv4Addr> {
 /// glibc queries resolvers in the order they are listed and stops at the first
 /// one that answers, and an authoritative NXDOMAIN is an answer. On a file that
 /// something else merged (resolvconf), first place is therefore the only place
-/// from which `.ray` queries ever reach us.
+/// from which `.iroh` queries ever reach us.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn first_nameserver(contents: &str) -> Option<IpAddr> {
     contents.lines().find_map(|l| {
@@ -1620,17 +1620,17 @@ pub(super) const MAX_SEARCH_DOMAINS: usize = 6;
 /// away, and the cost of losing the race is one extra NXDOMAIN.
 ///
 /// The cap inverts that priority for exactly one entry. `search_domains_for`
-/// puts the catch-all `ray` last, so a host with its own domains and several
+/// puts the catch-all `iroh` last, so a host with its own domains and several
 /// networks would overflow the list and lose precisely the entry that makes any
-/// bare mesh name resolve. `ray` is kept at the cost of the last thing that
+/// bare mesh name resolve. `iroh` is kept at the cost of the last thing that
 /// fits, and what got dropped is logged rather than silently cut.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn merge_search_domains(
     captured: &[SearchDomain],
-    rayfish: &[SearchDomain],
+    irohif: &[SearchDomain],
 ) -> Vec<SearchDomain> {
-    let mut out: Vec<SearchDomain> = Vec::with_capacity(captured.len() + rayfish.len());
-    for d in captured.iter().chain(rayfish) {
+    let mut out: Vec<SearchDomain> = Vec::with_capacity(captured.len() + irohif.len());
+    for d in captured.iter().chain(irohif) {
         if !out.contains(d) {
             out.push(d.clone());
         }
@@ -1640,7 +1640,7 @@ pub(super) fn merge_search_domains(
     }
     let root = SearchDomain::root();
     let mut dropped = out.split_off(MAX_SEARCH_DOMAINS);
-    if rayfish.contains(&root) && !out.contains(&root) {
+    if irohif.contains(&root) && !out.contains(&root) {
         dropped.retain(|d| *d != root);
         dropped.push(out.pop().expect("cap is non-zero"));
         out.push(root);
@@ -1694,7 +1694,7 @@ pub(super) enum NmQuietOutcome {
     Degraded(Vec<IpAddr>),
     /// Nothing we captured answers any more and the operator named nothing.
     /// Taking the file over now would own DNS for the host with no way to
-    /// resolve anything outside `.ray`.
+    /// resolve anything outside `.iroh`.
     Abort,
 }
 
@@ -1737,7 +1737,7 @@ impl DnsConfigurator for DirectResolvConf {
     async fn apply(&self) -> Result<()> {
         // Refuse the takeover rather than install a black hole. Taking over
         // resolv.conf routes every name on the box through us, so with no
-        // upstream that answers we would break all non-`.ray` resolution, and
+        // upstream that answers we would break all non-`.iroh` resolution, and
         // the re-assert watcher would undo any manual repair. A host with
         // working DNS and no Magic DNS is the better failure. Bail before
         // touching anything so there is nothing to undo.
@@ -1752,15 +1752,15 @@ impl DnsConfigurator for DirectResolvConf {
         anyhow::ensure!(
             !NM_TAKEOVER_UNSAFE.load(AtomicOrdering::Relaxed),
             "taking over /etc/resolv.conf on this host would stop the resolver it names \
-             (NetworkManager runs it, and rayfish has to tell NetworkManager to stop \
+             (NetworkManager runs it, and irohif has to tell NetworkManager to stop \
              managing DNS); set `dns_upstreams` in the config to name a server directly, \
-             or switch NetworkManager off its built-in resolver, then restart rayfish"
+             or switch NetworkManager off its built-in resolver, then restart irohif"
         );
         // Another overlay already owns this file. We take it, but additively:
         // their resolver was captured above and is rendered as the nameserver
         // after ours, their search domains are merged with ours, and everything
         // we cannot answer is forwarded to them. First place is not a
-        // preference, it is the only place a `.ray` query reaches us from
+        // preference, it is the only place a `.iroh` query reaches us from
         // (glibc stops at the first server that answers, and their NXDOMAIN
         // answers); behind us they keep resolving exactly what they did before.
         if let Some(ip) = self.foreign_resolver {
@@ -1838,7 +1838,7 @@ impl DnsConfigurator for DirectResolvConf {
                 // here left NM quieted with the `dns=none` drop-in still
                 // installed and no resolver of ours in the file, so the host had
                 // neither, and skipped the counter so the latch could never trip.
-                // Nothing else removes that drop-in until a `ray down`.
+                // Nothing else removes that drop-in until a `iroh down`.
                 let restored = restore_file(path).await;
                 nm_quiet_remove().await;
                 if let Err(e) = &restored {
@@ -1960,10 +1960,10 @@ mod tests {
     #[test]
     fn resolvconf_variant_and_record_follow_the_version_banner() {
         let openresolv = ResolvconfVariant::from_version_output(b"openresolv 3.13.2\n", b"");
-        assert_eq!(openresolv.record(), "tun-rayfish");
+        assert_eq!(openresolv.record(), "tun-irohif");
         let debian = ResolvconfVariant::from_version_output(b"Debian resolvconf 1.91\n", b"");
-        assert_eq!(debian.record(), "tun-rayfish.inet");
+        assert_eq!(debian.record(), "tun-irohif.inet");
         let failed = ResolvconfVariant::from_version_output(b"", b"unknown option\n");
-        assert_eq!(failed.record(), "tun-rayfish.inet");
+        assert_eq!(failed.record(), "tun-irohif.inet");
     }
 }

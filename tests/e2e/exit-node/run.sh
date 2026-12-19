@@ -8,12 +8,12 @@
 #
 # Proves the parts of the exit-node feature no unit test can reach: the kernel
 # forwarding/NAT and the client's full-tunnel policy routing, on real Linux hosts:
-#   - `ray exit-node allow` turns srv-a into a gateway: forwarding sysctls go on,
+#   - `irohif exit-node allow` turns srv-a into a gateway: forwarding sysctls go on,
 #     the IPv4 lease pool is routed into the TUN, and the nftables masquerade
 #     table appears;
 #   - the offer rides the signed roster, so srv-b/srv-c discover it (`exit-node
-#     status` lists it, `ray status` flags the peer);
-#   - `ray exit-node use` re-routes egress for both families: srv-b's public IPv4
+#     status` lists it, `irohif status` flags the peer);
+#   - `irohif exit-node use` re-routes egress for both families: srv-b's public IPv4
 #     (and IPv6, where both ends have it) as seen by an external echo service
 #     becomes srv-a's;
 #   - THE LOOP PREVENTION HOLDS: with both defaults pointed into the TUN, iroh's
@@ -31,7 +31,7 @@
 #   - a NON-allowed peer (srv-c) selecting the same exit gets dropped: no egress
 #     via the gateway AND no leak out its own uplink, for either family;
 #   - teardown restores everything: `exit-node none` reverts egress and removes the
-#     rules, the client address and the guard; `ray down` on the gateway removes
+#     rules, the client address and the guard; `irohif down` on the gateway removes
 #     the nft table, the pool route and the sysctls.
 #
 # Every step that turns a full tunnel on arms a self-revert failsafe on the host
@@ -39,7 +39,7 @@
 # that has cut off its own SSH, and a test must never be able to strand a machine.
 #
 # Reads tests/e2e/exit-node/.servers (written by provision.sh). Does NOT modify
-# infra. Re-runnable (resets rayfish state each run unless KEEP_STATE=1).
+# infra. Re-runnable (resets irohif state each run unless KEEP_STATE=1).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -62,7 +62,7 @@ CLIENT_ADDR=10.64.0.2       # exit_node::ipv4::LOCAL_CLIENT_ADDR (on the TUN)
 WIRE_ADDR=192.0.0.2         # exit_node::ipv4::WIRE_CLIENT_ADDR (on the mesh only)
 POOL=10.65.0.0/16           # exit_node::ipv4::SERVER_PREFIX
 FLOW_PORT=9099              # the pre-existing outbound flow in step 4
-DEFAULT_TUN=rayfish0        # config::DEFAULT_INTERFACE
+DEFAULT_TUN=iroh0        # config::DEFAULT_INTERFACE
 
 # pub4 <host> [curl args...] : the host's public IPv4 as an external service sees
 # it (i.e. which uplink its traffic actually left by). Empty on failure/timeout.
@@ -91,16 +91,16 @@ pub6_once(){
   on "$h" "curl -6 -s --connect-timeout 5 --max-time 8 $* https://api6.ipify.org" 2>/dev/null | tr -d '[:space:]'
 }
 
-# exit_json <host> : `ray exit-node status --json` from a host.
-exit_json(){ on "$1" "ray exit-node status --json" 2>/dev/null; }
+# exit_json <host> : `irohif exit-node status --json` from a host.
+exit_json(){ on "$1" "irohif exit-node status --json" 2>/dev/null; }
 
-# tun_name <host> : the host's rayfish TUN interface, as the daemon names it
-# (the `interface` setting, `rayfish0` unless it was changed). The name is fixed
-# per host, so read it instead of matching a `rayfish` prefix. Falls back to the
+# tun_name <host> : the host's irohif TUN interface, as the daemon names it
+# (the `interface` setting, `iroh0` unless it was changed). The name is fixed
+# per host, so read it instead of matching a `iroh` prefix. Falls back to the
 # default when no daemon answers, as in `clean_kernel` after a state reset.
 tun_name(){
   local name
-  name="$(on "$1" 'ray config get interface' 2>/dev/null | awk '$1=="interface"{print $3; exit}')"
+  name="$(on "$1" 'irohif config get interface' 2>/dev/null | awk '$1=="interface"{print $3; exit}')"
   echo "${name:-$DEFAULT_TUN}"
 }
 
@@ -121,7 +121,7 @@ put_file(){ on "$1" "echo $(printf '%s' "$3" | base64 | tr -d '\n') | base64 -d 
 # the tunnel on its own after <seconds> and the instance comes back. Cancelled by
 # disarm_failsafe once egress is restored, so a passing run costs nothing.
 arm_failsafe(){
-  on "$1" "rm -f /tmp/exit-disarm; setsid nohup bash -c 'sleep $2; [ -f /tmp/exit-disarm ] || { ray exit-node none $NET; ray down; ray up; }' >/dev/null 2>&1 < /dev/null &" >/dev/null 2>&1
+  on "$1" "rm -f /tmp/exit-disarm; setsid nohup bash -c 'sleep $2; [ -f /tmp/exit-disarm ] || { irohif exit-node none $NET; irohif down; irohif up; }' >/dev/null 2>&1 < /dev/null &" >/dev/null 2>&1
 }
 disarm_failsafe(){ on "$1" 'touch /tmp/exit-disarm' >/dev/null 2>&1; }
 
@@ -143,7 +143,7 @@ done"
 drop_fixtures(){ on "$1" "$FIXTURE_CLEANUP" >/dev/null 2>&1; }
 
 # clean_kernel <host...> : drop any exit-node kernel state a crashed earlier run
-# may have left behind. `reset_state` wipes /etc/rayfish (including the forwarding
+# may have left behind. `reset_state` wipes /etc/irohif (including the forwarding
 # snapshot), so without this a stale nft table / ip rule would survive into the
 # next run and make assertions lie. Idempotent; ignores "not found".
 #
@@ -157,7 +157,7 @@ clean_kernel(){
   local h
   for h in "$@"; do
     (
-      on "$h" "nft delete table inet rayfish_exit; nft delete table inet rayfish_exit_client
+      on "$h" "nft delete table inet irohif_exit; nft delete table inet irohif_exit_client
 for f in -4 -6; do
   for p in 98 99 100 101 102; do
     while ip \$f rule del pref \$p 2>/dev/null; do :; done
@@ -185,11 +185,11 @@ select_exit(){
   local h="$1" label="$2" out rc started
   arm_failsafe "$h" "$3"
   started=$SECONDS
-  out="$(on "$h" "ray exit-node use $NET srv-a" 2>&1)"; rc=$?
+  out="$(on "$h" "irohif exit-node use $NET srv-a" 2>&1)"; rc=$?
   USE_TOOK=$((SECONDS - started))
   printf '%s\n' "$out" | strip | sed "s/^/   ${label#srv-}| /"
   [[ $rc -eq 0 ]] && return 0
-  on "$h" "ray exit-node none $NET" >/dev/null 2>&1
+  on "$h" "irohif exit-node none $NET" >/dev/null 2>&1
   disarm_failsafe "$h"
   if [[ $rc -eq 255 ]]; then
     fail "lost ssh to $label running \`exit-node use\` (rc=255): cannot tell what happened"
@@ -218,19 +218,19 @@ done
 reset_state "$A" "$B" "$C"
 clean_kernel "$A" "$B" "$C"
 deploy_all "$ROOT" "$A" "$B" "$C"
-for h in "$A" "$B" "$C"; do on "$h" 'ray up' >/dev/null 2>&1 || true; done
+for h in "$A" "$B" "$C"; do on "$h" 'irohif up' >/dev/null 2>&1 || true; done
 wait_daemons "$A" "$B" "$C"
 
 # ---------------------------------------------------------------------------
 step "1. srv-a creates the network; srv-b and srv-c join"
-on "$A" "ray create --name $NET --hostname srv-a" | strip | sed 's/^/   a| /'
+on "$A" "irohif create --name $NET --hostname srv-a" | strip | sed 's/^/   a| /'
 has_net "$A" "$NET" && pass "network '$NET' present on coordinator" || fail "create failed"
 
 for pair in "b:$B" "c:$C"; do
   n="${pair%%:*}"; h="${pair#*:}"
   INV="$(mint_invite "$A" "$NET" "srv-$n")"
   [[ -n "$INV" ]] || fail "invite mint failed for srv-$n"
-  on "$h" "ray join $INV --hostname srv-$n" 2>&1 | strip | sed "s/^/   $n| /"
+  on "$h" "irohif join $INV --hostname srv-$n" 2>&1 | strip | sed "s/^/   $n| /"
 done
 wait_roster "$A" srv-b srv-c
 
@@ -269,16 +269,16 @@ echo "   srv-b uplink = ${B_UPLINK:-<none>}"
 
 # ---------------------------------------------------------------------------
 step "2. srv-a becomes an exit node (allow srv-b only)"
-on "$A" "ray exit-node allow $NET srv-b" 2>&1 | strip | sed 's/^/   a| /'
+on "$A" "irohif exit-node allow $NET srv-b" 2>&1 | strip | sed 's/^/   a| /'
 [[ "$(exit_json "$A" | jq -r --arg n "$NET" '.networks[] | select(.network==$n) | .offering')" == "true" ]] \
   && pass "srv-a reports offering: yes" || fail "srv-a does not report an exit-node offer"
 
 # The gateway's kernel state must be live (it is already `up`, so the allow
-# reconciles it immediately rather than waiting for the next `ray up`).
+# reconciles it immediately rather than waiting for the next `irohif up`).
 A_TUN="$(tun_name "$A")"
 # Both forwarding sysctls in one read, IPv4 first.
 read -r A_FWD4 A_FWD6 <<<"$(on "$A" 'cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding' 2>/dev/null | tr '\n' ' ')"
-A_NFT="$(on "$A" 'nft list table inet rayfish_exit' 2>/dev/null)"
+A_NFT="$(on "$A" 'nft list table inet irohif_exit' 2>/dev/null)"
 [[ "$A_FWD6" == "1" ]] \
   && pass "srv-a: IPv6 forwarding enabled" || fail "srv-a: ipv6 forwarding not enabled"
 if grep -q masquerade <<<"$A_NFT"; then
@@ -307,12 +307,12 @@ for pair in "b:$B" "c:$C"; do
     fail "srv-$n never saw srv-a's exit-node offer in the roster"
   fi
 done
-# `ray status` carries an exit column: `offers` for a peer advertising an exit
+# `irohif status` carries an exit column: `offers` for a peer advertising an exit
 # node, `in use` for the one actually carrying our traffic. srv-b has not selected
 # srv-a yet, so it reads `offers` here (and `in use` after step 4).
-on "$B" "ray status" | strip | grep -q 'srv-a.*offers' \
-  && pass "ray status shows srv-a in the exit column as 'offers' on srv-b" \
-  || fail "ray status did not flag srv-a as an exit node on srv-b"
+on "$B" "irohif status" | strip | grep -q 'srv-a.*offers' \
+  && pass "irohif status shows srv-a in the exit column as 'offers' on srv-b" \
+  || fail "irohif status did not flag srv-a as an exit node on srv-b"
 
 # The IPv6 claim follows srv-a's uplink. A gateway without one still carries
 # IPv4, so the selection goes ahead either way; only the IPv6 assertion changes.
@@ -512,7 +512,7 @@ on "$B" "ip -4 addr show" 2>/dev/null | grep -q "inet $WIRE_ADDR/" \
 
 # The client guard: new flows leaving outside the tunnel are refused, and nothing
 # else. A drop-all policy would cut the LAN, Docker and other VPNs.
-B_CLIENT_NFT="$(on "$B" 'nft list table inet rayfish_exit_client' 2>/dev/null)"
+B_CLIENT_NFT="$(on "$B" 'nft list table inet irohif_exit_client' 2>/dev/null)"
 grep -q "ct mark" <<<"$B_CLIENT_NFT" \
   && pass "srv-b installed the conntrack-mark chains (inbound connections bypass the tunnel)" \
   || fail "srv-b has no conntrack-mark chains: inbound connections would be swallowed"
@@ -592,14 +592,14 @@ fi
 on "$B" "getent hosts example.com" >/dev/null 2>&1 \
   && pass "non-mesh DNS still resolves under the tunnel" \
   || fail "DNS broke under the tunnel"
-on "$B" "getent hosts srv-a.ray" >/dev/null 2>&1 \
-  && pass "'.ray' names still resolve under the tunnel" \
-  || fail "'.ray' resolution broke under the tunnel"
+on "$B" "getent hosts srv-a.iroh" >/dev/null 2>&1 \
+  && pass "'.iroh' names still resolve under the tunnel" \
+  || fail "'.iroh' resolution broke under the tunnel"
 # The exit column now names srv-a as the peer carrying our traffic, not just one
 # offering to (it read `offers` in step 3, before we selected it).
-on "$B" "ray status" | strip | grep -q 'srv-a.*in use' \
-  && pass "ray status marks srv-a 'in use' in the exit column" \
-  || fail "ray status does not mark srv-a as the exit node in use"
+on "$B" "irohif status" | strip | grep -q 'srv-a.*in use' \
+  && pass "irohif status marks srv-a 'in use' in the exit column" \
+  || fail "irohif status does not mark srv-a as the exit node in use"
 
 # Route loss fails closed: with the tunnel default gone, the unreachable fallback
 # answers, and nothing falls through to `main`'s default. The daemon's kernel
@@ -616,8 +616,8 @@ retry_until 30 "[[ \"\$(pub4 '$B')\" == '$A_PUB' ]]" \
   || fail "IPv4 did not recover after restoring the tunnel default"
 
 # ---------------------------------------------------------------------------
-step "5. egress reverts after 'ray exit-node none'"
-on "$B" "ray exit-node none $NET" 2>&1 | strip | sed 's/^/   b| /'
+step "5. egress reverts after 'irohif exit-node none'"
+on "$B" "irohif exit-node none $NET" 2>&1 | strip | sed 's/^/   b| /'
 disarm_failsafe "$B"
 if retry_until 60 "[[ \"\$(pub4 '$B')\" == '$B_PUB' ]]"; then
   pass "srv-b egresses via its own IPv4 uplink again ($B_PUB)"
@@ -639,7 +639,7 @@ done
 on "$B" "ip -4 addr show" | grep -q "inet $CLIENT_ADDR/" \
   && fail "srv-b kept $CLIENT_ADDR after 'exit-node none'" \
   || pass "srv-b's IPv4 client address was removed"
-on "$B" 'nft list table inet rayfish_exit_client' >/dev/null 2>&1 \
+on "$B" 'nft list table inet irohif_exit_client' >/dev/null 2>&1 \
   && fail "srv-b's client table (conntrack marks and guard) survived 'exit-node none'" \
   || pass "srv-b's client table was removed"
 [[ "$(ctr_pub4)" == "$B_PUB" ]] \
@@ -657,7 +657,7 @@ step "6. deny path: srv-c is NOT allowed: its traffic is dropped, not leaked"
 # property: srv-c must not reach the internet via srv-a AND must not silently fall
 # back to its own uplink (that would be a leak the user never asked for). Both
 # families are captured now, so both are probed.
-# `ray exit-node use` exits non-zero on a refusal, and a refused selection
+# `irohif exit-node use` exits non-zero on a refusal, and a refused selection
 # installs no tunnel. Reading the probes without checking this would report
 # srv-c's untouched direct egress as a LEAK, for a test that never ran.
 if select_exit "$C" srv-c 180 "the deny path never ran"; then
@@ -667,7 +667,7 @@ if select_exit "$C" srv-c 180 "the deny path never ran"; then
   C_VIA_EXIT="$(pub4_once "$C")"
   C_VIA_EXIT_V6=""
   [[ -n "$C_PUB_V6" ]] && C_VIA_EXIT_V6="$(pub6_once "$C")"
-  on "$C" "ray exit-node none $NET" >/dev/null 2>&1
+  on "$C" "irohif exit-node none $NET" >/dev/null 2>&1
   disarm_failsafe "$C"
   if [[ -z "$C_VIA_EXIT" ]]; then
     pass "srv-c got no IPv4 internet through srv-a (dropped by the allow-list, no leak)"
@@ -688,24 +688,24 @@ if select_exit "$C" srv-c 180 "the deny path never ran"; then
 fi
 
 # ---------------------------------------------------------------------------
-step "7. gateway teardown: 'ray down' removes forwarding + NAT"
-on "$A" 'ray down' 2>&1 | strip | sed 's/^/   a| /'
-retry_until 15 "! on '$A' 'nft list table inet rayfish_exit' >/dev/null 2>&1" \
-  && pass "srv-a's nft masquerade table was removed on 'ray down'" \
-  || fail "srv-a's nft masquerade table survived 'ray down'"
+step "7. gateway teardown: 'irohif down' removes forwarding + NAT"
+on "$A" 'irohif down' 2>&1 | strip | sed 's/^/   a| /'
+retry_until 15 "! on '$A' 'nft list table inet irohif_exit' >/dev/null 2>&1" \
+  && pass "srv-a's nft masquerade table was removed on 'irohif down'" \
+  || fail "srv-a's nft masquerade table survived 'irohif down'"
 on "$A" "ip -4 route show $POOL" 2>/dev/null | grep -q . \
-  && fail "srv-a's IPv4 pool route survived 'ray down'" \
+  && fail "srv-a's IPv4 pool route survived 'irohif down'" \
   || pass "srv-a's IPv4 pool route was removed"
 # `clean_kernel` zeroed both, so 0 is what teardown has to put back.
 read -r A_FWD4 A_FWD6 <<<"$(on "$A" 'cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding' 2>/dev/null | tr '\n' ' ')"
 [[ "$A_FWD6" == "0" ]] \
   && pass "srv-a's IPv6 forwarding sysctl was restored" \
-  || fail "srv-a left IPv6 forwarding enabled after 'ray down' (host stays a router)"
+  || fail "srv-a left IPv6 forwarding enabled after 'irohif down' (host stays a router)"
 [[ "$A_FWD4" == "0" ]] \
   && pass "srv-a's IPv4 forwarding was restored to 0" \
-  || fail "srv-a left ip_forward at '$A_FWD4' after 'ray down' (wanted 0)"
+  || fail "srv-a left ip_forward at '$A_FWD4' after 'irohif down' (wanted 0)"
 # Restore for re-runs / a clean end state.
-on "$A" 'ray up' >/dev/null 2>&1 || true
+on "$A" 'irohif up' >/dev/null 2>&1 || true
 wait_daemons "$A"
 
 # ---------------------------------------------------------------------------
@@ -716,20 +716,20 @@ step "8. the overlay survives the down/up cycle"
 # answer.
 A_V6=$(on "$A" "ip -o -6 addr show dev ${A_TUN:-$DEFAULT_TUN} scope global | awk '{print \$4}'" | cut -d/ -f1)
 [[ -n "$A_V6" ]] \
-  && pass "srv-a kept its overlay IPv6 address across 'ray down' + 'ray up' ($A_V6)" \
+  && pass "srv-a kept its overlay IPv6 address across 'irohif down' + 'irohif up' ($A_V6)" \
   || fail "srv-a lost its overlay IPv6 address on the down/up cycle"
 if [[ -n "$A_V6" ]] && on "$B" "ping6 -c2 -W2 $A_V6" >/dev/null 2>&1; then
   pass "srv-b still reaches srv-a over IPv6 after the cycle"
 else
   fail "srv-b cannot reach srv-a over IPv6 after the cycle"
 fi
-# `ray status` must report the address the interface actually holds: the check
+# `irohif status` must report the address the interface actually holds: the check
 # above reads the link, this one reads what a user would be told to dial.
-A_STATUS_V6="$(on "$A" 'ray status --json' 2>/dev/null \
+A_STATUS_V6="$(on "$A" 'irohif status --json' 2>/dev/null \
   | jq -r --arg n "$NET" '.networks[] | select(.name==$n) | .my_ipv6')"
 [[ "$A_STATUS_V6" == "$A_V6" ]] \
-  && pass "srv-a's 'ray status' reports the address on its TUN" \
-  || fail "srv-a's 'ray status' address disagrees with its TUN ($A_V6)"
+  && pass "srv-a's 'irohif status' reports the address on its TUN" \
+  || fail "srv-a's 'irohif status' address disagrees with its TUN ($A_V6)"
 
 # ---------------------------------------------------------------------------
 summary

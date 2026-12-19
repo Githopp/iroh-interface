@@ -10,7 +10,7 @@
 //! reader (which forwards datagrams to the TUN via `tun_tx`).
 //!
 //! `ConnectionManager` owns the per-network handler registry (keyed by network
-//! public key) and the in-flight `ray ping` probe map. [`ProtocolRouter`] (the
+//! public key) and the in-flight `irohif ping` probe map. [`ProtocolRouter`] (the
 //! ALPN entry dispatcher) holds an `Arc<ConnectionManager>` and delegates the
 //! mesh ALPN to it; the other ALPNs go to `FileService`/`ConnectService`/blobs.
 
@@ -43,7 +43,7 @@ pub(crate) struct ConnectionManager {
     /// networks); the driver routes each control frame to the handler named by
     /// `ControlFrame.net`.
     handlers: DashMap<EndpointId, AcceptHandler>,
-    /// In-flight `ray ping` probes, keyed by nonce. The driver fires the oneshot
+    /// In-flight `irohif ping` probes, keyed by nonce. The driver fires the oneshot
     /// when the matching `Pong` arrives so the ping handler can measure RTT.
     pub(crate) pending_pongs: Arc<DashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     /// Set once after construction; see [`MeshDispatch`].

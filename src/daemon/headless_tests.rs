@@ -18,7 +18,7 @@ use super::*;
 async fn build_headless_returns_usable_state_without_ipc_socket() {
     // Serialize against any other test that touches env vars read by
     // `config::config_dir()`, so no concurrent test observes a bled-through
-    // `RAYFISH_CONFIG_DIR`.
+    // `IROHIF_CONFIG_DIR`.
     let env = config::TestConfigDir::new();
     let _tmp = &env.dir;
 
@@ -90,7 +90,7 @@ async fn file_auto_accept_persists_exact_peers_without_a_network() {
 }
 
 /// The app bridges block, unblock and set the inbound policy through
-/// `config_set`, the same arm `ray block` and `ray config set` use.
+/// `config_set`, the same arm `irohif block` and `irohif config set` use.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn embedder_config_set_blocks_unblocks_and_sets_inbound() {
@@ -346,7 +346,7 @@ async fn lan_peers_reach_status_and_the_scan_reply() {
         other => panic!("expected LanPeersList, got {other:?}"),
     }
 
-    // The same sighting is listed in `ray status`, with its addresses.
+    // The same sighting is listed in `irohif status`, with its addresses.
     let lan_peers = daemon.status().lan_peers;
     assert_eq!(lan_peers.len(), 1);
     assert_eq!(lan_peers[0].endpoint_id, peer);
@@ -417,7 +417,7 @@ fn v4_bridge_token(daemon: &Daemon) -> Option<CancellationToken> {
         .map(|bridge| bridge.token.clone())
 }
 
-/// `(enabled, running)` as `ray v4-bridge` reads them over IPC.
+/// `(enabled, running)` as `irohif v4-bridge` reads them over IPC.
 #[cfg(feature = "desktop")]
 async fn v4_bridge_view(daemon: &Arc<Daemon>) -> (bool, bool) {
     match daemon

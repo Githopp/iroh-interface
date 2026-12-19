@@ -1,7 +1,7 @@
 //! Tier 1 data-path tests: inject IP packets into the production TUN read loop
 //! and observe real local QUIC datagrams or writes to an in-memory TUN. Minimal
 //! endpoints have no relay or discovery service; no OS TUN or root is needed.
-//! Run with `cargo -q test -p rayfish --lib forward::mock_tun_tests`.
+//! Run with `cargo -q test -p irohif --lib forward::mock_tun_tests`.
 
 use super::*;
 use crate::config::QuicEngine;
@@ -415,7 +415,7 @@ async fn resolver_echo_and_dns_are_answered_locally_without_a_peer() {
 
         let mut query = Packet::new_query(123);
         query.questions.push(Question::new(
-            Name::new("missing.test-network.ray").unwrap(),
+            Name::new("missing.test-network.iroh").unwrap(),
             QTYPE::TYPE(TYPE::AAAA),
             CLASS::IN.into(),
             false,

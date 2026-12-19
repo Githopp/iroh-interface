@@ -1,7 +1,7 @@
 # A two-node VM test of the mesh as a Nix binary cache.
 #
 # alpha serves its `/nix/store` to the mesh with harmonia, signing what it
-# serves with a throwaway key. beta runs `ray-cache` — the loopback substituter
+# serves with a throwaway key. beta runs `irohif-cache` — the loopback substituter
 # Nix on beta is pointed at — and substitutes a path it does not have from
 # alpha's cache, over the mesh, through the router. Then alpha's daemon is
 # stopped: the peer is gone, so the path is a 404 and the substituter stays up.
@@ -19,7 +19,7 @@
   pkgs,
   lib,
   meshLib,
-  rayfishModule,
+  irohifModule,
 }:
 let
   # A node's public key line without the newline the file ends with.
@@ -50,11 +50,11 @@ let
   meshNode =
     { key, peers }:
     {
-      imports = [ rayfishModule ];
+      imports = [ irohifModule ];
 
-      services.rayfish = {
+      services.irohif = {
         enable = true;
-        identityFile = "/etc/rayfish-test/key";
+        identityFile = "/etc/irohif-test/key";
         mesh = {
           name = "home";
           peers = lib.genAttrs peers (peer: {
@@ -88,14 +88,14 @@ let
       ];
 
       # The node identity, readable by root and nothing else.
-      environment.etc."rayfish-test/key" = {
+      environment.etc."irohif-test/key" = {
         source = key;
         mode = "0400";
       };
     };
 in
 pkgs.testers.runNixOSTest {
-  name = "rayfish-cache";
+  name = "irohif-cache";
 
   nodes = {
     alpha = lib.mkMerge [
@@ -111,7 +111,7 @@ pkgs.testers.runNixOSTest {
         # Both halves on this node: the router (so alpha can substitute from
         # beta just as beta does from alpha), and the harmonia instance that
         # serves alpha's store to the mesh.
-        services.ray-cache = {
+        services.irohif-cache = {
           enable = true;
           serve = {
             enable = true;
@@ -138,7 +138,7 @@ pkgs.testers.runNixOSTest {
       })
 
       {
-        services.ray-cache = {
+        services.irohif-cache = {
           enable = true;
 
           # Accept what alpha's cache signs. Without this the NAR would be
@@ -170,14 +170,14 @@ pkgs.testers.runNixOSTest {
     start_all()
 
     for machine in (alpha, beta):
-        machine.wait_for_unit("rayfish.service", timeout=timeout)
+        machine.wait_for_unit("irohif.service", timeout=timeout)
         # The daemon creates the TUN interface at startup: this checks the data
         # plane the cache rides on, not just that the unit is active.
-        machine.wait_until_succeeds("ip link show rayfish0", timeout=timeout)
+        machine.wait_until_succeeds("ip link show iroh0", timeout=timeout)
 
     # alpha's cache is socket-activated; beta's router is always up, by design.
     alpha.wait_for_unit("harmonia.socket", timeout=timeout)
-    beta.wait_for_unit("ray-cache.service", timeout=timeout)
+    beta.wait_for_unit("irohif-cache.service", timeout=timeout)
 
     # The router's peer list is the daemon's idea of who is connected, so the
     # mesh has to be up before anything can be asked of it.
@@ -209,7 +209,7 @@ pkgs.testers.runNixOSTest {
     # answering — it is the one cache Nix is pointed at, so a peer leaving must
     # not become a 5xx or a dropped connection — and the path that peer served
     # has to turn into a miss.
-    alpha.systemctl("stop rayfish.service")
+    alpha.systemctl("stop irohif.service")
 
     beta.wait_until_succeeds(
         "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5005/${onlyOnAlphaHash}.narinfo | grep -qx 404",

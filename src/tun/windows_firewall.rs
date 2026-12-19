@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 
 use crate::windows_process::WindowsProcessRunner;
 
-const ECHO_RULE_NAME: &str = "Rayfish-Mesh-ICMPv6-Echo";
+const ECHO_RULE_NAME: &str = "irohif-Mesh-ICMPv6-Echo";
 
 fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -31,11 +31,11 @@ fn echo_rule_script(name: &str, interface: &str, address: Ipv6Addr) -> Result<St
         "$ErrorActionPreference='Stop'; \
          $name={name}; \
          $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object {{ $_.Name -eq $name }}); \
-         if ($rules.Count -gt 1) {{ throw 'Multiple firewall rules own the Rayfish ICMPv6 rule name.' }}; \
-         if ($rules.Count -eq 1 -and $rules[0].Group -ne 'Rayfish') {{ throw 'An unrelated firewall rule owns the Rayfish ICMPv6 rule name.' }}; \
+         if ($rules.Count -gt 1) {{ throw 'Multiple firewall rules own the irohif ICMPv6 rule name.' }}; \
+         if ($rules.Count -eq 1 -and $rules[0].Group -ne 'irohif') {{ throw 'An unrelated firewall rule owns the irohif ICMPv6 rule name.' }}; \
          $parameters=@{{Direction='Inbound';Action='Allow';Enabled='True';Profile='Any';Protocol='ICMPv6';IcmpType='128';InterfaceAlias={interface};LocalAddress={address};RemoteAddress='200::/7';EdgeTraversalPolicy='Block'}}; \
          if ($rules.Count -eq 1) {{ $rules[0] | Set-NetFirewallRule @parameters | Out-Null }} \
-         else {{ New-NetFirewallRule -Name $name -DisplayName 'Rayfish mesh ICMPv6 echo' -Group 'Rayfish' -PolicyStore PersistentStore @parameters | Out-Null }}"
+         else {{ New-NetFirewallRule -Name $name -DisplayName 'irohif mesh ICMPv6 echo' -Group 'irohif' -PolicyStore PersistentStore @parameters | Out-Null }}"
     ))
 }
 

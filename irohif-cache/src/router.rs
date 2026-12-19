@@ -57,7 +57,7 @@ pub struct Upstream {
 ///
 /// Consulted per request, so a peer that drops off the mesh stops being asked
 /// without a restart. A source may cache its own answer briefly when fetching it
-/// is expensive: [`crate::daemon::DaemonPeers`] asks the rayfish daemon, and
+/// is expensive: [`crate::daemon::DaemonPeers`] asks the irohif daemon, and
 /// keeps the answer for a couple of seconds. [`StaticPeers`] is the fixed list.
 pub trait PeerSource: Send + Sync + 'static {
     fn live_peers(&self) -> impl Future<Output = Vec<Upstream>> + Send;

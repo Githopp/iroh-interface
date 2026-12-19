@@ -226,11 +226,11 @@ enum MacTunWriter {
 /// No IPv4 is assigned at all. `100.64.0.0/10` belongs to whatever other VPN
 /// shares the host, and the overlay carries no IPv4 to put there.
 ///
-/// Linux names the device `name` (the `interface` setting, `rayfish0` by
-/// default) rather than asking the kernel for the lowest free `rayfish%d`
+/// Linux names the device `name` (the `interface` setting, `iroh0` by
+/// default) rather than asking the kernel for the lowest free `iroh%d`
 /// index: a name that changes from run to run cannot be written into an
 /// nftables rule. The cost is that a second daemon on the host fails with
-/// `EBUSY` instead of quietly taking `rayfish1`. macOS numbers its own `utunN`
+/// `EBUSY` instead of quietly taking `iroh1`. macOS numbers its own `utunN`
 /// and will not take another name, so `name` is Linux-only.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn create(v6: Ipv6Addr) -> Result<(TunReader, TunWriter, String)> {
@@ -267,7 +267,7 @@ pub(crate) async fn create_with_offload(
     let builder = builder
         .mtu_v6(MIN_TUN_MTU)
         .name(WINDOWS_TUN_NAME)
-        .description("Rayfish")
+        .description("irohif")
         .wintun_file(wintun_library_path().to_string_lossy().into_owned());
     #[cfg(target_os = "linux")]
     let device = builder
@@ -347,7 +347,7 @@ fn framed_reader(dev: Arc<AsyncDevice>) -> DeviceFramedRead<BytesCodec, Arc<Asyn
 }
 
 /// Opens the utun interface owned by `NEPacketTunnelProvider` without routing
-/// packets through Swift. The provider keeps its descriptor; Rayfish owns a
+/// packets through Swift. The provider keeps its descriptor; irohif owns a
 /// duplicate that is closed when the attached data plane stops.
 ///
 /// Only macOS takes the batched `sendmsg_x`/`recvmsg_x` path: those are private
@@ -468,12 +468,12 @@ fn packet_tunnel_fd() -> Result<OwnedFd> {
 /// Explains a failed Linux TUN creation. Opening `/dev/net/tun` and claiming an
 /// interface are the steps that fail in a container or under a service unit
 /// without the capability, and the bare errno says neither. `EBUSY` means the
-/// configured name is taken: with a fixed name that is another rayfish daemon
+/// configured name is taken: with a fixed name that is another irohif daemon
 /// rather than the kernel handing out the next index.
 #[cfg(target_os = "linux")]
 fn linux_create_error(error: IoError, name: &str) -> anyhow::Error {
     let in_use = format!(
-        "interface {name} is already in use (another rayfish daemon, or set a different \
+        "interface {name} is already in use (another irohif daemon, or set a different \
          `interface`)"
     );
     let hint = match error.raw_os_error() {
@@ -520,7 +520,7 @@ fn netlink_errno(error: &anyhow::Error) -> Option<i32> {
 /// `/proc/sys/net/ipv6/conf/<tun>/`. All but `disable_ipv6` are best-effort.
 ///
 /// - `keep_addr_on_down = 1`: Linux otherwise flushes the global address when
-///   anything takes the link down, and nothing outside `ray up` puts it back.
+///   anything takes the link down, and nothing outside `irohif up` puts it back.
 /// - `addr_gen_mode = 1`: no link-local address. The mesh never uses one, and
 ///   without it the kernel sends no router solicitations into the tunnel.
 /// - `router_solicitations = 0`: the same, for kernels that ignore the above.
@@ -577,7 +577,7 @@ async fn configure_linux_tun(tun_name: &str, v6: Ipv6Addr) -> Result<()> {
 /// Wintun adapter name. Fixed rather than generated, so a restart reattaches to
 /// the adapter this daemon created instead of leaving a second one behind.
 #[cfg(target_os = "windows")]
-const WINDOWS_TUN_NAME: &str = "rayfish";
+const WINDOWS_TUN_NAME: &str = "irohif";
 
 #[cfg(target_os = "windows")]
 fn wintun_library_path() -> PathBuf {
@@ -945,7 +945,7 @@ pub async fn unroute_default_via_tun(tun_name: &str) {
 }
 
 /// Install host routes for our *own* dual-stack addresses via the loopback
-/// interface so traffic to ourselves (e.g. `ping laptop.field.ray` resolving to
+/// interface so traffic to ourselves (e.g. `ping laptop.field.iroh` resolving to
 /// our own IP) is short-circuited locally instead of being sent out the TUN,
 /// where the forwarding loop would drop it as "no peer for dst".
 ///
@@ -1344,12 +1344,9 @@ mod tests {
         // The fixed name turns a taken name into EBUSY instead of letting the
         // kernel hand out the next index, so the hint has to say which name and
         // that the setting is where another one comes from.
-        let busy = super::linux_create_error(IoError::from_raw_os_error(libc::EBUSY), "rayfish0");
+        let busy = super::linux_create_error(IoError::from_raw_os_error(libc::EBUSY), "iroh0");
         let busy = format!("{busy:#}");
-        assert!(
-            busy.contains("interface rayfish0 is already in use"),
-            "{busy}"
-        );
+        assert!(busy.contains("interface iroh0 is already in use"), "{busy}");
         assert!(busy.contains("`interface`"), "{busy}");
         // Any other errno keeps the plain context.
         let other = super::linux_create_error(IoError::from_raw_os_error(libc::EIO), "x0");
@@ -1417,21 +1414,21 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_link_args_enable_the_adapter_but_preserve_its_session_on_standby() {
-        let up = super::windows_link_args("Rayfish Tunnel", true).unwrap();
+        let up = super::windows_link_args("irohif Tunnel", true).unwrap();
         assert_eq!(
             up,
             [
                 "interface",
                 "set",
                 "interface",
-                "name=Rayfish Tunnel",
+                "name=irohif Tunnel",
                 "admin=enabled",
             ]
         );
 
         let quoted = super::windows_link_args("O'Brien", true).unwrap();
         assert_eq!(quoted[3], "name=O'Brien");
-        assert!(super::windows_link_args("Rayfish Tunnel", false).is_none());
+        assert!(super::windows_link_args("irohif Tunnel", false).is_none());
     }
 
     #[cfg(target_os = "windows")]
@@ -1449,7 +1446,7 @@ mod tests {
     fn windows_peer_routes_are_the_overlay_range_only() {
         assert_eq!(super::WINDOWS_PEER_PREFIX.to_string(), "200::");
         assert_eq!(super::WINDOWS_PEER_PREFIX_LEN, 7);
-        assert_eq!(super::WINDOWS_TUN_NAME, "rayfish");
+        assert_eq!(super::WINDOWS_TUN_NAME, "irohif");
     }
 
     /// `tun-rs` loads Wintun by path, so the wrong name here is a runtime

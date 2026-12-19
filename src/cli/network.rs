@@ -47,10 +47,10 @@ pub(crate) async fn ipc_create(
                 style::faint("·"),
                 style::rose(&short),
             );
-            let join = format!("ray join {network_key}");
+            let join = format!("irohif join {network_key}");
             print_next(&[
                 (&join, "share this to invite peers"),
-                ("ray up", "activate the VPN"),
+                ("irohif up", "activate the VPN"),
             ]);
             println!();
         }
@@ -85,7 +85,7 @@ pub(crate) async fn ipc_join(
     group: Option<String>,
 ) -> Result<()> {
     let transport = tor.then_some(config::TransportMode::Tor);
-    // `ray join <arg>` accepts either a bare room id (the network public key) or
+    // `irohif join <arg>` accepts either a bare room id (the network public key) or
     // a self-contained invite code. An invite decodes to the network key plus the
     // coordinator to dial and a one-time secret to present.
     let (network_key, invite, coordinator) = match invite::decode_invite_code(network_key) {
@@ -133,8 +133,8 @@ pub(crate) async fn ipc_join(
                 style::value(&dns),
             );
             print_next(&[
-                ("ray status", "see who's online"),
-                ("ray up", "activate the VPN"),
+                ("irohif status", "see who's online"),
+                ("irohif up", "activate the VPN"),
             ]);
             println!();
         }
@@ -151,7 +151,7 @@ pub(crate) async fn ipc_nuke(name: &str, force: bool) -> Result<()> {
     .await
 }
 
-/// `ray kick`: remove a member, asking first when the argument names someone
+/// `irohif kick`: remove a member, asking first when the argument names someone
 /// who holds more than one device.
 ///
 /// Membership follows the user identity, so naming a paired phone removes the
@@ -171,7 +171,7 @@ pub(crate) async fn ipc_kick(network: &str, peer: &str, yes: bool) -> Result<()>
             targets,
         } => {
             print_kick_targets(&net, &display, &targets);
-            // Nothing to read an answer from: a script piping into `ray kick`
+            // Nothing to read an answer from: a script piping into `irohif kick`
             // would hang on the prompt or, worse, take an EOF for a yes.
             if !std::io::stdin().is_terminal() {
                 fail_with(
@@ -270,7 +270,7 @@ pub(crate) async fn ipc_rename(network: &str, new_name: &str) -> Result<()> {
 }
 
 /// Render a TTL in seconds back to the largest whole `Nw`/`Nd`/`Nh` unit
-/// (falling back to seconds), for display in `ray ephemeral show` and status.
+/// (falling back to seconds), for display in `irohif ephemeral show` and status.
 pub(crate) fn format_ttl(secs: u64) -> String {
     if secs.is_multiple_of(604_800) {
         format!("{}w", secs / 604_800)
@@ -283,7 +283,7 @@ pub(crate) fn format_ttl(secs: u64) -> String {
     }
 }
 
-/// `ray ephemeral <net> <duration|off|show>`: set, clear, or print a network's
+/// `irohif ephemeral <net> <duration|off|show>`: set, clear, or print a network's
 /// ephemeral auto-kick TTL.
 pub(crate) async fn ipc_ephemeral(network: &str, arg: &str) -> Result<()> {
     // Parse before connecting so a bad duration fails without a daemon round trip.
@@ -331,7 +331,7 @@ pub(crate) async fn ipc_ephemeral(network: &str, arg: &str) -> Result<()> {
 
 /// Parse a human duration (`Nh`/`Nd`/`Nw`) into seconds, enforcing a 1-hour
 /// floor. Returns the TTL in seconds or a user-facing error string. Used by
-/// `ray ephemeral <net> <duration>` to set the per-network policy.
+/// `irohif ephemeral <net> <duration>` to set the per-network policy.
 pub(crate) fn parse_ephemeral_duration(s: &str) -> Result<u64, String> {
     let s = s.trim();
     let split = s

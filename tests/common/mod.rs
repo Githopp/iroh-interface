@@ -14,8 +14,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use iroh_interface::firewall::PacketInfo;
 use proptest::prelude::*;
-use rayfish::firewall::PacketInfo;
 
 use iroh::EndpointId;
 
@@ -286,7 +286,10 @@ pub fn packet_spec() -> impl Strategy<Value = PacketSpec> {
         )
         .prop_filter(
             "a chain link at byte 6 names a chain that is not there",
-            |spec| !(spec.v6 && rayfish::firewall::IPV6_EXTENSION_HEADERS.contains(&spec.protocol)),
+            |spec| {
+                !(spec.v6
+                    && iroh_interface::firewall::IPV6_EXTENSION_HEADERS.contains(&spec.protocol))
+            },
         )
 }
 
@@ -300,7 +303,7 @@ pub const IPV6_FRAGMENT: u8 = 44;
 /// half, generating the fragment's position within the chain rather than
 /// leaving it to chance here.
 pub fn ext_chain_strategy() -> impl Strategy<Value = Vec<u8>> {
-    let walkable: Vec<u8> = rayfish::firewall::IPV6_EXTENSION_HEADERS
+    let walkable: Vec<u8> = iroh_interface::firewall::IPV6_EXTENSION_HEADERS
         .iter()
         .copied()
         .filter(|h| *h != IPV6_FRAGMENT)

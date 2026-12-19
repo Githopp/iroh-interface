@@ -3,7 +3,7 @@
 //! The overlay is IPv6-only, so a peer reaches a service here as
 //! `[<mesh-v6>]:<port>`. A service listening on `0.0.0.0` has an IPv4-only
 //! socket and the kernel will never deliver an IPv6 packet to it, so the
-//! connection is refused on a port the operator has already opened in `ray
+//! connection is refused on a port the operator has already opened in `irohif
 //! firewall`, with nothing to say why. No packet filter can help: neither
 //! nftables nor pf translates between address families, so the crossing has to
 //! happen in this process.
@@ -16,7 +16,7 @@
 //! ICMP translation and fragmentation handling, and would end the overlay's
 //! IPv6-only invariant, all to buy one thing: a distinct source address per
 //! peer for the local service to see. Here the service sees the host's own
-//! address instead, and per-peer policy lives in `ray firewall` rather than in
+//! address instead, and per-peer policy lives in `irohif firewall` rather than in
 //! the app.
 //!
 //! Not loopback: plenty of services trust a loopback client more than any
@@ -63,7 +63,7 @@ use crate::listener::{AcceptBackoff, bind_listener};
 use crate::membership::is_cgnat_range;
 
 /// How often the host's listening sockets are re-enumerated where nothing
-/// reports a change. A service can start long after `ray up`, so this cannot be
+/// reports a change. A service can start long after `irohif up`, so this cannot be
 /// a one-shot at activation, and with no notification to wait on the interval
 /// is also the worst case for how late the bridge can be. On macOS a rescan
 /// spawns `netstat`, which is why it is seconds and not sub-second.
@@ -110,7 +110,7 @@ pub struct V4Bridge {
     state: Arc<V4BridgeState>,
 }
 
-/// What a running bridge is doing, for `ray v4-bridge`: the address bridged
+/// What a running bridge is doing, for `irohif v4-bridge`: the address bridged
 /// connections dial from, which is the source a bridged service sees, and the
 /// ports held on the mesh address. Written by the bridge's own scan loop, so it
 /// reads what the bridge uses rather than a second guess at it.
@@ -1110,7 +1110,7 @@ tcp6       0      0  {MESH}.4000            *.*                    LISTEN
             .expect("the echo task must finish");
     }
 
-    /// `ray v4-bridge` reads the ports a pass actually bound, not the ones it
+    /// `irohif v4-bridge` reads the ports a pass actually bound, not the ones it
     /// wanted: a port something else holds is not reachable through us.
     #[tokio::test]
     async fn the_state_lists_only_the_ports_bound_on_the_mesh_address() {

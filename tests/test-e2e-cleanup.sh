@@ -56,7 +56,7 @@ docker(){
 
 cleanup_retry(){ (
   local FLEET="$TEST_TMP/retry" SERVERS="$TEST_TMP/retry/servers"
-  local DOCKER_NET=rayfish-e2e NAMES=(a b) rc=0
+  local DOCKER_NET=irohif-e2e NAMES=(a b) rc=0
   mkdir -p "$FLEET"
   printf 'a 1 srv-a docker\nb 2 srv-b docker\n' > "$SERVERS"
   touch "$FLEET/a" "$FLEET/b" "$FLEET/b.fail" "$FLEET/network"
@@ -72,7 +72,7 @@ cleanup_retry(){ (
 
 cleanup_without_servers(){ (
   local FLEET="$TEST_TMP/fallback" SERVERS="$TEST_TMP/fallback/servers"
-  local DOCKER_NET=rayfish-e2e NAMES=(a b)
+  local DOCKER_NET=irohif-e2e NAMES=(a b)
   mkdir -p "$FLEET"
   touch "$FLEET/a" "$FLEET/b" "$FLEET/other" "$FLEET/network"
   do_teardown || return 1
@@ -81,7 +81,7 @@ cleanup_without_servers(){ (
 
 cleanup_api_failures(){ (
   local FLEET="$TEST_TMP/api" SERVERS="$TEST_TMP/api/servers"
-  local DOCKER_NET=rayfish-e2e NAMES=(a b) CONTAINER_QUERY_RC=1
+  local DOCKER_NET=irohif-e2e NAMES=(a b) CONTAINER_QUERY_RC=1
   mkdir -p "$FLEET"
   printf 'a 1 srv-a docker\n' > "$SERVERS"
   touch "$FLEET/a"

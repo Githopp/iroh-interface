@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate, render, or freeze Rayfish's pending changelog fragments."""
+"""Validate, render, or freeze irohif's pending changelog fragments."""
 
 import argparse
 from datetime import datetime, timezone

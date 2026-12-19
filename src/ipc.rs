@@ -1,13 +1,13 @@
-//! IPC protocol, re-exported from the shared `ray-proto` crate.
+//! IPC protocol, re-exported from the shared `irohif-proto` crate.
 //!
-//! The message enum, codec, and socket helpers live in `ray-proto` so GUI
+//! The message enum, codec, and socket helpers live in `irohif-proto` so GUI
 //! frontends can speak the exact same wire protocol. Kept as `crate::ipc::*` here
 //! so the daemon/CLI continue to use their original paths unchanged.
 
-pub use ray_proto::ipc::*;
+pub use irohif_proto::ipc::*;
 // The key types the config messages carry. Re-exported here so `ipc::NodeKey`
 // reads alongside `ipc::IpcMessage` at every call site that builds one.
-pub use ray_proto::settings::{FirewallKey, GlobalKey, NetworkKey, NodeKey};
+pub use irohif_proto::settings::{FirewallKey, GlobalKey, NetworkKey, NodeKey};
 
 /// Shorthand for the ubiquitous `IpcMessage::Error { message }` reply. Lets a
 /// handler write `return ipc_err(format!("..."))` (or `... ?` via the

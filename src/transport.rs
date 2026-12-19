@@ -47,20 +47,20 @@ mod encrypted_first;
 /// change to the file wire protocol. iroh negotiates the ALPN at the QUIC
 /// handshake, so a peer on a different version shares no common ALPN and the
 /// transfer simply can't connect: the version gate needs no in-band check.
-pub const FILES_ALPN: &[u8] = b"rayfish/files/3";
+pub const FILES_ALPN: &[u8] = b"irohif/files/3";
 
-/// Identity-level ALPN for the `ray connect` friend-request handshake. Unlike
+/// Identity-level ALPN for the `irohif connect` friend-request handshake. Unlike
 /// `network_alpn`, this is not per-network: it accepts connection requests
 /// addressed to this node's identity. The trailing `/1` is its protocol
 /// version, **bump it on any breaking change to the `ConnectMsg` handshake**;
 /// peers on different versions can't negotiate a connection (transport-enforced).
-pub const CONNECT_ALPN: &[u8] = b"rayfish/connect/2";
+pub const CONNECT_ALPN: &[u8] = b"irohif/connect/2";
 
 /// ALPN for delivering a private invitation (`ConnectMsg::InviteOffer`) to a
 /// user's identity. Separate from [`CONNECT_ALPN`] so a node too old to read
 /// an offer fails the handshake instead of the message: the sender can tell
 /// it apart from an offline or refusing recipient and stop retrying.
-pub const INVITE_ALPN: &[u8] = b"rayfish/invite/1";
+pub const INVITE_ALPN: &[u8] = b"irohif/invite/1";
 
 /// Fixed UDP port the endpoint binds so users can port-forward a stable, known
 /// port for guaranteed direct reachability (Tailscale-style). Unlike an ephemeral
@@ -69,25 +69,18 @@ pub const INVITE_ALPN: &[u8] = b"rayfish/invite/1";
 /// automatic NAT traversal (UPnP/NAT-PMP/PCP), discovery, and relay fallback on
 /// top of this. If the port is already taken, the endpoint falls back to an
 /// ephemeral port (see `create_endpoint_with_alpns`).
-pub const RAYFISH_LISTEN_PORT: u16 = 41383;
+pub const IROHIF_LISTEN_PORT: u16 = 41383;
 
 /// The mesh wire-protocol version this build speaks, and the only one it
 /// accepts: [`MESH_BACKWARDS_COMPAT`] is empty. Bump this on breaking changes;
 /// an older peer then fails the ALPN handshake instead of decoding frames it
 /// half understands.
 ///
-/// Bumped to 2 for the single-connection-per-identity change: one mesh ALPN carries
-/// every shared network (network selection is now in-band, a `ControlFrame.net`
-/// per control message and a `u16` handle tag per datagram, not encoded in the
-/// ALPN as it was in v1's `rayfish/net/<v>/<prefix>`). Version 2 is an unreleased,
-/// in-flight breaking batch (the last released version is 1), so later breaking
-/// wire changes on this branch fold into 2 rather than bumping again: e.g.
-/// `ControlMsg::SignedRecord`, by which a coordinator hands a (re)connecting member
-/// its current network-key-signed pkarr record over the mesh so the member
-/// converges to the live roster in ~1s instead of waiting out a stale DHT lookup
-/// plus the group poll; and `Welcome.direct_key`, which folds a direct
-/// (`ray connect`) network's co-coordinator key grant into the join handshake's
-/// Welcome (deterministic) instead of a separate best-effort `AdminGrant` stream.
+/// The version restarted at 1 with the iroh-interface rename: one mesh ALPN
+/// carries every shared network (network selection is in-band, a `ControlFrame.net`
+/// per control message and a `u16` handle tag per datagram), and a static mesh
+/// runs one build on every node, so no older mesh ALPN is spoken and there is no
+/// rollout left to straddle.
 ///
 /// A new *variant* does not bump this version: the frame reader skips any frame
 /// it cannot decode (so an unknown `ControlMsg` variant is dropped, not fatal)
@@ -105,21 +98,10 @@ pub const RAYFISH_LISTEN_PORT: u16 = 41383;
 /// Compact gave that up. Bump for anything that changes a struct's shape, and
 /// for anything an old peer would *misinterpret* (removed or repurposed fields
 /// and variants, changed semantics of existing ones).
-///
-/// Version 7 tells a device which pairing an unpair notice ends
-/// (`ControlMsg::PairingRevoked`), so a notice read after the device paired
-/// again is not taken for one about the new pairing.
-///
-/// Version 8 adds `ControlMsg::ExitTor`, by which a client tells its selected
-/// gateway that its exit traffic must go through the gateway's Tor client. The
-/// variant alone would not force a bump (its tag is a name, so an older reader
-/// skips and nacks it); the bump is the point at which the compatibility window
-/// closes, and nothing older than this is spoken any more.
-pub const MESH_PROTOCOL_VERSION: u32 = 8;
+pub const MESH_PROTOCOL_VERSION: u32 = 1;
 /// Older mesh versions this build speaks, newest first. Empty: a static mesh
 /// runs one build on every node, so there is no rollout left to straddle, and
-/// the fragmentation, pairing-notice and exit-egress paths below version 8 are
-/// gone with their ALPNs.
+/// no older mesh ALPN is spoken.
 pub const MESH_BACKWARDS_COMPAT: &[u32] = &[];
 /// The mesh version a signed network record advertises (`m,<v>`). It is what a
 /// joiner reads *before* dialing, so it must name a version this build speaks,
@@ -137,18 +119,18 @@ pub const FEATURE_IDLE_CLOSE: u64 = 1 << 0;
 /// IPv4 exit datagrams use a local client address and gateway NAT leases.
 pub const FEATURE_EXIT_IPV4: u64 = 1 << 1;
 
-/// The preferred mesh ALPN. Unlike the old per-network `rayfish/net/<v>/<prefix>`,
+/// The preferred mesh ALPN. Unlike the old per-network `irohif/net/<v>/<prefix>`,
 /// a peer holds one QUIC connection carrying all networks we share.
 /// The accept loop dispatches every mesh connection to one connection handler,
 /// which routes each control message to the right network by its `ControlFrame.net`.
 pub fn mesh_alpn() -> Vec<u8> {
-    format!("rayfish/mesh/{MESH_PROTOCOL_VERSION}").into_bytes()
+    format!("irohif/mesh/{MESH_PROTOCOL_VERSION}").into_bytes()
 }
 
 pub fn mesh_alpns() -> Vec<Vec<u8>> {
     iter::once(MESH_PROTOCOL_VERSION)
         .chain(MESH_BACKWARDS_COMPAT.iter().copied())
-        .map(|version| format!("rayfish/mesh/{version}").into_bytes())
+        .map(|version| format!("irohif/mesh/{version}").into_bytes())
         .collect()
 }
 
@@ -177,7 +159,7 @@ const MAX_CONTROL_PLANE_NAMESERVERS: usize = 4;
 ///
 /// The fallback is the point. Without it the daemon inherits whatever the host's
 /// resolv.conf claims, and a machine whose only nameserver stopped answering
-/// takes rayfish down with it: no relay, no pkarr, `ray join` reporting a DNS
+/// takes irohif down with it: no relay, no pkarr, `irohif join` reporting a DNS
 /// failure the user cannot act on (#111). `replace` suppresses it, because an
 /// operator who said "only these servers" means it.
 ///
@@ -366,11 +348,11 @@ pub(crate) async fn create_endpoint_with_discovery(
         quic_window: settings.quic_window_mib.bytes(),
         mesh_offload: settings.mesh_quic_offload_enabled(),
     };
-    let ep = match bind_endpoint(&bind, RAYFISH_LISTEN_PORT).await {
+    let ep = match bind_endpoint(&bind, IROHIF_LISTEN_PORT).await {
         Ok(ep) => ep,
         Err(e) => {
             tracing::warn!(
-                port = RAYFISH_LISTEN_PORT,
+                port = IROHIF_LISTEN_PORT,
                 error = %e,
                 "fixed UDP port unavailable; falling back to an ephemeral port"
             );
@@ -442,7 +424,7 @@ async fn bind_endpoint(cfg: &BindConfig<'_>, port: u16) -> Result<Endpoint> {
             BindOpts::default().set_is_required(false),
         )
         .context("invalid IPv6 bind address")?
-        // Rayfish's data plane is one QUIC connection per peer carrying TUN
+        // The irohif data plane is one QUIC connection per peer carrying TUN
         // packets in DATAGRAM frames, with a few reliable control streams on the
         // same connection. Tune the transport config for that shape:
         //   - `send_fairness(false)`: no competing data streams of equal priority
@@ -477,7 +459,7 @@ async fn bind_endpoint(cfg: &BindConfig<'_>, port: u16) -> Result<Endpoint> {
 
     // Loop prevention for the exit-node client full-tunnel: keep iroh's own sockets
     // (the underlay UDP sockets and the relay connection) off the default route that
-    // `ray up` points into the TUN, instead of looping the transport back through the
+    // `irohif up` points into the TUN, instead of looping the transport back through the
     // tunnel it is carrying. See `exit_node::LoopPrevention`.
     builder = builder.configure_socket(LoopPrevention::hook());
 
@@ -535,14 +517,14 @@ fn is_foreign_overlay_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// A [`NetworkMonitor`] that hides rayfish overlay addresses (`200::/7`) and
+/// A [`NetworkMonitor`] that hides irohif overlay addresses (`200::/7`) and
 /// `100.64.0.0/10` from iroh. The mesh IP is bound on the TUN device; without this
 /// iroh would discover it, advertise it (pkarr/DNS and in-band NAT-traversal), and
 /// peers would dial it, looping the underlay back through the tunnel we carry.
 ///
-/// Another VPN's overlay is hidden too. A host running rayfish alongside
+/// Another VPN's overlay is hidden too. A host running irohif alongside
 /// Tailscale would otherwise publish its tailnet address in a public pkarr
-/// record: it names a network no rayfish peer can route to, and it leaks the
+/// record: it names a network no irohif peer can route to, and it leaks the
 /// fact (and address) of that tailnet to anyone who reads the record.
 ///
 /// A *global* address whose family this host cannot currently route goes too. A
@@ -560,7 +542,7 @@ fn is_foreign_overlay_ip(ip: std::net::IpAddr) -> bool {
 /// The default monitor only reports a change when the interface state differs,
 /// and losing only the v6 default route (the Mullvad case) is not one. So the
 /// routability probe also runs every [`EGRESS_RECHECK`] and on
-/// [`Endpoint::network_change`], which rayfish calls when it changes routing
+/// [`Endpoint::network_change`], which irohif calls when it changes routing
 /// itself, and a change is emitted when the filtered state differs.
 #[derive(Debug)]
 struct UnderlayMonitor {
@@ -748,7 +730,7 @@ pub(crate) fn datagram_send_buffer_size(engine: QuicEngine) -> usize {
     }
 }
 
-/// Builds the [`QuicTransportConfig`] for rayfish's data-plane shape (one QUIC
+/// Builds the [`QuicTransportConfig`] for irohif's data-plane shape (one QUIC
 /// connection carrying DATAGRAM frames per peer, plus reliable control streams).
 ///
 /// Starts from iroh's builder defaults (which carry the multipath / NAT-traversal
@@ -871,7 +853,7 @@ pub async fn connect_to_peer_with_alpn(
     }
     let error = mismatch.expect("at least one ALPN candidate was tried");
     Err(error).context(
-        "no shared protocol with peer; it may be running an incompatible rayfish version (update rayfish)",
+        "no shared protocol with peer; it may be running an incompatible irohif version (update irohif)",
     )
 }
 
@@ -1028,7 +1010,7 @@ mod tests {
         assert!(!keeps("100.124.253.88"));
         assert!(!keeps("200::1"));
         // So is another VPN's overlay: a tailnet address names a network no
-        // rayfish peer can route to, and publishing it leaks the tailnet.
+        // irohif peer can route to, and publishing it leaks the tailnet.
         assert!(!keeps("fd7a:115c:a1e0::1"));
         assert!(!keeps("fd7a:115c:a1e0:ab12:4843:cd96:1234:5678"));
     }
@@ -1341,8 +1323,8 @@ mod tests {
     fn test_mesh_alpn() {
         // The mesh ALPN is a single node-wide protocol id, no per-network suffix,
         // and this build speaks exactly one version of it.
-        assert_eq!(MESH_PROTOCOL_VERSION, 8);
-        let expected = format!("rayfish/mesh/{MESH_PROTOCOL_VERSION}");
+        assert_eq!(MESH_PROTOCOL_VERSION, 1);
+        let expected = format!("irohif/mesh/{MESH_PROTOCOL_VERSION}");
         assert_eq!(mesh_alpn(), expected.as_bytes());
         assert_eq!(mesh_alpns(), vec![expected.into_bytes()]);
         assert!(MESH_BACKWARDS_COMPAT.is_empty());
@@ -1368,10 +1350,9 @@ mod tests {
             .bind()
             .await
             .unwrap();
-        // What the release before this one offers, and the last version that was
-        // ever listed in `MESH_BACKWARDS_COMPAT`.
+        // An outdated mesh ALPN this build does not speak.
         let older = Endpoint::builder(presets::N0)
-            .alpns(vec![b"rayfish/mesh/7".to_vec()])
+            .alpns(vec![b"irohif/mesh/0".to_vec()])
             .relay_mode(RelayMode::Disabled)
             .bind()
             .await
@@ -1390,10 +1371,10 @@ mod tests {
         )
         .await
         .expect("the dial finishes")
-        .expect_err("a v7 peer is not dialable");
+        .expect_err("a v0 peer is not dialable");
         let err = format!("{err:#}");
         assert!(is_alpn_mismatch(&err), "{err}");
-        assert!(err.contains("update rayfish"), "{err}");
+        assert!(err.contains("update irohif"), "{err}");
         accept.abort();
         newer.close().await;
         older.close().await;

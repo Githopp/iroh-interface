@@ -34,13 +34,10 @@ impl DisplayOut for LanPeersOutput {
         if !self.mdns_enabled {
             println!(
                 "\n  {}\n",
-                style::faint("mDNS discovery is off — turn it on with: ray mdns on")
+                style::faint("mDNS discovery is off — turn it on with: irohif mdns on")
             );
         } else if self.peers.is_empty() {
-            println!(
-                "\n  {}\n",
-                style::faint("no rayfish nodes seen on this LAN")
-            );
+            println!("\n  {}\n", style::faint("no irohif nodes seen on this LAN"));
         } else {
             let rows = self
                 .peers
@@ -75,7 +72,7 @@ impl DisplayOut for LanPeersOutput {
             );
             println!(
                 "\n  {}",
-                style::faint("link up with: ray connect <peer> (they approve it)")
+                style::faint("link up with: irohif connect <peer> (they approve it)")
             );
         }
     }
@@ -354,7 +351,7 @@ pub(crate) async fn ipc_connections_list() -> Result<()> {
         ipc::IpcMessage::PendingRequests { requests } => print_pending_requests(
             &requests,
             "no pending connection requests",
-            "approve with: ray connect approve <name>, or refuse with: ray connect deny <name>",
+            "approve with: irohif connect approve <name>, or refuse with: irohif connect deny <name>",
         )?,
         other => fail_reply("error", other),
     }
@@ -365,7 +362,7 @@ pub(crate) async fn ipc_connections_approve(id: &str) -> Result<()> {
     ipc_mutate(ipc::IpcMessage::ApproveConnection { id: id.to_string() }).await
 }
 
-/// `ray mdns scan`: the rayfish nodes mDNS has seen on this LAN.
+/// `irohif mdns scan`: the irohif nodes mDNS has seen on this LAN.
 pub(crate) async fn ipc_lan_peers() -> Result<()> {
     match ipc_request(ipc::IpcMessage::ListLanPeers).await? {
         ipc::IpcMessage::LanPeersList {

@@ -1,15 +1,15 @@
 [package]
-name = "ray-cache"
+name = "irohif-cache"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
 authors = ["Dario <dario@rayfish.xyz>"]
 license = "MPL-2.0"
 description = "One always-up Nix binary cache that fans narinfo lookups out to the caches of online mesh peers"
-repository = "https://github.com/rayfish/rayfish"
+repository = "https://github.com/Githopp/iroh-interface"
 
 [[bin]]
-name = "ray-cache"
+name = "irohif-cache"
 path = "src/main.rs"
 
 [dependencies]
@@ -21,7 +21,7 @@ http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "client-legacy", "http1"] }
-ray-proto = { path = "../ray-proto" }
+irohif-proto = { path = "../irohif-proto" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 toml = "1.2"

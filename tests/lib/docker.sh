@@ -20,8 +20,8 @@
 #      E2E_DOCKER_REUSE=1 keeps a live fleet instead of recreating it,
 #      E2E_DOCKER_MDNS=1 leaves mDNS enabled on the nodes.
 
-DOCKER_IMAGE="${E2E_DOCKER_IMAGE:-rayfish-e2e-node}"
-DOCKER_NET="${E2E_DOCKER_NET:-rayfish-e2e}"
+DOCKER_IMAGE="${E2E_DOCKER_IMAGE:-irohif-e2e-node}"
+DOCKER_NET="${E2E_DOCKER_NET:-irohif-e2e}"
 # Must avoid the overlay range (200::/7), which covers the magic resolver at
 # 200::53 too, or the nodes would route mesh traffic straight out the bridge.
 DOCKER_SUBNET="${E2E_DOCKER_SUBNET:-172.31.66.0/24}"
@@ -126,7 +126,7 @@ start_node(){
     'printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf'
 
   if [[ "${E2E_DOCKER_MDNS:-0}" == "1" ]]; then
-    docker exec "$name" rm -f /etc/systemd/system/rayfish.service.d/e2e.conf
+    docker exec "$name" rm -f /etc/systemd/system/irohif.service.d/e2e.conf
   fi
 }
 

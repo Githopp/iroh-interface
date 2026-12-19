@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mixed-version mesh e2e: this tree's build and an older release in one mesh.
 #
-# Topology (OLD = the binary at $OLD_RAY_BIN, NEW = this tree's cross build):
+# Topology (OLD = the binary at $OLD_IROHIF_BIN, NEW = this tree's cross build):
 #   srv-a  NEW  coordinator of `alpha`, later a member of `beta`
 #   srv-b  OLD  coordinator of `beta`, member then co-coordinator of `alpha`
 #   srv-c  OLD  member of `alpha` and `beta` (kicked from `beta` by a NEW node)
@@ -18,10 +18,10 @@
 #   3. a kick by an OLD coordinator removes a NEW member and the reverse
 #   4. a NEW member and a NEW coordinator restart and rejoin with their saved
 #      record floor (`last_record_timestamp`, a key the OLD build ignores)
-#   5. `ray send` / `ray files accept` OLD -> NEW and NEW -> OLD, sha256 match
+#   5. `irohif send` / `irohif files accept` OLD -> NEW and NEW -> OLD, sha256 match
 #   6. every daemon log: no panic, no crash restart, no repeated protocol error
 #
-# Needs OLD_RAY_BIN, a local x86_64 Linux `ray` binary (see README.md).
+# Needs OLD_IROHIF_BIN, a local x86_64 Linux `irohif` binary (see README.md).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -32,13 +32,13 @@ source "$ROOT/tests/lib/common.sh"
 
 [[ -f "$SERVERS" ]] || { echo "No $SERVERS, run tests/e2e.sh mixed-version provision first"; exit 1; }
 
-OLD_BIN="${OLD_RAY_BIN:-}"
+OLD_BIN="${OLD_IROHIF_BIN:-}"
 if [[ -z "$OLD_BIN" || ! -f "$OLD_BIN" ]]; then
-  echo "OLD_RAY_BIN must name a local x86_64 Linux ray binary (got '${OLD_BIN}')." >&2
+  echo "OLD_IROHIF_BIN must name a local x86_64 Linux irohif binary (got '${OLD_BIN}')." >&2
   echo "See tests/e2e/mixed-version/README.md for fetching a release." >&2
   exit 2
 fi
-NEW_BIN="$ROOT/target/cross/x86_64-unknown-linux-gnu/release/ray"
+NEW_BIN="$ROOT/target/cross/x86_64-unknown-linux-gnu/release/irohif"
 
 A="$(server_ip "$SERVERS" srv-a || true)"
 B="$(server_ip "$SERVERS" srv-b || true)"
@@ -62,7 +62,7 @@ RENEWAL_WAIT="${RENEWAL_WAIT:-330}"
 join_with_invite(){
   local code; code="$(mint_invite "$1" "$2" "$4")"
   [[ -n "$code" ]] || { fail "no invite minted on ${NAME[$1]} for $4 on $2"; return 1; }
-  on "$3" "ray join $code --hostname $4" 2>&1 | strip | sed "s/^/   $4| /"
+  on "$3" "irohif join $code --hostname $4" 2>&1 | strip | sed "s/^/   $4| /"
 }
 
 # known <text> : a defect of the OLD build that this tree fixes. Printed, not
@@ -101,7 +101,7 @@ resolves(){ on "$1" "getent ahosts $2" 2>/dev/null | grep -qE '^2[0-9a-f]{2}:'; 
 
 # wait_dns <from-ip> <host> <net> : the Magic DNS name resolves and answers.
 wait_dns(){
-  local fqdn="$2.$3.ray"
+  local fqdn="$2.$3.iroh"
   if retry_until 60 "ping_ok '$1' '$fqdn'"; then
     pass "${NAME[$1]} resolves and reaches $fqdn"
   else
@@ -161,16 +161,16 @@ activate_daemons "${ALL[@]}" || summary
 
 NEW_SHA="$(sha256sum "$NEW_BIN" | cut -d' ' -f1)"
 OLD_SHA="$(sha256sum "$OLD_BIN" | cut -d' ' -f1)"
-[[ "$NEW_SHA" != "$OLD_SHA" ]] || { fail "OLD_RAY_BIN is the same file as the new build"; summary; }
+[[ "$NEW_SHA" != "$OLD_SHA" ]] || { fail "OLD_IROHIF_BIN is the same file as the new build"; summary; }
 declare -A WANT=([$A]=$NEW_SHA [$B]=$OLD_SHA [$C]=$OLD_SHA [$D]=$NEW_SHA)
 declare -A KIND=([$A]=NEW [$B]=OLD [$C]=OLD [$D]=NEW)
 for h in "${ALL[@]}"; do
   # The installed file, and the daemon actually running it: a daemon that kept
   # the previous binary open shows its exe as "(deleted)".
-  got="$(on "$h" 'sha256sum /usr/local/bin/ray' | cut -d' ' -f1)"
-  exe="$(on "$h" 'ls -l /proc/$(systemctl show -p MainPID --value rayfish)/exe 2>&1')"
-  ver="$(on "$h" 'ray --version' 2>/dev/null | strip)"
-  if [[ "$got" == "${WANT[$h]}" && "$exe" == *"/usr/local/bin/ray" ]]; then
+  got="$(on "$h" 'sha256sum /usr/local/bin/irohif' | cut -d' ' -f1)"
+  exe="$(on "$h" 'ls -l /proc/$(systemctl show -p MainPID --value irohif)/exe 2>&1')"
+  ver="$(on "$h" 'irohif --version' 2>/dev/null | strip)"
+  if [[ "$got" == "${WANT[$h]}" && "$exe" == *"/usr/local/bin/irohif" ]]; then
     pass "${NAME[$h]} runs the ${KIND[$h]} binary ($ver, sha ${got:0:12})"
   else
     fail "${NAME[$h]} is not running the ${KIND[$h]} binary (sha ${got:0:12}, exe '$exe')"
@@ -186,9 +186,9 @@ done
 
 # ---------------------------------------------------------------------------
 step "1a. NEW coordinator, OLD members: srv-a creates $NA, srv-b + srv-c join"
-CREATE="$(on "$A" "ray create --name $NA --hostname srv-a" | strip)"
+CREATE="$(on "$A" "irohif create --name $NA --hostname srv-a" | strip)"
 echo "$CREATE" | sed 's/^/   srv-a| /'
-echo "$CREATE" | grep -q 'ray join' && pass "srv-a (NEW) created $NA" || { fail "create $NA failed"; summary; }
+echo "$CREATE" | grep -q 'irohif join' && pass "srv-a (NEW) created $NA" || { fail "create $NA failed"; summary; }
 join_with_invite "$A" "$NA" "$B" srv-b
 join_with_invite "$A" "$NA" "$C" srv-c
 wait_net_roster "$A" "$NA" srv-b srv-c
@@ -204,9 +204,9 @@ wait_dns "$A" srv-c "$NA"
 
 # ---------------------------------------------------------------------------
 step "1b. OLD coordinator, NEW member: srv-b creates $NB, srv-d + srv-c join"
-CREATE="$(on "$B" "ray create --name $NB --hostname srv-b" | strip)"
+CREATE="$(on "$B" "irohif create --name $NB --hostname srv-b" | strip)"
 echo "$CREATE" | sed 's/^/   srv-b| /'
-echo "$CREATE" | grep -q 'ray join' && pass "srv-b (OLD) created $NB" || { fail "create $NB failed"; summary; }
+echo "$CREATE" | grep -q 'irohif join' && pass "srv-b (OLD) created $NB" || { fail "create $NB failed"; summary; }
 join_with_invite "$B" "$NB" "$D" srv-d
 join_with_invite "$B" "$NB" "$C" srv-c
 wait_net_roster "$B" "$NB" srv-d srv-c
@@ -226,7 +226,7 @@ for h in "${ALL[@]}"; do no_incompatible "$h"; done
 step "2a. mixed co-coordinators: srv-a (NEW) promotes srv-b (OLD) on $NA"
 B_ID="$(peer_endpoint "$A" srv-b "$NA")"
 [[ -n "$B_ID" ]] || { fail "could not resolve srv-b's id on srv-a"; summary; }
-on "$A" "ray admin $NA add $B_ID" 2>&1 | strip | sed 's/^/   srv-a| /'
+on "$A" "irohif admin $NA add $B_ID" 2>&1 | strip | sed 's/^/   srv-a| /'
 if retry_until 60 "[[ \"\$(net_role '$B' '$NA')\" == coordinator ]] && holds_key '$B' '$NA'"; then
   pass "srv-b (OLD) is a co-coordinator of $NA"
 else
@@ -236,7 +236,7 @@ fi
 step "2b. mixed co-coordinators: srv-b (OLD) promotes srv-d (NEW) on $NB"
 D_ID="$(peer_endpoint "$B" srv-d "$NB")"
 [[ -n "$D_ID" ]] || { fail "could not resolve srv-d's id on srv-b"; summary; }
-on "$B" "ray admin $NB add $D_ID" 2>&1 | strip | sed 's/^/   srv-b| /'
+on "$B" "irohif admin $NB add $D_ID" 2>&1 | strip | sed 's/^/   srv-b| /'
 if retry_until 60 "[[ \"\$(net_role '$D' '$NB')\" == coordinator ]] && holds_key '$D' '$NB'"; then
   pass "srv-d (NEW) is a co-coordinator of $NB"
 else
@@ -264,11 +264,11 @@ wait_dns "$C" srv-a "$NB"
 wait_dns "$A" srv-d "$NB"
 # What srv-b learns at renewal goes through the OLD build's record-apply path,
 # which updates the roster but not Magic DNS (fixed here: "Roster updates
-# learned by polling now update .ray names and routes").
-if retry_until 30 "resolves '$B' srv-a.$NB.ray"; then
-  pass "srv-b (OLD) resolves srv-a.$NB.ray"
+# learned by polling now update .iroh names and routes").
+if retry_until 30 "resolves '$B' srv-a.$NB.iroh"; then
+  pass "srv-b (OLD) resolves srv-a.$NB.iroh"
 else
-  known "srv-b (OLD creator of $NB) has no srv-a.$NB.ray name for an admission made by srv-d"
+  known "srv-b (OLD creator of $NB) has no srv-a.$NB.iroh name for an admission made by srv-d"
 fi
 
 step "2e. record renewal across versions (${RENEWAL_WAIT}s, two renewal cycles)"
@@ -315,7 +315,7 @@ done
 
 # ---------------------------------------------------------------------------
 step "3a. OLD coordinator kicks a NEW member: srv-b kicks srv-d from $NA"
-on "$B" "ray kick $NA srv-d --yes" 2>&1 | strip | sed 's/^/   srv-b| /'
+on "$B" "irohif kick $NA srv-d --yes" 2>&1 | strip | sed 's/^/   srv-b| /'
 for h in "$A" "$B" "$C"; do
   if retry_until 90 "peer_absent '$h' srv-d '$NA'"; then
     pass "${NAME[$h]} dropped srv-d from $NA"
@@ -330,15 +330,15 @@ else
 fi
 has_net "$D" "$NB" && pass "srv-d kept $NB" || fail "srv-d lost $NB along with $NA"
 for h in "$A" "$C"; do
-  if retry_until 60 "! resolves '$h' srv-d.$NA.ray"; then
-    pass "srv-d.$NA.ray no longer resolves on ${NAME[$h]}"
+  if retry_until 60 "! resolves '$h' srv-d.$NA.iroh"; then
+    pass "srv-d.$NA.iroh no longer resolves on ${NAME[$h]}"
   else
-    fail "srv-d.$NA.ray still resolves on ${NAME[$h]}"
+    fail "srv-d.$NA.iroh still resolves on ${NAME[$h]}"
   fi
 done
 
 step "3b. NEW coordinator kicks an OLD member: srv-d kicks srv-c from $NB"
-on "$D" "ray kick $NB srv-c --yes" 2>&1 | strip | sed 's/^/   srv-d| /'
+on "$D" "irohif kick $NB srv-c --yes" 2>&1 | strip | sed 's/^/   srv-d| /'
 for h in "$A" "$B" "$D"; do
   if retry_until 90 "peer_absent '$h' srv-c '$NB'"; then
     pass "${NAME[$h]} dropped srv-c from $NB"
@@ -352,17 +352,17 @@ else
   fail "srv-c (OLD) still holds $NB after being kicked"
 fi
 has_net "$C" "$NA" && pass "srv-c kept $NA" || fail "srv-c lost $NA along with $NB"
-if retry_until 60 "! resolves '$A' srv-c.$NB.ray"; then
-  pass "srv-c.$NB.ray no longer resolves on srv-a (NEW member)"
+if retry_until 60 "! resolves '$A' srv-c.$NB.iroh"; then
+  pass "srv-c.$NB.iroh no longer resolves on srv-a (NEW member)"
 else
-  fail "srv-c.$NB.ray still resolves on srv-a (NEW member)"
+  fail "srv-c.$NB.iroh still resolves on srv-a (NEW member)"
 fi
 # The same two OLD-build defects as in 2d: srv-b drops srv-c from its roster
 # at renewal, through the path that leaves Magic DNS alone.
-if retry_until 60 "! resolves '$B' srv-c.$NB.ray"; then
-  pass "srv-c.$NB.ray no longer resolves on srv-b (OLD creator)"
+if retry_until 60 "! resolves '$B' srv-c.$NB.iroh"; then
+  pass "srv-c.$NB.iroh no longer resolves on srv-b (OLD creator)"
 else
-  known "srv-c.$NB.ray still resolves on srv-b (OLD creator of $NB) after srv-d kicked srv-c"
+  known "srv-c.$NB.iroh still resolves on srv-b (OLD creator of $NB) after srv-d kicked srv-c"
 fi
 
 # ---------------------------------------------------------------------------
@@ -373,7 +373,7 @@ WANT_NA="srv-a,srv-b,srv-c"; WANT_NB="srv-a,srv-b,srv-d"
 for h in "$A" "$D"; do
   for net in "$NA" "$NB"; do
     has_net "$h" "$net" || continue
-    if on "$h" "grep -q '^last_record_timestamp = [0-9]' /etc/rayfish/networks/$net.toml"; then
+    if on "$h" "grep -q '^last_record_timestamp = [0-9]' /etc/irohif/networks/$net.toml"; then
       pass "${NAME[$h]} saved a record floor for $net"
     else
       fail "${NAME[$h]} has no saved record floor for $net"
@@ -418,10 +418,10 @@ fi
 
 # ---------------------------------------------------------------------------
 step "5. file transfer across versions"
-SR_PREFIX=/tmp/mixed_c2a send_recv "$C" "$A" srv-a "ray send srv-c (OLD) -> srv-a (NEW)"
-SR_PREFIX=/tmp/mixed_a2c send_recv "$A" "$C" srv-c "ray send srv-a (NEW) -> srv-c (OLD)"
-SR_PREFIX=/tmp/mixed_b2d send_recv "$B" "$D" srv-d "ray send srv-b (OLD) -> srv-d (NEW)"
-SR_PREFIX=/tmp/mixed_d2b send_recv "$D" "$B" srv-b "ray send srv-d (NEW) -> srv-b (OLD)"
+SR_PREFIX=/tmp/mixed_c2a send_recv "$C" "$A" srv-a "irohif send srv-c (OLD) -> srv-a (NEW)"
+SR_PREFIX=/tmp/mixed_a2c send_recv "$A" "$C" srv-c "irohif send srv-a (NEW) -> srv-c (OLD)"
+SR_PREFIX=/tmp/mixed_b2d send_recv "$B" "$D" srv-d "irohif send srv-b (OLD) -> srv-d (NEW)"
+SR_PREFIX=/tmp/mixed_d2b send_recv "$D" "$B" srv-b "irohif send srv-d (NEW) -> srv-b (OLD)"
 
 # ---------------------------------------------------------------------------
 step "6. daemon health and logs on every host"
@@ -436,7 +436,7 @@ for h in "${ALL[@]}"; do
   panics="$(grep -cE 'panicked at|panic: ' <<<"$log")"
   [[ "$panics" == 0 ]] && pass "${NAME[$h]} logged no panic" \
     || { fail "${NAME[$h]} logged $panics panic line(s)"; grep -E 'panicked at|panic: ' <<<"$log" | head -3 | sed 's/^/      /'; }
-  crashes="$(on "$h" "journalctl -u rayfish --utc --since '${SINCE[$h]}' --no-pager 2>/dev/null | grep -c 'Scheduled restart job'")"
+  crashes="$(on "$h" "journalctl -u irohif --utc --since '${SINCE[$h]}' --no-pager 2>/dev/null | grep -c 'Scheduled restart job'")"
   [[ "$crashes" == 0 ]] && pass "${NAME[$h]} never crash-restarted" \
     || fail "${NAME[$h]} crash-restarted ${crashes:-?} time(s)"
   # Group by message with the leading timestamp and level cut, so a line that

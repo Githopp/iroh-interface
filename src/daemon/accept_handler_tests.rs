@@ -79,7 +79,7 @@ fn convergence_is_tracked_as_the_hash_we_accepted() {
 
     // The mismatch this exists for needs no version skew: `network_name` is
     // hashed into the blob and is a *local* string, so a member that joined
-    // with `ray join <code> --name <alias>` re-encodes a name the coordinator
+    // with `irohif join <code> --name <alias>` re-encodes a name the coordinator
     // never published and can never match its record.
     let published = canonical_group_bytes(&GroupBlob {
         members: s.group.members.clone(),
@@ -266,7 +266,7 @@ pub(crate) fn sample_registry(
     }))
 }
 
-/// `ray firewall test` matches the identity the data path would: a paired
+/// `irohif firewall test` matches the identity the data path would: a paired
 /// device's user inbound, the device itself outbound. The device is offline,
 /// so the network-scoped rule matching at all shows that its roster stands
 /// in for the live connection.
@@ -670,7 +670,7 @@ async fn rejecting_from_an_app_drops_without_blocking() {
     endpoint.close().await;
 }
 
-/// `ray block <user>` covers that user's devices for what they already
+/// `irohif block <user>` covers that user's devices for what they already
 /// queued, not only for new dials.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
@@ -1177,13 +1177,13 @@ async fn an_old_recipient_is_recorded_and_not_retried() {
         }
     });
     let message = reply_text(connect.deliver_invite("sample-net", old.id()).await);
-    assert!(message.contains("older Rayfish"), "{message}");
+    assert!(message.contains("older irohif"), "{message}");
     let store = crate::invite::InviteStore::load("sample-net").unwrap();
     assert!(store.pending_deliveries().is_empty());
     assert_eq!(store.list().len(), 1);
     // A manual retry dials again (it may have upgraded) and reuses the invite.
     let message = reply_text(connect.deliver_invite("sample-net", old.id()).await);
-    assert!(message.contains("older Rayfish"), "{message}");
+    assert!(message.contains("older irohif"), "{message}");
     assert_eq!(
         crate::invite::InviteStore::load("sample-net")
             .unwrap()
@@ -2827,7 +2827,7 @@ async fn demux_handles_frames_for_different_networks_side_by_side() {
     blob_store.shutdown().await.unwrap();
 }
 
-/// One coordinator serving two networks, with `device` revoked (`ray unpair`)
+/// One coordinator serving two networks, with `device` revoked (`irohif unpair`)
 /// on `net-a` only. The device then speaks to the coordinator on `net-b`, which
 /// has not heard about the revocation.
 struct RevokedElsewhere {

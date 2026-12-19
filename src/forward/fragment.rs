@@ -1,6 +1,6 @@
 //! Mesh v6 packet framing. Whole packets keep `[handle:u16][IP packet]`.
 //!
-//! Rayfish carries IP packets in QUIC DATAGRAM frames, which cannot be fragmented
+//! The irohif data plane carries IP packets in QUIC DATAGRAM frames, which cannot be fragmented
 //! by QUIC (RFC 9221 §5). QUIC streams do split and reassemble arbitrary bytes,
 //! but their reliable, ordered delivery would make a lost chunk delay later IP
 //! packets on the same stream and add retransmission beneath tunneled TCP.

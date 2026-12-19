@@ -41,7 +41,7 @@ jobs:
 
       # Clippy runs rustc's own checks before its lints, so a separate
       # `cargo check` pass only compiles the tree a second time under a
-      # different fingerprint. `--workspace`: ray-proto is a member, and a
+      # different fingerprint. `--workspace`: irohif-proto is a member, and a
       # root-package build never compiles its tests. 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

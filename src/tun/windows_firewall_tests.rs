@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use iroh::SecretKey;
-use ray_proto::ipc::{self, IpcMessage, NodeStatus};
+use irohif_proto::ipc::{self, IpcMessage, NodeStatus};
 use tokio::time::timeout;
 use tun_rs::{AsyncDevice, DeviceBuilder};
 use windows_sys::Win32::UI::Shell::{CSIDL_PROGRAM_FILES, SHGFP_TYPE_CURRENT, SHGetFolderPathW};
@@ -39,7 +39,7 @@ fn installed_wintun() -> Result<PathBuf> {
         .position(|value| *value == 0)
         .context("the Program Files directory was not terminated")?;
     let path = PathBuf::from(OsString::from_wide(&folder[..length]))
-        .join("Rayfish")
+        .join("irohif")
         .join("wintun.dll");
     ensure!(
         path.is_absolute() && path.is_file(),
@@ -50,7 +50,7 @@ fn installed_wintun() -> Result<PathBuf> {
 
 async fn require_disposable_standby() -> Result<()> {
     ensure!(
-        std::env::var("RAYFISH_WINDOWS_INSTALL_TEST").as_deref() == Ok("1"),
+        std::env::var("IROHIF_WINDOWS_INSTALL_TEST").as_deref() == Ok("1"),
         "this test requires the disposable Windows installation guard"
     );
     let response = timeout(DEADLINE, async {
@@ -133,7 +133,7 @@ impl TestInterface {
              $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object {{ $_.Name -eq {name} }}); \
              if ($rules.Count -ne 1) {{ throw 'The scoped echo rule was not installed exactly once.' }}; \
              $rule=$rules[0]; \
-             if ($rule.Group -ne 'Rayfish' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Enabled -ne 'True' -or $rule.Profile -ne 'Any') {{ throw 'The echo rule has unexpected policy settings.' }}; \
+             if ($rule.Group -ne 'irohif' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Enabled -ne 'True' -or $rule.Profile -ne 'Any') {{ throw 'The echo rule has unexpected policy settings.' }}; \
              $port=$rule | Get-NetFirewallPortFilter; \
              if ($port.Protocol -notin @('ICMPv6','58') -or @($port.IcmpType).Count -ne 1 -or [string]$port.IcmpType -notmatch '^128(?::(?:Any|[*]))?$') {{ throw 'The echo rule permits an unexpected protocol or ICMP type.' }}; \
              $iface=$rule | Get-NetFirewallInterfaceFilter; \
@@ -151,7 +151,7 @@ impl TestInterface {
              $failures=[System.Collections.Generic.List[string]]::new(); \
              try {{ Get-NetRoute -PolicyStore ActiveStore | Where-Object {{ $_.InterfaceIndex -eq {index} -and $_.DestinationPrefix -eq {remote} }} | Remove-NetRoute -Confirm:$false }} catch {{ $failures.Add('test route cleanup failed: '+$_.Exception.Message) }}; \
              try {{ $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object {{ $_.Name -eq {name} }}); \
-                 if ($rules | Where-Object {{ $_.Group -notin @('Rayfish','Rayfish test collision') }}) {{ throw 'An unrelated rule replaced the test rule.' }}; \
+                 if ($rules | Where-Object {{ $_.Group -notin @('irohif','irohif test collision') }}) {{ throw 'An unrelated rule replaced the test rule.' }}; \
                  $rules | Remove-NetFirewallRule -Confirm:$false \
              }} catch {{ $failures.Add('test rule cleanup failed: '+$_.Exception.Message) }}; \
              if ($failures.Count) {{ throw ($failures -join '; ') }}",
@@ -257,8 +257,8 @@ impl EchoProbe {
 async fn windows_kernel_echo_reply_uses_scoped_host_rule() -> Result<()> {
     require_disposable_standby().await?;
     let suffix = rand::random::<u64>();
-    let alias = format!("ray-icmp-test-{suffix:x}");
-    let rule = format!("Rayfish-ICMP-Test-{suffix:x}");
+    let alias = format!("irohif-icmp-test-{suffix:x}");
+    let rule = format!("irohif-ICMP-Test-{suffix:x}");
     let runner = WindowsProcessRunner::default();
     runner.powershell(&format!(
         "$ErrorActionPreference='Stop'; \
@@ -268,7 +268,7 @@ async fn windows_kernel_echo_reply_uses_scoped_host_rule() -> Result<()> {
     ), "checking disposable ICMPv6 test resources").await?;
     let device = DeviceBuilder::new()
         .name(&alias)
-        .description("Rayfish ICMP test")
+        .description("irohif ICMP test")
         .mtu(1280)
         .mtu_v6(1280)
         .enable(true)
@@ -299,12 +299,12 @@ async fn windows_kernel_echo_reply_uses_scoped_host_rule() -> Result<()> {
         runner.powershell(&interface.verify_route_script(unrelated), "checking native route scope and existing metric").await?;
         // An unrelated rule with the same name must survive unchanged.
         runner.powershell(&format!(
-            "New-NetFirewallRule -Name {name} -DisplayName 'Rayfish test collision' -Group 'Rayfish test collision' -Direction Inbound -Action Block -Protocol ICMPv6 -IcmpType 128 -InterfaceAlias {alias} -LocalAddress {local} -RemoteAddress '200::/7' -PolicyStore PersistentStore -ErrorAction Stop | Out-Null",
+            "New-NetFirewallRule -Name {name} -DisplayName 'irohif test collision' -Group 'irohif test collision' -Direction Inbound -Action Block -Protocol ICMPv6 -IcmpType 128 -InterfaceAlias {alias} -LocalAddress {local} -RemoteAddress '200::/7' -PolicyStore PersistentStore -ErrorAction Stop | Out-Null",
             name = quote(&interface.rule), alias = quote(&interface.alias), local = quote(&interface.local.to_string()),
         ), "creating an unrelated disposable firewall rule").await?;
         ensure!(ensure_rule(&interface.rule, &interface.alias, interface.local).await.is_err(), "the echo rule replaced an unrelated firewall rule");
         runner.powershell(&format!(
-            "$ErrorActionPreference='Stop'; $rule=Get-NetFirewallRule -Name {name} -PolicyStore PersistentStore; if ($rule.Group -ne 'Rayfish test collision' -or $rule.Action -ne 'Block') {{ throw 'The unrelated test rule was modified.' }}; $rule | Remove-NetFirewallRule -Confirm:$false",
+            "$ErrorActionPreference='Stop'; $rule=Get-NetFirewallRule -Name {name} -PolicyStore PersistentStore; if ($rule.Group -ne 'irohif test collision' -or $rule.Action -ne 'Block') {{ throw 'The unrelated test rule was modified.' }}; $rule | Remove-NetFirewallRule -Confirm:$false",
             name = quote(&interface.rule),
         ), "checking the unrelated rule was preserved").await?;
         ensure_rule(&interface.rule, &interface.alias, interface.local).await?;
@@ -349,7 +349,7 @@ async fn windows_kernel_echo_reply_uses_scoped_host_rule() -> Result<()> {
 #[test]
 fn echo_rule_rejects_adapter_wildcards_and_non_mesh_addresses() {
     let address = derive_ipv6(&SecretKey::generate().public());
-    assert!(echo_rule_script("test", "rayfish*", address).is_err());
-    assert!(echo_rule_script("test", "rayfish", Ipv6Addr::LOCALHOST).is_err());
+    assert!(echo_rule_script("test", "irohif*", address).is_err());
+    assert!(echo_rule_script("test", "irohif", Ipv6Addr::LOCALHOST).is_err());
     assert!(echo_rule_script("test", "adapter's name", address).is_ok());
 }

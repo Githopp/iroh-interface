@@ -1,7 +1,7 @@
 # Reliability (packet-loss) e2e test
 
 Four droplets form an **open**-network full mesh; the test probes every
-pair in both directions for packet loss over the rayfish tunnel, with the raw
+pair in both directions for packet loss over the irohif tunnel, with the raw
 public-IP link as the baseline.
 
 ```bash
@@ -12,13 +12,13 @@ tests/e2e.sh reliability teardown    # destroy them
 
 ## What it proves
 
-rayfish ships traffic as iroh QUIC **datagrams**, which are not retransmitted, so
+irohif ships traffic as iroh QUIC **datagrams**, which are not retransmitted, so
 under congestion, MTU mismatch, relay fallback, or reader backpressure the tunnel
 can silently drop packets. This test exists to surface exactly that: if a clean
-link between two cloud servers loses packets *through rayfish* but not directly,
+link between two cloud servers loses packets *through irohif* but not directly,
 the protocol needs work.
 
-Per pair, per direction, over both the `rayfish` TUN IP and the `direct` public
+Per pair, per direction, over both the `irohif` TUN IP and the `direct` public
 IP:
 
 - **ICMP burst** — `ping -c 1000 -i 0.01` (100 packets/s)
@@ -37,14 +37,14 @@ read wait. These waits include payload transfer time, not one-way network
 latency. The JSON is saved beside the loss report, including partial results
 when a transfer fails.
 
-A probe **FAILs** only when the rayfish-path loss exceeds the direct-path loss by
+A probe **FAILs** only when the irohif-path loss exceeds the direct-path loss by
 more than `MARGIN` percentage points (default `0.5`), so genuine internet drops
-on the underlying link aren't blamed on rayfish. Direct loss is always reported.
+on the underlying link aren't blamed on irohif. Direct loss is always reported.
 A per-run markdown table is saved under `results/`.
 
 ## First-run findings (4× DEV1-S in fr-par-1, the fleet this suite ran on then)
 
-- **ICMP burst and flood: 0% loss over the rayfish tunnel on every directed pair**
+- **ICMP burst and flood: 0% loss over the irohif tunnel on every directed pair**
   (12/12), matching the direct baseline. The datagram data path holds up under
   sustained ICMP load between cloud servers.
 - **Known limitation — iperf3 UDP over the tunnel returns no measurement.** The
@@ -63,7 +63,7 @@ A per-run markdown table is saved under `results/`.
 | `DURATION` | `10` | iperf3 seconds per run |
 | `PING_COUNT` | `1000` | ICMP burst packets (at `-i 0.01`) |
 | `FLOOD_COUNT` | `10000` | ICMP flood packets |
-| `MARGIN` | `0.5` | rayfish loss may exceed direct by this many pp before failing |
+| `MARGIN` | `0.5` | irohif loss may exceed direct by this many pp before failing |
 
 Plus the shared `REGION`/`SIZE`/`IMAGE`/`SSH_KEY`/`KEEP_STATE` overrides (see
 [`../README.md`](../README.md)).

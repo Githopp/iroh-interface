@@ -1,4 +1,4 @@
-//! `ray addr`: the node id and mesh address for an SSH ed25519 public key.
+//! `irohif addr`: the node id and mesh address for an SSH ed25519 public key.
 //!
 //! Purely local arithmetic — the daemon is never contacted — because this is
 //! the computation a NixOS configuration repeats at evaluation time with
@@ -13,12 +13,12 @@ use std::str::FromStr;
 use anyhow::Context;
 
 use crate::*;
-use rayfish::ssh_key;
+use iroh_interface::ssh_key;
 
 /// The key read when the command is given no argument.
 pub(crate) const HOST_KEY_PATH: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 
-/// What `ray addr` prints, in both formats. The field names are the JSON keys.
+/// What `irohif addr` prints, in both formats. The field names are the JSON keys.
 #[derive(serde::Serialize)]
 struct AddrOutput {
     ssh_key: String,
@@ -34,7 +34,7 @@ impl fmt::Display for AddrOutput {
     }
 }
 
-/// `ray addr [KEY]`.
+/// `irohif addr [KEY]`.
 pub(crate) fn cmd_addr(args: &[String]) -> Result<()> {
     let id = resolve_key(args)?;
     printout(&AddrOutput {
@@ -91,7 +91,7 @@ mod tests {
     const KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C vec1";
     const HEX: &str = "b9b0eb7123336b5a3d5f87adb4b10d9456785d8ad67b1245db4d59843b19fe82";
-    const ADDRESS: &str = "2d4:5111:8b9b:5e30:3557:2cd0:7825:67b";
+    const ADDRESS: &str = "2ac:7ac7:48c0:c095:656b:f3ae:3aa:52b3";
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()

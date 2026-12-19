@@ -1,8 +1,8 @@
-// The daemon's modules live in the `rayfish` library crate (`src/lib.rs`) so
+// The daemon's modules live in the `irohif` library crate (`src/lib.rs`) so
 // integration tests and benchmarks can reach them; this binary is the CLI/IPC
 // client built on top.
-use rayfish::term::{layout, picker, progress, style};
-use rayfish::{
+use iroh_interface::term::{layout, picker, progress, style};
+use iroh_interface::{
     DNS_DOMAIN, config, daemon, firewall, hostname, invite, ipc, membership, shutdown, stats,
 };
 
@@ -13,7 +13,7 @@ use std::sync::{Arc, atomic};
 use anyhow::{Context, Result};
 use clap::{FromArgMatches, Parser, Subcommand};
 use iroh::EndpointId;
-use ray_proto::settings::node_key_help;
+use irohif_proto::settings::node_key_help;
 
 use membership::GroupMode;
 
@@ -118,7 +118,7 @@ fn print_pending_requests(
 ///
 /// `--json` used to be a `global = true` flag on `Cli`, which meant every one of
 /// the 44 commands accepted it and the 30-odd that render no JSON ignored it in
-/// silence (`ray version --json` printed the same plain text). It is now declared
+/// silence (`irohif version --json` printed the same plain text). It is now declared
 /// only on the commands that honour it, so the parser rejects it elsewhere. This
 /// funnels those per-command flags into the one `JSON_FLAG` read by `printout`
 /// and the interactive firewall pending command.
@@ -227,7 +227,7 @@ async fn run() -> Result<()> {
             check_root();
             install_panic_hook();
             #[cfg(windows)]
-            if rayfish::windows_service::run_if_service()? {
+            if iroh_interface::windows_service::run_if_service()? {
                 return Ok(());
             }
             let token = shutdown::token();
@@ -256,7 +256,7 @@ async fn run() -> Result<()> {
         Command::Accept { network, id } => ipc_accept_request(&network, &id).await,
         Command::Deny { network, id } => ipc_deny_request(&network, &id).await,
         // An action is a request-queue verb, a bare identity dials that peer,
-        // and with neither, show the queue, the same as `ray connections` did.
+        // and with neither, show the queue, the same as `irohif connections` did.
         // The two together parse (the positional fills, then the subcommand
         // does) and mean nothing, so they are rejected rather than served by
         // dropping one.
@@ -270,7 +270,7 @@ async fn run() -> Result<()> {
             (None, None) => ipc_connections(None).await,
             (Some(action), None) => ipc_connections(Some(action)).await,
             (Some(_), Some(id)) => {
-                anyhow::bail!("`ray connect {id}` dials that peer; it takes no subcommand")
+                anyhow::bail!("`irohif connect {id}` dials that peer; it takes no subcommand")
             }
         },
         Command::Connections { action, json: _ } => ipc_connections(action).await,
@@ -314,7 +314,7 @@ async fn run() -> Result<()> {
         Command::Open { uri } => cmd_open(&uri).await,
         Command::Addr { key, json: _ } => cmd_addr(&key),
         Command::Version => {
-            println!("ray {FULL_VERSION}");
+            println!("irohif {FULL_VERSION}");
             Ok(())
         }
     }
@@ -327,7 +327,7 @@ async fn run() -> Result<()> {
 // daemon rather than writing the file client-side: on non-Linux, `config_dir()`
 // is derived from the process environment, so a CLI writing from a different
 // `HOME` than the service runs under would land the file where the daemon never
-// reads it (rayfish#94). The daemon writes its own config dir, sidestepping the
+// reads it (irohif#94). The daemon writes its own config dir, sidestepping the
 // divergence. This makes a running daemon a prerequisite.
 // ---------------------------------------------------------------------------
 
@@ -345,7 +345,7 @@ pub(crate) fn config_set(key: ipc::NodeKey, value: impl Into<String>) -> ipc::Ip
     }
 }
 
-/// `ray mdns on|off|scan`. The two toggles are the `mdns` settings key under
+/// `irohif mdns on|off|scan`. The two toggles are the `mdns` settings key under
 /// another name; `scan` is a read and goes its own way.
 async fn cmd_mdns(action: MdnsAction) -> Result<()> {
     if matches!(action, MdnsAction::Scan) {
@@ -358,7 +358,7 @@ async fn cmd_mdns(action: MdnsAction) -> Result<()> {
     .await
 }
 
-/// `ray dns on|off`: apply or remove Magic DNS without changing the data plane.
+/// `irohif dns on|off`: apply or remove Magic DNS without changing the data plane.
 async fn cmd_dns(action: DnsAction) -> Result<()> {
     ipc_mutate(config_set(
         ipc::NodeKey::Global(ipc::GlobalKey::Dns),
@@ -367,7 +367,7 @@ async fn cmd_dns(action: DnsAction) -> Result<()> {
     .await
 }
 
-/// `ray config get/set/unset`: view or change global daemon settings via the
+/// `irohif config get/set/unset`: view or change global daemon settings via the
 /// daemon (see the module note above on why writes are not client-side). Changes
 /// to relay/discovery/dns-upstreams all take effect on the next daemon restart.
 #[derive(serde::Serialize)]
@@ -428,7 +428,7 @@ async fn cmd_config(action: Option<ConfigAction>) -> Result<()> {
     }
 }
 
-/// Resolve a `ray config` key to the one the wire carries.
+/// Resolve a `irohif config` key to the one the wire carries.
 ///
 /// Reported here rather than by the daemon, with the registry's own wording:
 /// the key type makes an unknown key unrepresentable on the wire, so without
@@ -448,7 +448,7 @@ pub(crate) fn uid_for_user(user: &str) -> Option<u32> {
     {
         use std::{ffi::CString, mem::zeroed, ptr::null_mut};
         let cname = CString::new(user).ok()?;
-        // getpwnam_r, not getpwnam, for the same reason rayfish_gid uses
+        // getpwnam_r, not getpwnam, for the same reason irohif_gid uses
         // getgrnam_r: the legacy call's answer lives in a process-wide buffer
         // that any other lookup is allowed to move or free mid-read, which
         // corrupts the heap on musl when callers run concurrently.
@@ -478,7 +478,7 @@ pub(crate) fn uid_for_user(user: &str) -> Option<u32> {
     }
 }
 
-/// `ray set-operator <user>`: authorize a local user to run mutating ray
+/// `irohif set-operator <user>`: authorize a local user to run mutating irohif
 /// commands without sudo (Tailscale's `--operator` model). The daemon enforces
 /// that this call itself comes from root.
 async fn cmd_set_operator(user: &str) -> Result<()> {
@@ -486,11 +486,12 @@ async fn cmd_set_operator(user: &str) -> Result<()> {
     // daemon has no Windows equivalent of the root check that authorizes
     // `SetOperator` over IPC, so the check that matters (an elevated
     // Administrator) happens here, in the process that has the caller's token.
-    // This is the recovery path when the claim `ray up` makes goes to the wrong
+    // This is the recovery path when the claim `irohif up` makes goes to the wrong
     // account; the normal case never runs it.
     #[cfg(windows)]
     {
-        let sid = rayfish::windows_service::set_operator_account(std::ffi::OsStr::new(user))?;
+        let sid =
+            iroh_interface::windows_service::set_operator_account(std::ffi::OsStr::new(user))?;
         println!("operator set to {user} ({sid})");
         Ok(())
     }
@@ -515,31 +516,31 @@ mod tests {
     #[test]
     fn identityof_accepts_global_and_scoped_lookups() {
         for command in ["identityof", "whois"] {
-            let cli = Cli::try_parse_from(["ray", command, "build-box"]).unwrap();
+            let cli = Cli::try_parse_from(["irohif", command, "build-box"]).unwrap();
             assert!(matches!(
                 cli.command,
                 Command::Identityof { peer, hostname: None, json: false } if peer == "build-box"
             ));
-            let cli =
-                Cli::try_parse_from(["ray", command, "network-a", "build-box", "--json"]).unwrap();
+            let cli = Cli::try_parse_from(["irohif", command, "network-a", "build-box", "--json"])
+                .unwrap();
             assert!(matches!(
                 cli.command,
                 Command::Identityof { peer, hostname: Some(hostname), json: true }
                     if peer == "network-a" && hostname == "build-box"
             ));
             let identity = iroh::SecretKey::from([7; 32]).public().to_string();
-            let cli = Cli::try_parse_from(["ray", command, &identity, "--json"]).unwrap();
+            let cli = Cli::try_parse_from(["irohif", command, &identity, "--json"]).unwrap();
             assert!(matches!(
                 cli.command,
                 Command::Identityof { peer, hostname: None, json: true } if peer == identity
             ));
         }
-        assert!(Cli::try_parse_from(["ray", "identityof"]).is_err());
+        assert!(Cli::try_parse_from(["irohif", "identityof"]).is_err());
     }
 
     #[test]
     fn status_ip_flags_are_opt_in_and_accept_both_spellings() {
-        let cli = Cli::try_parse_from(["ray", "status"]).unwrap();
+        let cli = Cli::try_parse_from(["irohif", "status"]).unwrap();
         assert!(matches!(
             cli.command,
             Command::Status {
@@ -548,7 +549,7 @@ mod tests {
             }
         ));
         for flag in ["--with-ips", "--ips"] {
-            let cli = Cli::try_parse_from(["ray", "status", flag, "--json"]).unwrap();
+            let cli = Cli::try_parse_from(["irohif", "status", flag, "--json"]).unwrap();
             assert!(matches!(
                 cli.command,
                 Command::Status {
@@ -574,11 +575,11 @@ mod tests {
                 "=on",
             ] {
                 assert!(
-                    Cli::try_parse_from(["ray", "up", flag, assignment]).is_err(),
+                    Cli::try_parse_from(["irohif", "up", flag, assignment]).is_err(),
                     "{flag} {assignment}"
                 );
             }
-            assert!(Cli::try_parse_from(["ray", "up", flag]).is_err());
+            assert!(Cli::try_parse_from(["irohif", "up", flag]).is_err());
         }
     }
 

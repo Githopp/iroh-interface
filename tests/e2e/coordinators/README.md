@@ -7,8 +7,8 @@ coordinator and racing joins. Five hosts; shared plumbing lives in `tests/lib/`.
 
 ```
 srv-a  creates `coord`, coordinator (renames itself srv-aa in check 3)
-srv-b  member promoted with `ray admin add`, coordinator
-srv-c  member promoted with `ray admin add`, coordinator (renames itself srv-cc)
+srv-b  member promoted with `irohif admin add`, coordinator
+srv-c  member promoted with `irohif admin add`, coordinator (renames itself srv-cc)
 srv-d  member: watches for rollbacks, restarted in checks 3 and 4
 srv-e  member admitted and kicked by different coordinators, then the joiner
        of checks 5 and 6
@@ -34,9 +34,9 @@ srv-e  member admitted and kicked by different coordinators, then the joiner
    srv-d still holds the newer roster. srv-e, back online, leaves on the kick
    from check 2.
 4. **A restarted member keeps its network.** srv-d after `systemctl restart`,
-   `kill -9` and `ray down`/`ray up`: the network is in config and in status
+   `kill -9` and `irohif down`/`irohif up`: the network is in config and in status
    with the full roster, and the saved floor is present and never lower.
-5. **Racing joins.** srv-e runs `ray join <reusable key> --name ra` and
+5. **Racing joins.** srv-e runs `irohif join <reusable key> --name ra` and
    `--name rb` at once. Exactly one wins, the other is refused saying the
    network is already joined, status shows the network once, no config is
    saved for the losing name, and coordinators list srv-e once. Then a join
@@ -50,7 +50,7 @@ srv-e  member admitted and kicked by different coordinators, then the joiner
 6. **Leave and rejoin right away.** srv-e joins as `coord`, then leaves and
    rejoins under the same name with a new hostname. After 30 s every host has
    `srv-ee` and no `srv-e` or `-1` duplicate, srv-e's roster matches srv-aa's,
-   `srv-ee.coord.ray` answers, `srv-e.coord.ray` resolves nowhere (allowing
+   `srv-ee.coord.iroh` answers, `srv-e.coord.iroh` resolves nowhere (allowing
    one group poll), and srv-e logs no clash with the old instance. The leave
    and rejoin run in one SSH command, but whether a member reconverges between
    them is a race, so the stale-name failure below shows up in some runs only.
@@ -58,7 +58,7 @@ srv-e  member admitted and kicked by different coordinators, then the joiner
 ## Known failure
 
 A member that sees a peer leave and rejoin under a new hostname before it has
-reconverged keeps answering the old `.ray` name. The member seats the rejoiner
+reconverged keeps answering the old `.iroh` name. The member seats the rejoiner
 itself on its hello (`admit_approved_member`), and `dns::update_hostname` adds
 the new name without dropping the old one for that address. The next signed
 record then matches the member's roster, so it only raises the floor and

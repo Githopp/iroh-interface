@@ -1,4 +1,4 @@
-binary := "ray"
+binary := "irohif"
 user := "root"
 
 # Build the Rust workspace.

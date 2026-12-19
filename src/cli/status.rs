@@ -33,8 +33,8 @@ pub(crate) fn print_error(title: &str, detail: &str, hint: Option<&str>) {
 /// non-zero.
 ///
 /// The daemon rejecting a request is a failed command, and a CLI that says so on
-/// stderr alone is one no script can check: `ray join` on a spent invite, or
-/// `ray exit-node use` on a gateway that cannot carry IPv6, printed the reason
+/// stderr alone is one no script can check: `irohif join` on a spent invite, or
+/// `irohif exit-node use` on a gateway that cannot carry IPv6, printed the reason
 /// and exited 0 exactly like a success. Returns `!`, so it drops into a match arm
 /// of any type.
 pub(crate) fn fail_with(title: &str, detail: &str) -> ! {
@@ -54,7 +54,7 @@ pub(crate) fn fail_unexpected(reply: &impl std::fmt::Debug) -> ! {
         "unexpected reply from the daemon",
         &unexpected_detail(reply),
         Some(
-            "the CLI and the daemon are probably different versions: restart the daemon (systemctl restart rayfish)",
+            "the CLI and the daemon are probably different versions: restart the daemon (systemctl restart irohif)",
         ),
     );
     std::process::exit(1);
@@ -120,11 +120,11 @@ pub(crate) fn unexpected_detail(reply: &impl std::fmt::Debug) -> String {
 pub(crate) fn infer_hint(message: &str) -> Option<String> {
     let m = message.to_lowercase();
     if m.contains("daemon") && (m.contains("not running") || m.contains("connect")) {
-        Some("start the daemon: systemctl start rayfish".into())
+        Some("start the daemon: systemctl start irohif".into())
     } else if m.contains("expired") || m.contains("invite") {
-        Some("ask the coordinator for a fresh code: ray invite <net>".into())
+        Some("ask the coordinator for a fresh code: irohif invite <net>".into())
     } else if m.contains("root") || m.contains("permission") || m.contains("operator") {
-        Some("run with sudo, or `sudo ray set-operator <you>` once".into())
+        Some("run with sudo, or `sudo irohif set-operator <you>` once".into())
     } else if m.contains("hostname") && m.contains("collision") {
         Some("pick another name: --hostname <name>".into())
     } else {
@@ -134,8 +134,8 @@ pub(crate) fn infer_hint(message: &str) -> Option<String> {
 
 /// Render a "next steps" footer: an aligned list of suggested commands.
 /// ```text
-///     next  ray status   see who's online
-///           ray up       activate the VPN
+///     next  irohif status   see who's online
+///           irohif up       activate the VPN
 /// ```
 pub(crate) fn print_next(steps: &[(&str, &str)]) {
     let rows: Vec<Vec<layout::Cell>> = steps
@@ -206,17 +206,19 @@ fn print_not_authorized() {
     println!();
     println!(
         "  {}",
-        style::red("✗ not authorized to query the rayfish service")
+        style::red("✗ not authorized to query the irohif service")
     );
     #[cfg(windows)]
     println!(
         "  {}",
-        style::faint("grant access from an Administrator terminal with: ray set-operator <user>")
+        style::faint(
+            "grant access from an Administrator terminal with: irohif set-operator <user>"
+        )
     );
     #[cfg(unix)]
     println!(
         "  {}",
-        style::faint("grant access with: sudo ray set-operator <user>")
+        style::faint("grant access with: sudo irohif set-operator <user>")
     );
     println!();
 }
@@ -278,7 +280,7 @@ impl DisplayOut for StatusOutput<'_> {
         let json = &self.json;
         let networks = json.networks;
         let with_ips = self.with_ips;
-        // Header: rayfish ● up    mDNS on    endpoint k7f2…9qx4
+        // Header: irohif ● up    mDNS on    endpoint k7f2…9qx4
         let state = if json.active {
             format!("{} {}", style::dot_online(), style::value("up"))
         } else {
@@ -292,14 +294,14 @@ impl DisplayOut for StatusOutput<'_> {
         println!();
         println!(
             "  {}  {}      {}      {} {}",
-            style::bold("rayfish"),
+            style::bold("irohif"),
             state,
             mdns,
             style::label("endpoint"),
             style::value(&self.endpoint_id.fmt_short().to_string()),
         );
         if !json.active {
-            println!("  {}", style::faint("run `ray up` to activate"));
+            println!("  {}", style::faint("run `irohif up` to activate"));
         }
         if let Some(identity) = json.identity.as_deref() {
             println!("  {} {}", style::label("identity"), style::rose(identity));
@@ -394,7 +396,7 @@ impl DisplayOut for StatusOutput<'_> {
             );
             println!(
                 "  {}",
-                style::faint("run `systemctl restart rayfish` to run the new binary in the daemon"),
+                style::faint("run `systemctl restart irohif` to run the new binary in the daemon"),
             );
         }
         println!();
@@ -435,7 +437,7 @@ pub(crate) async fn ipc_status(with_ips: bool) -> Result<()> {
             // No address here: it derives from our identity, which this path
             // deliberately does not load (the daemon is down and the config is
             // all we have). The name and member count are what the listing is
-            // for; `ray status --with-ips` with the daemon up prints the address.
+            // for; `irohif status --with-ips` with the daemon up prints the address.
             println!("{}", saved_network_line(net));
         }
         println!();
@@ -508,11 +510,11 @@ pub(crate) async fn ipc_status(with_ips: bool) -> Result<()> {
     Ok(())
 }
 
-/// How many LAN neighbours `ray status` lists before deferring to `ray mdns
+/// How many LAN neighbours `irohif status` lists before deferring to `irohif mdns
 /// scan`. A busy office LAN shouldn't push your networks off the screen.
 const NEARBY_SHOWN: usize = 5;
 
-/// Render the "nearby" block: rayfish nodes seen on this LAN that we are not
+/// Render the "nearby" block: irohif nodes seen on this LAN that we are not
 /// already on a network with. Prints nothing when there are none, so the common
 /// case (no strangers around) leaves status exactly as it was.
 fn print_nearby(peers: &[ipc::LanPeerInfo], with_ips: bool) {
@@ -530,14 +532,14 @@ fn print_nearby(peers: &[ipc::LanPeerInfo], with_ips: bool) {
         println!(
             "    {}",
             style::faint(&format!(
-                "and {} more — see them with: ray mdns scan",
+                "and {} more — see them with: irohif mdns scan",
                 peers.len() - NEARBY_SHOWN
             ))
         );
     }
     println!(
         "    {}",
-        style::faint("link up with: ray connect <peer> (they approve it)")
+        style::faint("link up with: irohif connect <peer> (they approve it)")
     );
 }
 
@@ -647,7 +649,7 @@ fn mode_label(mode: Option<GroupMode>) -> &'static str {
     }
 }
 
-/// One line of the listing `ray status` prints when the daemon is not running:
+/// One line of the listing `irohif status` prints when the daemon is not running:
 /// everything the saved config alone can say about a network.
 ///
 /// A static network's roster is the declarative file, so its own peer list is
@@ -705,7 +707,7 @@ fn network_header(net: &ipc::NetworkStatus, live: Liveness, with_ips: bool) -> S
         }
     }
     // Just the hostname: the network name is already the block header, so the
-    // `.{network}.ray` suffix would only repeat it.
+    // `.{network}.iroh` suffix would only repeat it.
     if let Some(ref dns) = net.my_hostname {
         let _ = write!(out, "   {}", style::value(dns));
     }
@@ -754,7 +756,7 @@ fn network_header(net: &ipc::NetworkStatus, live: Liveness, with_ips: bool) -> S
             "\n    {}",
             style::faint(&format!(
                 "runs mesh protocol v{}, this build speaks v{}: no peer on it is reachable. \
-                 Update rayfish so both sides match.",
+                 Update irohif so both sides match.",
                 m.network, m.ours
             )),
         );
@@ -769,7 +771,7 @@ fn print_network(net: &ipc::NetworkStatus, with_ips: bool) {
 
 /// Render one network block: header with optional IP, aligned peer table,
 /// and the shareable join code
-/// (suppressed for direct `ray connect` networks).
+/// (suppressed for direct `irohif connect` networks).
 ///
 /// Shared by live networks and by the ones still being restored, so a group does
 /// not change shape the moment its coordinator answers. `note`, when given, is a
@@ -821,7 +823,7 @@ fn network_block(
         let _ = writeln!(out, "{}", indent(&layout::columns(&rows, 3), 4));
     }
 
-    // join code. Direct (`ray connect`) networks have no shareable room id, and a
+    // join code. Direct (`irohif connect`) networks have no shareable room id, and a
     // static mesh has no join code at all (its roster is a local file, not
     // something another node redeems), so both suppress the line.
     if let Some(ref key) = net.network_key
@@ -1008,7 +1010,7 @@ struct PeerRowFormat {
 /// rides its parent row), and the network's coordinator carries a `·coord·`
 /// marker. No ownership marker: an own device always nests under your own parent
 /// row, which already names you, so a per-device `(your device)` would just
-/// repeat it. The host is the bare hostname (no `.{network}.ray`): the
+/// repeat it. The host is the bare hostname (no `.{network}.iroh`): the
 /// header names the network.
 fn device_row(
     peer: &ipc::PeerStatus,
@@ -1116,12 +1118,12 @@ fn device_row(
             ]
         }
         // Offline, but a dial hit the mesh-version gate: flag it as incompatible
-        // (with an "update rayfish" nudge) rather than a plain offline peer.
+        // (with an "update irohif" nudge) rather than a plain offline peer.
         None if peer.incompatible => vec![
             name,
             layout::Cell::new("—", style::faint("—")),
             layout::Cell::right("incompatible", style::red("incompatible")),
-            layout::Cell::new("update rayfish", style::faint("update rayfish")),
+            layout::Cell::new("update irohif", style::faint("update irohif")),
         ],
         // No live connection: idle (presumed reachable, dialed on demand) vs a
         // confirmed-offline peer whose last reach failed.
@@ -1175,14 +1177,14 @@ fn print_pending_summary(
             pending.push((
                 net.pending_suggestions,
                 pluralize(net.pending_suggestions, "firewall suggestion"),
-                format!("ray firewall pending {}", net.name),
+                format!("irohif firewall pending {}", net.name),
             ));
         }
         if net.pending_requests > 0 {
             pending.push((
                 net.pending_requests,
                 pluralize(net.pending_requests, "join request"),
-                format!("ray requests {}", net.name),
+                format!("irohif requests {}", net.name),
             ));
         }
     }
@@ -1190,14 +1192,14 @@ fn print_pending_summary(
         pending.push((
             pending_files,
             pluralize(pending_files, "file offer"),
-            "ray files".to_string(),
+            "irohif files".to_string(),
         ));
     }
     if pending_connects > 0 {
         pending.push((
             pending_connects,
             pluralize(pending_connects, "connection request"),
-            "ray connect".to_string(),
+            "irohif connect".to_string(),
         ));
     }
     if pending.is_empty() {
@@ -1219,8 +1221,8 @@ fn print_pending_summary(
     print!("{}", indent(&layout::columns(&rows, 3), 4));
 }
 
-/// `ray down`: put the daemon on standby (tear down the TUN, revert DNS, drop
-/// connections) while leaving the daemon process running so `ray up` can
+/// `irohif down`: put the daemon on standby (tear down the TUN, revert DNS, drop
+/// connections) while leaving the daemon process running so `irohif up` can
 /// reactivate it without root.
 pub(crate) async fn ipc_down() -> Result<()> {
     ipc_mutate(ipc::IpcMessage::Down).await
@@ -1567,7 +1569,7 @@ mod grouping_tests {
         let out = render(&net);
         assert!(out.contains("oldbox"));
         assert!(out.contains("incompatible"), "{out}");
-        assert!(out.contains("update rayfish"), "{out}");
+        assert!(out.contains("update irohif"), "{out}");
         assert!(!out.contains("offline"), "{out}");
     }
 
@@ -1587,7 +1589,7 @@ mod grouping_tests {
         // Both versions, so the reader can tell which side is behind.
         assert!(out.contains("v2"), "{out}");
         assert!(out.contains("v4"), "{out}");
-        assert!(out.contains("Update rayfish"), "{out}");
+        assert!(out.contains("Update irohif"), "{out}");
     }
 
     /// The same header on a healthy network carries none of that.
@@ -1599,7 +1601,7 @@ mod grouping_tests {
             false,
         );
         assert!(!out.contains("incompatible"), "{out}");
-        assert!(!out.contains("update rayfish"), "{out}");
+        assert!(!out.contains("update irohif"), "{out}");
     }
 
     #[test]
@@ -1672,7 +1674,7 @@ mod grouping_tests {
 
     /// A saved network the daemon never registered still has to appear. The
     /// daemon reports it (the CLI cannot read the daemon's config: on macOS it
-    /// is root-owned and `ray status` runs as someone else), and the reason it
+    /// is root-owned and `irohif status` runs as someone else), and the reason it
     /// carries is what the reader would otherwise have to go find in the log.
     #[test]
     fn lists_a_saved_network_the_daemon_never_registered() {

@@ -62,7 +62,7 @@ impl NetworkRegistry {
     /// spawned, `cancel` is cancelled, a handshake's worker is aborted, and
     /// nothing else is touched.
     ///
-    /// The handle is inserted before any peer is dialed, so `ray status` sees
+    /// The handle is inserted before any peer is dialed, so `irohif status` sees
     /// the network the moment it exists, and the coordinator handler is only
     /// exposed once its key, publisher and handle are all in place.
     #[must_use]

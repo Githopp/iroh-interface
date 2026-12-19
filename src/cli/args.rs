@@ -1,4 +1,4 @@
-//! The clap definitions for every `ray` command.
+//! The clap definitions for every `irohif` command.
 
 use std::path::PathBuf;
 
@@ -8,7 +8,7 @@ use crate::*;
 /// `build.rs` (e.g. `0.1.0 (abc12345)`). The SHA distinguishes nightly builds
 /// that share a crate version, and is what a tester quotes in a bug report.
 pub(crate) const FULL_VERSION: &str =
-    concat!(env!("CARGO_PKG_VERSION"), " (", env!("RAY_GIT_SHA"), ")");
+    concat!(env!("CARGO_PKG_VERSION"), " (", env!("IROHIF_GIT_SHA"), ")");
 
 /// The `on`/`off` domain shared by the toggle arguments. Suggestions, not a
 /// `value_parser`: these arguments also take `true`/`yes`/`1` (see
@@ -21,7 +21,7 @@ pub(crate) const ALLOW_DENY: [&str; 2] = ["allow", "deny"];
 
 #[derive(Parser)]
 #[command(
-    name = "ray",
+    name = "irohif",
     about = "P2P mesh VPN powered by iroh",
     version = FULL_VERSION
 )]
@@ -30,14 +30,14 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-// Every `ray` command. Kept as a plain comment, not a doc comment: clap reads a
+// Every `irohif` command. Kept as a plain comment, not a doc comment: clap reads a
 // doc comment on a `Subcommand` enum as the parent command's `about`, which
-// would replace the one-line description of `ray` itself.
+// would replace the one-line description of `irohif` itself.
 //
 // The dynamic-membership commands — `create`, `join`, `invite`, `pair` and
 // their kin — are `hide = true`: this build's mesh is declared in a config
 // file rather than created from the CLI, so they still parse for old scripts
-// but no longer appear in `ray --help` or tab completion.
+// but no longer appear in `irohif --help` or tab completion.
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Create a new network and wait for peers
@@ -50,10 +50,10 @@ pub(crate) enum Command {
         /// Explicitly create a closed (gated) network. This is the default.
         #[arg(long)]
         closed: bool,
-        /// Network name used in DNS (e.g. "gaming" → alice.gaming.ray). Random if not set
+        /// Network name used in DNS (e.g. "gaming" → alice.gaming.iroh). Random if not set
         #[arg(long)]
         name: Option<String>,
-        /// Your hostname within the network (e.g. "alice" → alice.gaming.ray). Defaults to this machine's hostname
+        /// Your hostname within the network (e.g. "alice" → alice.gaming.iroh). Defaults to this machine's hostname
         #[arg(long)]
         hostname: Option<String>,
         /// Route traffic through Tor (requires running Tor daemon with ControlPort 9051)
@@ -71,7 +71,7 @@ pub(crate) enum Command {
         /// Optional local alias for the network
         #[arg(long)]
         name: Option<String>,
-        /// Your hostname within the network (e.g. "bob" → bob.gaming.ray). Defaults to this machine's hostname
+        /// Your hostname within the network (e.g. "bob" → bob.gaming.iroh). Defaults to this machine's hostname
         #[arg(long)]
         hostname: Option<String>,
         /// Route traffic through Tor (requires running Tor daemon with ControlPort 9051)
@@ -79,7 +79,7 @@ pub(crate) enum Command {
         tor: bool,
         /// Auto-install coordinator-suggested firewall rules on this network
         /// without a manual review queue (managed node, e.g. a server). Without
-        /// it, suggestions queue for `ray firewall accept`.
+        /// it, suggestions queue for `irohif firewall accept`.
         #[arg(long)]
         auto_accept_firewall: bool,
         /// Assign the joined network to a local group/folder
@@ -174,7 +174,7 @@ pub(crate) enum Command {
             value_name = "KEY[=VALUE]",
             long_help = key_long_help(
                 "Persist a setting after startup. Repeat for multiple settings; a bare key means on.\n\
-                 Uses the same values and restart requirements as `ray config set`.\n\
+                 Uses the same values and restart requirements as `irohif config set`.\n\
                  Settings are applied in order; a failure leaves earlier settings applied."
             ),
             add = complete::node_settings_keys()
@@ -184,7 +184,7 @@ pub(crate) enum Command {
     /// Standby: take the data plane offline, staying connected to peers
     ///
     /// Drops the TUN link and Magic DNS. Peer connections stay up, so coming
-    /// back with `ray up` does not have to redial anyone.
+    /// back with `irohif up` does not have to redial anyone.
     Down,
     /// Set up tab completion for your shell
     ///
@@ -240,7 +240,7 @@ pub(crate) enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// The old spelling of `ray requests <network> accept <name>`.
+    /// The old spelling of `irohif requests <network> accept <name>`.
     #[command(hide = true)]
     Accept {
         /// Network name
@@ -250,7 +250,7 @@ pub(crate) enum Command {
         #[arg(add = complete::join_requests())]
         id: String,
     },
-    /// The old spelling of `ray requests <network> deny <name>`.
+    /// The old spelling of `irohif requests <network> deny <name>`.
     #[command(hide = true)]
     Deny {
         /// Network name
@@ -262,15 +262,15 @@ pub(crate) enum Command {
     },
     /// Request a direct link, or review incoming ones
     ///
-    /// `ray connect <identity>` asks that peer for a direct 2-peer network,
-    /// with no room id or invite code needed; they run `ray connect approve` to
-    /// accept it. Share yours from `ray status`. With no argument, lists the
+    /// `irohif connect <identity>` asks that peer for a direct 2-peer network,
+    /// with no room id or invite code needed; they run `irohif connect approve` to
+    /// accept it. Share yours from `irohif status`. With no argument, lists the
     /// requests waiting on you.
     #[command(hide = true)]
     Connect {
         #[command(subcommand)]
         action: Option<ConnectAction>,
-        /// The peer's identity (from their `ray status` or `ray identityof`)
+        /// The peer's identity (from their `irohif status` or `irohif identityof`)
         peer: Option<String>,
         /// Your hostname on the resulting network (defaults to your set name)
         ///
@@ -283,7 +283,7 @@ pub(crate) enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// The old spelling of `ray connect list` / `ray connect approve`.
+    /// The old spelling of `irohif connect list` / `irohif connect approve`.
     #[command(hide = true)]
     Connections {
         #[command(subcommand)]
@@ -297,7 +297,7 @@ pub(crate) enum Command {
     /// The peer gets no reply, so it cannot tell a block from a full queue,
     /// though it can see you are online. Blocking a paired user's identity
     /// also covers their devices that appear in your networks. Membership of
-    /// shared networks is unaffected; `ray kick` removes a member.
+    /// shared networks is unaffected; `irohif kick` removes a member.
     #[command(hide = true)]
     Block {
         /// Identity or hostname of the peer
@@ -376,7 +376,7 @@ pub(crate) enum Command {
     /// Manage local, per-network aliases for peer identities
     ///
     /// A friendly name for a user identity. Node-local and display-only: shown
-    /// inline in `ray status`. Never published to the network.
+    /// inline in `irohif status`. Never published to the network.
     #[command(hide = true)]
     Alias {
         /// Network name
@@ -412,7 +412,7 @@ pub(crate) enum Command {
     ///
     /// The source address is what a bridged service sees as the client's
     /// address, for its own IP allowlist. Turn the bridge on or off with
-    /// `ray config set v4-bridge on|off`.
+    /// `irohif config set v4-bridge on|off`.
     #[command(name = "v4-bridge")]
     V4Bridge {
         /// Emit machine-readable JSON instead of styled text
@@ -425,20 +425,20 @@ pub(crate) enum Command {
         /// Network name
         #[arg(add = complete::networks())]
         network: String,
-        /// New hostname (e.g. "alice" → alice.network.ray)
+        /// New hostname (e.g. "alice" → alice.network.iroh)
         name: String,
     },
     /// Rename a network on this machine only
     ///
-    /// The name is what `ray` commands and Magic DNS use for the network here:
-    /// its hosts resolve as `<host>.<new-name>.ray` afterwards. Other members keep
+    /// The name is what `irohif` commands and Magic DNS use for the network here:
+    /// its hosts resolve as `<host>.<new-name>.iroh` afterwards. Other members keep
     /// their own name for it. A live network reconnects under the new name.
     #[command(hide = true)]
     Rename {
         /// Network name
         #[arg(add = complete::networks())]
         network: String,
-        /// New name (e.g. "lab" → alice.lab.ray)
+        /// New name (e.g. "lab" → alice.lab.iroh)
         new_name: String,
     },
     /// Print a host's identity string
@@ -446,7 +446,7 @@ pub(crate) enum Command {
     /// Resolves to the user identity if the device is paired, else the
     /// device's transport identity. Searches all networks; different identities sharing a name
     /// are listed in a table. The older `identityof <network> <hostname>` form
-    /// limits the lookup to one network. The identity is also what `ray
+    /// limits the lookup to one network. The identity is also what `irohif
     /// connect` takes. Requires a running daemon.
     #[command(hide = true, visible_alias = "whois")]
     Identityof {
@@ -480,7 +480,7 @@ pub(crate) enum Command {
     },
     /// View or change daemon settings
     ///
-    /// `ray config get` lists every key, `ray config set --help` describes them.
+    /// `irohif config get` lists every key, `irohif config set --help` describes them.
     Config {
         #[command(subcommand)]
         action: Option<ConfigAction>,
@@ -488,7 +488,7 @@ pub(crate) enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Authorize a user to run ray without sudo (requires root)
+    /// Authorize a user to run irohif without sudo (requires root)
     SetOperator {
         /// Username or numeric UID to grant operator access
         #[arg(value_hint = clap::ValueHint::Username)]
@@ -499,7 +499,7 @@ pub(crate) enum Command {
     Pair {
         #[command(subcommand)]
         action: Option<PairAction>,
-        /// Pairing ticket from the primary device (shorthand for `ray pair accept <ticket>`)
+        /// Pairing ticket from the primary device (shorthand for `irohif pair accept <ticket>`)
         ticket: Option<String>,
         /// Emit machine-readable JSON instead of styled text
         #[arg(long, global = true)]
@@ -511,17 +511,17 @@ pub(crate) enum Command {
     #[command(hide = true)]
     Unpair {
         /// Device to revoke: hostname, mesh IP, short id, or full endpoint id
-        /// (see `ray pair list`)
+        /// (see `irohif pair list`)
         #[arg(add = complete::paired_devices())]
         device: String,
     },
-    /// Handle a rayfish:// deep link (join or pair)
+    /// Handle an irohif:// deep link (join or pair)
     ///
     /// Hidden because it is what the desktop URI handler invokes, not something
     /// typed at a prompt.
     #[command(hide = true)]
     Open {
-        /// The rayfish:// URI, e.g. rayfish://join/<code> or rayfish://pair/<ticket>
+        /// The irohif:// URI, e.g. irohif://join/<code> or irohif://pair/<ticket>
         uri: String,
     },
     /// Show the node id and mesh address for an SSH ed25519 key
@@ -537,7 +537,7 @@ pub(crate) enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Print the rayfish version
+    /// Print the irohif version
     #[command(visible_alias = "ver")]
     Version,
 }
@@ -575,9 +575,9 @@ pub(crate) enum InviteAction {
         #[arg(long, conflicts_with = "reusable")]
         hostname: Option<String>,
         /// Mint a reusable (multi-use, expiring) key that rides the signed blob,
-        /// so any network-key holder can admit. Ideal for `ray join <key>
+        /// so any network-key holder can admit. Ideal for `irohif join <key>
         /// --hostname <h> --auto-accept-firewall` in deploy scripts. Revoke with
-        /// `ray invite <net> revoke <id>`.
+        /// `irohif invite <net> revoke <id>`.
         #[arg(long)]
         reusable: bool,
         /// Also render the invite as a scannable QR code (off by default, it
@@ -591,7 +591,7 @@ pub(crate) enum InviteAction {
     /// Revoke an unused invite by id
     #[command(visible_alias = "rm")]
     Revoke {
-        /// Invite id (from `ray invite <network> list`)
+        /// Invite id (from `irohif invite <network> list`)
         #[arg(add = complete::invite_ids())]
         id: String,
     },
@@ -676,7 +676,7 @@ pub(crate) enum GroupAction {
 pub(crate) enum AliasAction {
     /// Bind an alias to a user identity
     ///
-    /// `key` is an identity string (from `ray identityof`) or a
+    /// `key` is an identity string (from `irohif identityof`) or a
     /// currently-joined hostname, resolved to its identity.
     Set {
         /// Identity string or a joined hostname
@@ -722,7 +722,7 @@ pub(crate) enum ConnectAction {
     /// Approve a pending request
     ///
     /// Forms the direct 2-peer network. `accept` is an alias, so the admit verb
-    /// reads the same here as it does under `ray requests`.
+    /// reads the same here as it does under `irohif requests`.
     #[command(visible_aliases = ["ok", "accept"])]
     Approve {
         /// Hostname or short id of the requester
@@ -738,7 +738,7 @@ pub(crate) enum ConnectAction {
     },
 }
 
-/// `--help` text for a `ray config` key argument: the lead line plus the
+/// `--help` text for a `irohif config` key argument: the lead line plus the
 /// generated key list, so `-h` stays one line and `--help` names every key.
 pub(crate) fn key_long_help(lead: &str) -> String {
     format!("{lead}\n\n{}", node_key_help())
@@ -793,9 +793,9 @@ pub(crate) enum MdnsAction {
     On,
     /// Disable mDNS local peer discovery
     Off,
-    /// List rayfish nodes seen on this LAN
+    /// List irohif nodes seen on this LAN
     ///
-    /// Seeing a node grants it nothing: linking up still needs `ray connect`
+    /// Seeing a node grants it nothing: linking up still needs `irohif connect`
     /// and the other side's approval.
     Scan,
 }
@@ -803,11 +803,11 @@ pub(crate) enum MdnsAction {
 #[derive(Subcommand, strum::Display)]
 #[strum(serialize_all = "lowercase")]
 pub(crate) enum DnsAction {
-    /// Configure the system resolver for .ray names
+    /// Configure the system resolver for .iroh names
     On,
-    /// Resolve only explicit .ray names, without short-name search domains
+    /// Resolve only explicit .iroh names, without short-name search domains
     Partial,
-    /// Remove Rayfish's system DNS configuration
+    /// Remove irohif's system DNS configuration
     Off,
 }
 
@@ -896,7 +896,7 @@ pub(crate) enum FirewallAction {
     },
     /// Turn the firewall back on
     ///
-    /// Resumes enforcing rules and defaults. Undoes `ray firewall off`.
+    /// Resumes enforcing rules and defaults. Undoes `irohif firewall off`.
     #[command(visible_alias = "enable")]
     On,
     /// Allow every packet, bypassing all rules
@@ -905,7 +905,7 @@ pub(crate) enum FirewallAction {
     /// bypassing all rules and defaults (mesh membership still gates who can
     /// reach you; the anti-spoof check still runs). For simple setups that don't
     /// want a second firewall on top of the host/kernel one. Re-enable with
-    /// `ray firewall on`.
+    /// `irohif firewall on`.
     #[command(visible_alias = "disable")]
     Off,
     /// Coordinator: suggest rules for a subject host
@@ -970,7 +970,7 @@ pub(crate) enum ExitNodeAction {
     /// Let a peer route its internet traffic through this node
     ///
     /// The first `allow` turns this node into an exit node for the network;
-    /// activate it with `ray up`. `peer` is a hostname, mesh IP, short id, or
+    /// activate it with `irohif up`. `peer` is a hostname, mesh IP, short id, or
     /// `*` (any peer on the network).
     #[command(visible_alias = "ok")]
     Allow {
@@ -997,7 +997,7 @@ pub(crate) enum ExitNodeAction {
     /// Route this node's non-mesh traffic through an exit peer
     ///
     /// Per network. The peer must advertise an exit node (see
-    /// `ray exit-node status`). Takes effect on the next `ray up`.
+    /// `irohif exit-node status`). Takes effect on the next `irohif up`.
     Use {
         /// Network name
         #[arg(add = complete::networks())]

@@ -3,11 +3,11 @@
 
 use super::*;
 
-/// Look up the `rayfish` group's gid (Linux), if the group exists.
+/// Look up the `irohif` group's gid (Linux), if the group exists.
 #[cfg(target_os = "linux")]
-pub(super) fn rayfish_gid() -> Option<u32> {
+pub(super) fn irohif_gid() -> Option<u32> {
     use std::{ffi::CString, mem::zeroed, ptr::null_mut};
-    let name = CString::new("rayfish").ok()?;
+    let name = CString::new("irohif").ok()?;
     // getgrnam_r, never getgrnam: the legacy call returns a pointer into a
     // process-wide buffer that any concurrent getgr*/getpw* call is allowed
     // to move or free. Config saves run on many threads at once, and on musl
@@ -39,18 +39,14 @@ pub(super) fn rayfish_gid() -> Option<u32> {
     }
 }
 
-/// The group a config path is owned by: `rayfish` for a non-secret path when the
+/// The group a config path is owned by: `irohif` for a non-secret path when the
 /// group exists, otherwise root.
 #[cfg(target_os = "linux")]
 pub(super) fn owner_gid(secret: bool) -> u32 {
-    if secret {
-        0
-    } else {
-        rayfish_gid().unwrap_or(0)
-    }
+    if secret { 0 } else { irohif_gid().unwrap_or(0) }
 }
 
-/// Best-effort `chown` to root, with group `rayfish` for non-secret paths (or
+/// Best-effort `chown` to root, with group `irohif` for non-secret paths (or
 /// root for secret ones). No-op off Linux. Silent on failure so the daemon
 /// still starts if the group is missing.
 #[cfg(target_os = "linux")]
@@ -72,7 +68,7 @@ pub(super) fn ensure_dir(dir: &Path) -> Result<()> {
     crate::windows_security::ensure_protected_dir(dir)
 }
 
-/// Create `dir` (and parents) with restrictive perms: 0750 root:rayfish on
+/// Create `dir` (and parents) with restrictive perms: 0750 root:irohif on
 /// Unix. Idempotent.
 #[cfg(not(windows))]
 pub(super) fn ensure_dir(dir: &Path) -> Result<()> {
@@ -85,7 +81,7 @@ pub(super) fn ensure_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Resolve the `RAYFISH_CONFIG_DIR` override from its raw environment value. An
+/// Resolve the `IROHIF_CONFIG_DIR` override from its raw environment value. An
 /// unset *or empty* var means "no override": an exported-but-empty var is a
 /// common shell accident and must not resolve the config tree to the current
 /// directory. Split out from [`config_dir`] so it is testable without touching
@@ -96,8 +92,8 @@ pub(super) fn config_dir_override(raw: Option<OsString>) -> Option<PathBuf> {
 
 /// Config directory published by an embedder rather than by the environment.
 ///
-/// `ray-mobile`'s `Node::new` passes Android's `Context.getFilesDir()` here. It
-/// used to write that path into `RAYFISH_CONFIG_DIR` instead, which is a
+/// `irohif-mobile`'s `Node::new` passes Android's `Context.getFilesDir()` here. It
+/// used to write that path into `IROHIF_CONFIG_DIR` instead, which is a
 /// mutation of the process environment: undefined behaviour once any other
 /// thread is running, and in the lib tests it redirected a concurrent test's
 /// config reads between its own write and read. The directory is fixed for the
@@ -106,7 +102,7 @@ pub(super) fn config_dir_override(raw: Option<OsString>) -> Option<PathBuf> {
 /// for the discovery server).
 pub(super) static CONFIG_DIR_OVERRIDE: RwLock<Option<PathBuf>> = RwLock::new(None);
 
-/// Point every config read at `dir`, ahead of `RAYFISH_CONFIG_DIR`.
+/// Point every config read at `dir`, ahead of `IROHIF_CONFIG_DIR`.
 ///
 /// For embedders that know their config location at startup; the CLI and the
 /// daemon use the environment variable. Must run before any config or identity
@@ -173,7 +169,7 @@ pub(crate) fn set_thread_config_dir(dir: PathBuf) {
 }
 
 /// The embedder's [`set_config_dir_override`] followed by
-/// `RAYFISH_CONFIG_DIR`. Tests can override these per thread. `None` means the
+/// `IROHIF_CONFIG_DIR`. Tests can override these per thread. `None` means the
 /// platform default applies.
 pub(super) fn effective_override() -> Option<PathBuf> {
     #[cfg(test)]
@@ -185,38 +181,38 @@ pub(super) fn effective_override() -> Option<PathBuf> {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone(),
-        std::env::var_os("RAYFISH_CONFIG_DIR"),
+        std::env::var_os("IROHIF_CONFIG_DIR"),
     )
 }
 
-/// The platform's config location, before the `RAYFISH_CONFIG_DIR` override and
+/// The platform's config location, before the `IROHIF_CONFIG_DIR` override and
 /// without creating anything.
 ///
 /// This is always the *daemon's* directory, never the calling process's. macOS
 /// is where the difference bites: the daemon runs as root under launchd, so its
 /// config lives under `/var/root`, and resolving `dirs::config_dir()` in an
-/// unprivileged `ray` would name an empty directory in that user's home instead
+/// unprivileged `irohif` would name an empty directory in that user's home instead
 /// (and, through [`config_dir`], create it).
 pub(super) fn platform_config_dir() -> Result<PathBuf> {
     #[cfg(target_os = "linux")]
-    let dir = PathBuf::from("/etc/rayfish");
+    let dir = PathBuf::from("/etc/irohif");
     #[cfg(target_os = "freebsd")]
-    let dir = PathBuf::from("/usr/local/etc/rayfish");
+    let dir = PathBuf::from("/usr/local/etc/irohif");
     // Android without the override falls back to a fixed app-private path so the
     // library still compiles/runs standalone.
     #[cfg(target_os = "android")]
-    let dir = PathBuf::from("/data/local/tmp/rayfish");
+    let dir = PathBuf::from("/data/local/tmp/irohif");
     #[cfg(target_os = "macos")]
-    let dir = PathBuf::from("/var/root/Library/Application Support/rayfish");
+    let dir = PathBuf::from("/var/root/Library/Application Support/irohif");
     // Machine-wide, for the same reason macOS is: the daemon is a LocalSystem
     // service, and `dirs::config_dir()` would name that account's roaming
     // profile under `C:\Windows\system32\config\systemprofile` for the daemon
-    // and the operator's own `%APPDATA%` for `ray`.
+    // and the operator's own `%APPDATA%` for `irohif`.
     #[cfg(target_os = "windows")]
     let dir = std::env::var_os("PROGRAMDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
-        .join("rayfish");
+        .join("irohif");
     #[cfg(not(any(
         target_os = "linux",
         target_os = "android",
@@ -226,22 +222,22 @@ pub(super) fn platform_config_dir() -> Result<PathBuf> {
     )))]
     let dir = dirs::config_dir()
         .context("could not determine config directory")?
-        .join("rayfish");
+        .join("irohif");
     Ok(dir)
 }
 
-/// Base directory for all rayfish config + state. Created if missing.
+/// Base directory for all irohif config + state. Created if missing.
 ///
-/// `RAYFISH_CONFIG_DIR` overrides the platform default on every platform. The
+/// `IROHIF_CONFIG_DIR` overrides the platform default on every platform. The
 /// daemon and the CLI must agree on it, so setting it for one and not the other
 /// points them at different trees: export it in the service unit (or the daemon's
-/// environment) as well as the shell you run `ray` from.
+/// environment) as well as the shell you run `irohif` from.
 ///
-/// Platform defaults: Linux `/etc/rayfish` (system service location,
-/// root:rayfish), FreeBSD `/usr/local/etc/rayfish`, macOS the daemon's
-/// `/var/root/Library/Application Support/rayfish` (root-only; under launchd
+/// Platform defaults: Linux `/etc/irohif` (system service location,
+/// root:irohif), FreeBSD `/usr/local/etc/irohif`, macOS the daemon's
+/// `/var/root/Library/Application Support/irohif` (root-only; under launchd
 /// root's home is `/var/root`, not the home of whoever ran `sudo`), Android the
-/// app's `Context.getFilesDir()` (passed by `ray-mobile`'s `Node::new` through
+/// app's `Context.getFilesDir()` (passed by `irohif-mobile`'s `Node::new` through
 /// [`set_config_dir_override`], which outranks the variable).
 ///
 /// Use [`config_dir_for_read`] from anything that only reads: creating the tree
@@ -259,11 +255,11 @@ pub fn config_dir() -> Result<PathBuf> {
 /// Where the daemon keeps its content-addressed blob store: membership
 /// snapshots and file transfers in flight. Created if missing.
 ///
-/// On Linux it lives under `/var/lib/rayfish`, not the config tree: transfers
+/// On Linux it lives under `/var/lib/irohif`, not the config tree: transfers
 /// can be large, `/etc` is often on a small or read-only root filesystem, and
-/// the store is state, not configuration. A store left in `/etc/rayfish/blobs`
+/// the store is state, not configuration. A store left in `/etc/irohif/blobs`
 /// by an older release is moved on first start. Elsewhere, and whenever
-/// `RAYFISH_CONFIG_DIR` is set, it stays inside the config directory.
+/// `IROHIF_CONFIG_DIR` is set, it stays inside the config directory.
 pub fn blobs_dir() -> Result<PathBuf> {
     #[cfg(target_os = "linux")]
     if effective_override().is_none() {
@@ -288,7 +284,7 @@ pub fn blobs_dir() -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) const LINUX_STATE_DIR: &str = "/var/lib/rayfish";
+pub(super) const LINUX_STATE_DIR: &str = "/var/lib/irohif";
 
 /// Move a blob store from `old` to `new` and return the one to use. Across
 /// filesystems (a separate `/var`) the store is copied next to `new`, checked,

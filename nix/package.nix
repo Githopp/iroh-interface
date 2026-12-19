@@ -1,4 +1,4 @@
-# The `ray` daemon/CLI and `ray-cache` substituter, packaged.
+# The `irohif` daemon/CLI and `irohif-cache` substituter, packaged.
 #
 # The source is a fileset rather than the whole checkout: the root crate, the
 # two member crates it resolves by path, and the manifest/lock/build script are
@@ -8,7 +8,7 @@
 # `withTor` builds the same binary with the `tor` Cargo feature, which is what a
 # mesh carried over onion services and an exit node offering Tor egress need.
 # It is an argument rather than a separate file so `override` can turn it on for
-# one consumer — `services.rayfish.tor.transport.enable` does exactly that.
+# one consumer — `services.irohif.tor.transport.enable` does exactly that.
 {
   lib,
   rustPlatform,
@@ -17,9 +17,9 @@
 rustPlatform.buildRustPackage {
   # Two builds of one version, distinguishable in a store path and in the unit's
   # ExecStart: the -tor suffix is the only thing that differs.
-  pname = if withTor then "rayfish-tor" else "rayfish";
+  pname = if withTor then "irohif-tor" else "irohif";
 
-  # `ray version` prints the manifest's version, so take it from there rather
+  # `irohif version` prints the manifest's version, so take it from there rather
   # than keeping a second copy here that can drift.
   version = (lib.importTOML ../Cargo.toml).package.version;
 
@@ -39,8 +39,8 @@ rustPlatform.buildRustPackage {
       ../src
       # The workspace members, resolved by path from the root manifest: the
       # shared protocol types, and the mesh substituter.
-      ../ray-proto
-      ../ray-cache
+      ../irohif-proto
+      ../irohif-cache
     ];
   };
 
@@ -59,7 +59,7 @@ rustPlatform.buildRustPackage {
   buildFeatures = lib.optional withTor "tor";
 
   # Both binaries, and only binaries: `--workspace` covers every member
-  # (`ray-proto` has none, so the build produces `ray` and `ray-cache`), and
+  # (`irohif-proto` has none, so the build produces `irohif` and `irohif-cache`), and
   # `--bins` leaves the libraries and their doctests out. The install hook
   # copies whatever executables the build left in `target/release`, so both
   # end up in `$out/bin`.
@@ -83,9 +83,9 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "P2P mesh VPN powered by iroh: connect peers by cryptographic identity, not IP address";
     license = lib.licenses.mpl20;
-    # The `ray` CLI and daemon is the entry point; `ray-cache` is the
+    # The `irohif` CLI and daemon is the entry point; `irohif-cache` is the
     # substituter Nix points at, and is run as a service rather than by hand.
-    mainProgram = "ray";
+    mainProgram = "irohif";
     platforms = lib.platforms.linux;
   };
 }

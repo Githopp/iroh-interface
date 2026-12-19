@@ -1,4 +1,4 @@
-# rayfish flake.
+# iroh-interface flake.
 #
 # What this flake provides:
 #
@@ -7,9 +7,9 @@
 #                                pinning the Rust toolchain and the helpers the
 #                                build/test commands need.
 #   formatter.<system>           nixfmt, so `nix fmt` formats the Nix sources.
-#   packages.<system>.rayfish    the `ray` daemon/CLI binary, also exposed as
+#   packages.<system>.irohif     the `irohif` daemon/CLI binary, also exposed as
 #                                `packages.<system>.default`.
-#                                `packages.<system>.rayfish-tor` is the same
+#                                `packages.<system>.irohif-tor` is the same
 #                                version built with the `tor` Cargo feature: the
 #                                mesh transport over onion services, and an exit
 #                                node that offers Tor egress. The package takes
@@ -17,19 +17,19 @@
 #                                with `.override { withTor = true; }`.
 #   overlays.default             the same packages as an overlay, for a consumer
 #                                that wants them in its own package set
-#                                (`rayfish` and `rayfish-tor`).
+#                                (`irohif` and `irohif-tor`).
 #   lib                          pure-Nix mesh address helpers
 #                                (`lib.meshAddress`, `lib.meshAddressFull`), so
 #                                a declarative peer list can name a peer's
 #                                address at evaluation time, without a daemon.
-#   nixosModules.default         `services.rayfish`: the mesh, its peers and its
+#   nixosModules.default         `services.irohif`: the mesh, its peers and its
 #                                node settings declared in `configuration.nix`,
 #                                with this flake's binary as the default
-#                                package. Also `services.ray-cache`: the mesh as
+#                                package. Also `services.irohif-cache`: the mesh as
 #                                a Nix binary cache, one always-up loopback
 #                                substituter that asks the caches of the peers
 #                                that are online. One import, both modules. Also
-#                                exposed as `nixosModules.rayfish`.
+#                                exposed as `nixosModules.irohif`.
 #   checks.<system>.mesh-address pins those helpers to the vectors the Rust
 #                                derivation is tested against.
 #   checks.x86_64-linux.vm-mesh  three NixOS VMs on a test VLAN: two peers that
@@ -39,7 +39,7 @@
 #                                in.
 #   checks.x86_64-linux.vm-cache two NixOS VMs: one serves its store to the mesh
 #                                with harmonia, the other substitutes a path
-#                                from it through `ray-cache`, and the cache
+#                                from it through `irohif-cache`, and the cache
 #                                stays up (as a 404) when the serving peer goes
 #                                away.
 #   checks.x86_64-linux.vm-exit  three NixOS VMs on two VLANs: a gateway that
@@ -55,7 +55,7 @@
 # Supports x86_64-linux and aarch64-linux only; the VM test is wired for
 # x86_64-linux, the one system its driver is sure to run on here.
 {
-  description = "rayfish: declarative peer-to-peer mesh VPN over iroh";
+  description = "iroh-interface: declarative peer-to-peer mesh VPN over iroh";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -75,11 +75,11 @@
       # the same derivation of an address.
       meshLib = import ./nix/lib.nix { inherit lib; };
 
-      # `services.rayfish`, with the helpers above so a peer list can name the
+      # `services.irohif`, with the helpers above so a peer list can name the
       # addresses the daemon will use, and this flake's binary as the default
       # `package`: a consumer importing `nixosModules.default` gets the mesh
       # running on this flake's build without also having to wire the overlay.
-      # `services.ray-cache` comes with it, from `nix/cache-module.nix`: the one
+      # `services.irohif-cache` comes with it, from `nix/cache-module.nix`: the one
       # adoption path is a single import, and the cache module is useless
       # without the daemon beside it (it reads its peer list from the daemon's
       # socket, and defaults its own `package` to the daemon's).
@@ -92,11 +92,11 @@
         { pkgs, lib, ... }:
         {
           imports = [
-            (import ./nix/module.nix { rayfishLib = meshLib; })
+            (import ./nix/module.nix { irohifLib = meshLib; })
             (import ./nix/cache-module.nix)
           ];
 
-          services.rayfish.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          services.irohif.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };
     in
     {
@@ -104,39 +104,39 @@
       # system, e.g. when a peer list is built once per deploy.
       lib = meshLib;
 
-      # `nixosModules.default`: the module above — `services.rayfish` and, from
-      # `nix/cache-module.nix`, `services.ray-cache`. `rayfish` is the same
+      # `nixosModules.default`: the module above — `services.irohif` and, from
+      # `nix/cache-module.nix`, `services.irohif-cache`. `irohif` is the same
       # module under its own name, for a configuration that spells every module
       # out instead of taking the default.
       nixosModules = {
         default = nixosModule;
-        rayfish = nixosModule;
+        irohif = nixosModule;
       };
 
-      # `overlays.default`: `rayfish` in the consumer's package set, so
-      # `pkgs.rayfish` works after importing the overlay — and `rayfish-tor`,
+      # `overlays.default`: `irohif` in the consumer's package set, so
+      # `pkgs.irohif` works after importing the overlay — and `irohif-tor`,
       # the same package built with the `tor` Cargo feature, for a consumer that
       # wants that build without the module's `tor.transport` overriding it
       # first.
       overlays.default = final: prev: {
-        rayfish = final.callPackage ./nix/package.nix { };
-        rayfish-tor = final.callPackage ./nix/package.nix { withTor = true; };
+        irohif = final.callPackage ./nix/package.nix { };
+        irohif-tor = final.callPackage ./nix/package.nix { withTor = true; };
       };
 
       # `packages.<system>`: the built binary. `default` is the same derivation
-      # under the name `nix build .` looks for. `rayfish-tor` is that derivation
+      # under the name `nix build .` looks for. `irohif-tor` is that derivation
       # overridden into the Tor build: one version, two feature sets, and the
-      # same `ray` in both.
+      # same `irohif` in both.
       packages = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          rayfish = pkgs.callPackage ./nix/package.nix { };
+          irohif = pkgs.callPackage ./nix/package.nix { };
         in
         {
-          inherit rayfish;
-          rayfish-tor = rayfish.override { withTor = true; };
-          default = rayfish;
+          inherit irohif;
+          irohif-tor = irohif.override { withTor = true; };
+          default = irohif;
         }
       );
 
@@ -176,13 +176,13 @@
             # The pinned vectors. The uncompressed form is what nftables would
             # be handed, so it is pinned too.
             check "vector 1" \
-              "2d4:5111:8b9b:5e30:3557:2cd0:7825:67b" \
+              "2ac:7ac7:48c0:c095:656b:f3ae:3aa:52b3" \
               "${meshLib.meshAddress vec1}"
             check "vector 1, uncompressed" \
-              "02d4:5111:8b9b:5e30:3557:2cd0:7825:067b" \
+              "02ac:7ac7:48c0:c095:656b:f3ae:03aa:52b3" \
               "${meshLib.meshAddressFull vec1}"
             check "vector 2" \
-              "227:bcb7:9657:d7d6:8c0c:4550:8d9:74e3" \
+              "204:68c:6655:e9ff:c458:2945:805b:bbad" \
               "${meshLib.meshAddress vec2}"
 
             # The compression on its own, without a key or a hash in the way.
@@ -202,15 +202,15 @@
           # out of `nix flake check` elsewhere.
           vm-mesh = import ./nix/tests/mesh.nix {
             inherit pkgs lib meshLib;
-            rayfishModule = nixosModule;
+            irohifModule = nixosModule;
           };
 
-          # `vm-cache`: the same module plus `services.ray-cache` on two VMs, one
+          # `vm-cache`: the same module plus `services.irohif-cache` on two VMs, one
           # serving its store to the mesh with harmonia and the other
           # substituting a path from it through the router.
           vm-cache = import ./nix/tests/cache.nix {
             inherit pkgs lib meshLib;
-            rayfishModule = nixosModule;
+            irohifModule = nixosModule;
           };
 
           # `vm-exit`: the same module with an exit node. Three VMs on two
@@ -221,7 +221,7 @@
           # because the sandbox has no Tor network.
           vm-exit = import ./nix/tests/exit.nix {
             inherit pkgs lib meshLib;
-            rayfishModule = nixosModule;
+            irohifModule = nixosModule;
           };
         }
       );

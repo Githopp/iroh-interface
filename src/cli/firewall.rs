@@ -60,7 +60,7 @@ impl DisplayOut for PendingFirewallOutput<'_> {
     }
 }
 
-/// The packet a `ray firewall test` asked about, which its reply does not repeat.
+/// The packet a `irohif firewall test` asked about, which its reply does not repeat.
 struct Probe {
     direction: firewall::Direction,
     protocol: firewall::Protocol,
@@ -115,7 +115,7 @@ impl DisplayOut for FirewallTestOutput {
             }
             _ if self.decided_by == "disabled" => println!(
                 "  {}",
-                style::red("the firewall is off, so every packet passes (ray firewall on)")
+                style::red("the firewall is off, so every packet passes (irohif firewall on)")
             ),
             _ => {
                 println!(
@@ -216,7 +216,7 @@ pub(crate) async fn ipc_firewall(action: FirewallAction) -> Result<()> {
     Ok(())
 }
 
-/// `ray firewall test`: send the request [`to_ipc`] built and print the verdict.
+/// `irohif firewall test`: send the request [`to_ipc`] built and print the verdict.
 async fn ipc_firewall_test(req: ipc::IpcMessage, probe: Probe) -> Result<()> {
     match ipc_request(req).await? {
         ipc::IpcMessage::FirewallTestResult {
@@ -231,7 +231,7 @@ async fn ipc_firewall_test(req: ipc::IpcMessage, probe: Probe) -> Result<()> {
             networks,
             connected,
         } => {
-            // Name the rule's peer as `ray firewall show` does.
+            // Name the rule's peer as `irohif firewall show` does.
             if !json_enabled()
                 && let Some(rule) = &mut rule
                 && let Ok((self_id, statuses)) = ipc_status_full().await
@@ -266,13 +266,13 @@ async fn ipc_firewall_test(req: ipc::IpcMessage, probe: Probe) -> Result<()> {
     Ok(())
 }
 
-/// Map a `ray firewall` subcommand onto the IPC request that serves it. The
+/// Map a `irohif firewall` subcommand onto the IPC request that serves it. The
 /// single-value toggles carry no variant of their own: they name a settings key
 /// and hand the raw `on|off` / `allow|deny` word to the daemon, which parses it
 /// through the registry (`config::settings`). Kept as its own function so the
 /// mapping is unit-testable without a daemon.
 ///
-/// A bad word is still rejected here, by [`parse_on_off`]: `ray firewall` prints
+/// A bad word is still rejected here, by [`parse_on_off`]: `irohif firewall` prints
 /// a daemon error without failing the command, so a typo caught only
 /// server-side would exit 0 instead of 1.
 fn to_ipc(action: FirewallAction) -> Result<ipc::IpcMessage> {
@@ -311,8 +311,8 @@ fn to_ipc(action: FirewallAction) -> Result<ipc::IpcMessage> {
         }
         FirewallAction::Default { action } => {
             // Lowercased to match the daemon's own parse (`settings::apply_firewall`):
-            // otherwise `ray firewall default ALLOW` fails here while
-            // `ray config set firewall.default-in ALLOW`, the same setting, works.
+            // otherwise `irohif firewall default ALLOW` fails here while
+            // `irohif config set firewall.default-in ALLOW`, the same setting, works.
             let action = action.to_lowercase();
             action
                 .parse::<firewall::Action>()
@@ -400,7 +400,7 @@ pub(crate) fn render_firewall_rules(
 ) -> String {
     let mut out = String::from("\n");
     if default.is_some() {
-        // The rayfish firewall is separate from (and applies on top of) the host
+        // The irohif firewall is separate from (and applies on top of) the host
         // OS / kernel firewall; both must allow a packet for it to pass.
         out.push_str(&format!(
             "  {}\n\n",
@@ -411,7 +411,7 @@ pub(crate) fn render_firewall_rules(
         out.push_str(&format!(
             "  {}  {}\n\n",
             style::label("status     "),
-            style::red("disabled (all packets allowed; ray firewall on to re-enable)")
+            style::red("disabled (all packets allowed; irohif firewall on to re-enable)")
         ));
     }
     if let Some((inbound, outbound)) = default {
@@ -461,7 +461,7 @@ pub(crate) fn render_firewall_rules(
 /// The header of a rule table, one column per [`rule_row`] cell.
 const RULE_COLUMNS: &[&str] = &["#", "dir", "action", "proto", "port", "peer", "network", ""];
 
-/// One rule as a table row, numbered `index`, as `ray firewall show` numbers it.
+/// One rule as a table row, numbered `index`, as `irohif firewall show` numbers it.
 fn rule_row(index: usize, r: &ipc::FirewallRuleView) -> Vec<layout::Cell> {
     let direction = r.direction.to_string();
     let protocol = r.protocol.to_string();
@@ -493,7 +493,7 @@ fn rule_row(index: usize, r: &ipc::FirewallRuleView) -> Vec<layout::Cell> {
     ]
 }
 
-/// `ray firewall pending`: fetch the queued suggestions, then either run the
+/// `irohif firewall pending`: fetch the queued suggestions, then either run the
 /// interactive picker (TTY) or print a static table (piped / `--json`).
 pub(crate) async fn ipc_firewall_pending(network: &str) -> Result<()> {
     let pending = ipc_request(ipc::IpcMessage::FirewallPending {
@@ -504,7 +504,7 @@ pub(crate) async fn ipc_firewall_pending(network: &str) -> Result<()> {
         ipc::IpcMessage::FirewallPendingResponse { rules, .. } => rules,
         other => fail_reply("firewall pending", other),
     };
-    // Name each rule's machine as `ray firewall show` does; JSON keeps the
+    // Name each rule's machine as `irohif firewall show` does; JSON keeps the
     // short id. The rules themselves keep it too: the daemon matches on it.
     let status = match json_enabled() {
         true => None,
@@ -560,7 +560,7 @@ pub(crate) async fn ipc_firewall_pending(network: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether `ray firewall pending` opens the picker. It reads keys from stdin
+/// Whether `irohif firewall pending` opens the picker. It reads keys from stdin
 /// and draws on stdout, so it needs both to be a terminal; colour being off
 /// (`NO_COLOR`) is no reason to skip it, and colour being forced on a pipe is
 /// no reason to start it.
@@ -598,7 +598,7 @@ pub(crate) fn parse_suggest_token(spec: &str, flag: &str) -> Result<(String, Str
     Ok((peer.to_string(), ports.to_string()))
 }
 
-/// `ray firewall suggest`: read the network's current suggestions, merge the
+/// `irohif firewall suggest`: read the network's current suggestions, merge the
 /// requested subject edits, and publish the updated set (coordinator-only).
 pub(crate) async fn ipc_firewall_suggest(
     network: &str,
@@ -606,7 +606,7 @@ pub(crate) async fn ipc_firewall_suggest(
     allow: Vec<String>,
     deny: Vec<String>,
 ) -> Result<()> {
-    use ray_proto::HostSuggestions;
+    use irohif_proto::HostSuggestions;
 
     let mut suggestions = match ipc_request(ipc::IpcMessage::FirewallSuggestions {
         network: network.to_string(),
@@ -743,7 +743,7 @@ pub(crate) async fn cmd_identityof(peer: &str, hostname: Option<&str>) -> Result
 /// Resolve a joined hostname or local alias to `(identity, paired)` on one
 /// network: self matches by device identity; a peer prefers its user identity
 /// when paired, else its device endpoint id; local aliases resolve directly to
-/// their stored identity. Shared by `ray identityof` and `ray alias set`.
+/// their stored identity. Shared by `irohif identityof` and `irohif alias set`.
 pub(crate) fn resolve_host_identity(
     net: &ipc::NetworkStatus,
     self_id: &EndpointId,

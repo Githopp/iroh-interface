@@ -199,7 +199,10 @@ impl DisplayOut for InviteCreatedOutput<'_> {
         if show_qr {
             qr2term::print_qr(code).ok();
         }
-        print_next(&[(&format!("ray join {code}"), "the holder runs this to join")]);
+        print_next(&[(
+            &format!("irohif join {code}"),
+            "the holder runs this to join",
+        )]);
         if !show_qr {
             println!("  {}", style::faint("add --qr for a scannable QR code"));
         }
@@ -218,7 +221,7 @@ impl DisplayOut for InviteCreatedOutput<'_> {
             println!(
                 "  servers join unattended with: {}",
                 style::faint(&format!(
-                    "ray join {code} --hostname <h> --auto-accept-firewall"
+                    "irohif join {code} --hostname <h> --auto-accept-firewall"
                 ))
             );
         } else {
@@ -240,7 +243,7 @@ pub(crate) async fn ipc_requests(network: &str) -> Result<()> {
         ipc::IpcMessage::PendingRequests { requests } => print_pending_requests(
             &requests,
             "no pending join requests",
-            &format!("admit with: ray requests {network} accept <name>"),
+            &format!("admit with: irohif requests {network} accept <name>"),
         )?,
         other => fail_reply("error", other),
     }
@@ -273,7 +276,7 @@ impl DisplayOut for InvitationsOutput {
             println!("\n  {}\n", style::faint("no invitations"));
             return;
         }
-        let now = rayfish::membership::now_secs();
+        let now = iroh_interface::membership::now_secs();
         let rows = self
             .0
             .iter()
@@ -301,13 +304,13 @@ impl DisplayOut for InvitationsOutput {
         println!(
             "\n  {}",
             style::faint(
-                "join with: ray invitations accept <id>, or refuse with: ray invitations decline <id>"
+                "join with: irohif invitations accept <id>, or refuse with: irohif invitations decline <id>"
             )
         );
     }
 }
 
-/// `ray invitations [accept|decline]`: review private invitations and answer
+/// `irohif invitations [accept|decline]`: review private invitations and answer
 /// them. Nothing joins until the recipient accepts.
 pub(crate) async fn ipc_invitations(action: Option<InvitationAction>) -> Result<()> {
     let request = match action {

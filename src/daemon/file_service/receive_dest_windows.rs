@@ -2,7 +2,7 @@
 //! the requesting user could have written it themselves.
 //!
 //! The service runs as LocalSystem, but the directory comes from a local
-//! caller (`ray files accept -o`) and the file name from a peer. Writing
+//! caller (`irohif files accept -o`) and the file name from a peer. Writing
 //! through the caller's path as SYSTEM would let any user who may accept
 //! files drop one into `C:\Windows\System32`. The Unix writer answers that
 //! with a uid comparison; Windows has no single owner to compare, so the

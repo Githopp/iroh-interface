@@ -71,7 +71,7 @@ pub(crate) fn watch(_token: &CancellationToken) -> Option<Receiver<()>> {
 /// the loser's reads end, its watcher stops, and the caller puts its timer
 /// back.
 #[cfg(target_os = "linux")]
-const INSTANCE: &str = "rayfish";
+const INSTANCE: &str = "irohif";
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -263,7 +263,7 @@ mod tests {
 
     /// Its own instance name: the daemon's is fixed, and adopting the one a
     /// running daemon owns would have this test remove it on the way out.
-    const TEST_INSTANCE: &str = "rayfish_selftest";
+    const TEST_INSTANCE: &str = "irohif_selftest";
 
     /// The whole path, against the real kernel: enable the tracepoint, start
     /// listening, and expect to be told, then accept a connection on that same

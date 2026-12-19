@@ -1,4 +1,4 @@
-//! Private invitations this node has received (`ray invitations`).
+//! Private invitations this node has received (`irohif invitations`).
 //!
 //! An offer arrives on the connect channel from a network's coordinator and is
 //! only stored: joining needs the recipient's explicit accept. The inbox file
@@ -18,7 +18,7 @@ use super::inbound::Inbound;
 use super::*;
 use crate::invite::InviteCode;
 use crate::membership::now_secs;
-use ray_proto::ipc::{InvitationInfo, InvitationStatus, MachineHostname, NetworkName};
+use irohif_proto::ipc::{InvitationInfo, InvitationStatus, MachineHostname, NetworkName};
 
 /// An entry ages out this long after it arrived, answered or not: as long as
 /// a delivered invite lives.
@@ -421,7 +421,7 @@ impl ConnectService {
             return op_err(format!("declined, but blocking the sender failed: {e:#}"));
         }
         Ok(Done(format!(
-            "declined and blocked {} (undo with: ray unblock {coordinator})",
+            "declined and blocked {} (undo with: irohif unblock {coordinator})",
             coordinator.fmt_short()
         )))
     }

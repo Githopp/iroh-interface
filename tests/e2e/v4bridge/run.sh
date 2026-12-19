@@ -11,7 +11,7 @@
 # real host listener table and a real peer, which is why none of it is a unit
 # test:
 #   - a `0.0.0.0` service on srv-b answers srv-a at srv-b's mesh address, and
-#     carries a real HTTP payload, by IP and by `.ray` name;
+#     carries a real HTTP payload, by IP and by `.iroh` name;
 #   - the daemon is what holds that mesh address:port (the bridge, not the app);
 #   - the firewall still decides: denied before the rule, open after, with the
 #     bridge's listener up the whole time, so it is not a bypass;
@@ -19,10 +19,10 @@
 #   - a bridged port stays bridged across rescans (the bridge's own listener
 #     must not read back as the service having grown IPv6 support);
 #   - the bridge follows the service (stop -> released, start -> rebound), the
-#     `v4-bridge` setting, and the data plane (`ray down`/`up`).
+#     `v4-bridge` setting, and the data plane (`irohif down`/`up`).
 #
 # Reads tests/e2e/v4bridge/.servers (written by provision.sh). Does NOT modify
-# infra. Re-runnable (resets rayfish state each run unless KEEP_STATE=1).
+# infra. Re-runnable (resets irohif state each run unless KEEP_STATE=1).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -64,12 +64,12 @@ serve(){
 }
 unserve(){ on "$1" "pkill -f 'http.server $2'" >/dev/null 2>&1 || true; }
 
-# bridged <host> <mesh-ip> <port> : 1 if the ray daemon holds a listener on that
+# bridged <host> <mesh-ip> <port> : 1 if the irohif daemon holds a listener on that
 # mesh address and port, 0 otherwise. This is what separates "the bridge is up"
 # from "the peer can reach it": the firewall can close the second with the first
 # still true, and the two steps below turn on telling them apart.
 bridged(){
-  on "$1" "ss -ltnpH 2>/dev/null | grep -F '[$2]:$3 ' | grep -c '\"ray\"' || true" \
+  on "$1" "ss -ltnpH 2>/dev/null | grep -F '[$2]:$3 ' | grep -c '\"irohif\"' || true" \
     2>/dev/null | strip | tr -d '[:space:]'
 }
 
@@ -97,18 +97,18 @@ wait_all_ssh "$A" "$B"
 seed_known_hosts "$A" "$B"
 reset_state "$A" "$B"
 deploy_all "$ROOT" "$A" "$B"
-for h in "$A" "$B"; do on "$h" 'ray up' >/dev/null 2>&1 || true; done
+for h in "$A" "$B"; do on "$h" 'irohif up' >/dev/null 2>&1 || true; done
 wait_daemons "$A" "$B"
 
 # ---------------------------------------------------------------------------
 step "1. srv-a creates the closed network; srv-b joins via invite"
-CREATE="$(on "$A" "ray create --name $NET --hostname srv-a" | strip)"
+CREATE="$(on "$A" "irohif create --name $NET --hostname srv-a" | strip)"
 echo "$CREATE" | sed 's/^/   a| /'
 has_net "$A" "$NET" && pass "network '$NET' present on coordinator" || fail "create failed"
 
 INV_B="$(mint_invite "$A" "$NET" srv-b)"
 [[ -n "$INV_B" ]] && pass "minted invite for srv-b" || fail "invite mint failed"
-on "$B" "ray join $INV_B --hostname srv-b" 2>&1 | strip | sed 's/^/   b| /'
+on "$B" "irohif join $INV_B --hostname srv-b" 2>&1 | strip | sed 's/^/   b| /'
 wait_roster "$A" srv-b
 
 A_IP="$(my_ip "$A" "$NET")"; B_IP="$(my_ip "$B" "$NET")"
@@ -148,46 +148,46 @@ fw_denies "$A" "$B_IP" "$V4_PORT" "srv-a cannot reach a bridged port the firewal
 
 # ---------------------------------------------------------------------------
 step "4. with the port allowed, an IPv4-only service answers over the mesh"
-on "$B" "ray firewall add in allow -p tcp -P $V4_PORT" 2>&1 | strip | sed 's/^/   b| /'
+on "$B" "irohif firewall add in allow -p tcp -P $V4_PORT" 2>&1 | strip | sed 's/^/   b| /'
 fw_allows "$A" "$B_IP" "$V4_PORT" "srv-a reaches srv-b's 0.0.0.0 service over the mesh"
 
 # ---------------------------------------------------------------------------
-step "5. the bridge carries a real payload, by IP and by .ray name"
+step "5. the bridge carries a real payload, by IP and by .iroh name"
 # A SYN handshake only proves the accept. This proves the splice: a request goes
 # out over IPv6 and a body comes back from a server that never spoke IPv6.
 CODE="$(fetch "$A" "http://[$B_IP]:$V4_PORT/")"
 [[ "$CODE" == 200 ]] \
   && pass "srv-a: HTTP 200 from http://[$B_IP]:$V4_PORT/ (bytes both ways)" \
   || fail "srv-a: expected 200 over the bridge, got '$CODE'"
-if retry_until 60 "[[ \"\$(fetch '$A' 'http://srv-b.$NET.ray:$V4_PORT/')\" == 200 ]]"; then
-  pass "srv-a: HTTP 200 from http://srv-b.$NET.ray:$V4_PORT/ (Magic DNS + bridge)"
+if retry_until 60 "[[ \"\$(fetch '$A' 'http://srv-b.$NET.iroh:$V4_PORT/')\" == 200 ]]"; then
+  pass "srv-a: HTTP 200 from http://srv-b.$NET.iroh:$V4_PORT/ (Magic DNS + bridge)"
 else
-  fail "srv-a could not fetch the bridged port by .ray name"
+  fail "srv-a could not fetch the bridged port by .iroh name"
 fi
 
 # ---------------------------------------------------------------------------
-step "5b. ray v4-bridge names the port and the source address the service saw"
+step "5b. irohif v4-bridge names the port and the source address the service saw"
 # The service logs each client address first. A bridged connection arrives
-# from the host's own IPv4 address, and an allowlist built from `ray v4-bridge`
+# from the host's own IPv4 address, and an allowlist built from `irohif v4-bridge`
 # only works if it names that same address.
-V4B_JSON="$(on "$B" 'ray v4-bridge --json' 2>/dev/null | strip)"
+V4B_JSON="$(on "$B" 'irohif v4-bridge --json' 2>/dev/null | strip)"
 echo "$V4B_JSON" | jq -e --argjson p "$V4_PORT" \
   '.enabled and .running and (.ports | index($p) != null)' >/dev/null 2>&1 \
-  && pass "ray v4-bridge lists $V4_PORT as bridged" \
-  || fail "ray v4-bridge does not list $V4_PORT: $V4B_JSON"
+  && pass "irohif v4-bridge lists $V4_PORT as bridged" \
+  || fail "irohif v4-bridge does not list $V4_PORT: $V4B_JSON"
 HOST_V4="$(echo "$V4B_JSON" | jq -r '.host_v4 // "none"' 2>/dev/null)"
 SEEN="$(on "$B" "awk '/GET/ {ip=\$1} END {print ip}' /tmp/v4br_$V4_PORT.log" 2>/dev/null \
   | strip | tr -d '[:space:]')"
 [[ -n "$SEEN" && "$SEEN" == "$HOST_V4" ]] \
-  && pass "the service saw $SEEN, the source ray v4-bridge reports" \
-  || fail "the service saw '$SEEN' but ray v4-bridge reports '$HOST_V4'"
+  && pass "the service saw $SEEN, the source irohif v4-bridge reports" \
+  || fail "the service saw '$SEEN' but irohif v4-bridge reports '$HOST_V4'"
 
 # ---------------------------------------------------------------------------
 step "6. a loopback-only service is not bridged, even with its port allowed"
 # Binding 127.0.0.1 is a deliberate choice to stay off the network. The firewall
 # rule below removes the only other reason a probe could fail, so a CLOSED here
 # is the bridge declining, not the packet path.
-on "$B" "ray firewall add in allow -p tcp -P $LO_PORT" 2>&1 | strip | sed 's/^/   b| /'
+on "$B" "irohif firewall add in allow -p tcp -P $LO_PORT" 2>&1 | strip | sed 's/^/   b| /'
 [[ "$(bridged "$B" "$B_IP" "$LO_PORT")" == 0 ]] \
   && pass "the daemon holds no listener for the 127.0.0.1 service" \
   || fail "a loopback-only service was bridged onto the mesh address"
@@ -226,15 +226,15 @@ fi
 fw_allows "$A" "$B_IP" "$V4_PORT" "srv-a reaches it again"
 
 # ---------------------------------------------------------------------------
-step "10. ray config set v4-bridge off/on takes effect without a restart"
-on "$B" 'ray config set v4-bridge off' 2>&1 | strip | sed 's/^/   b| /'
+step "10. irohif config set v4-bridge off/on takes effect without a restart"
+on "$B" 'irohif config set v4-bridge off' 2>&1 | strip | sed 's/^/   b| /'
 if retry_until 30 "[[ \"\$(bridged '$B' '$B_IP' $V4_PORT)\" == 0 ]]"; then
   pass "'v4-bridge off' dropped the listener on a live daemon"
 else
   fail "'v4-bridge off' left the listener up"
 fi
 fw_denies "$A" "$B_IP" "$V4_PORT" "and srv-a can no longer reach the service"
-on "$B" 'ray config set v4-bridge on' 2>&1 | strip | sed 's/^/   b| /'
+on "$B" 'irohif config set v4-bridge on' 2>&1 | strip | sed 's/^/   b| /'
 if retry_until "$SETTLE" "[[ \"\$(bridged '$B' '$B_IP' $V4_PORT)\" == 1 ]]"; then
   pass "'v4-bridge on' brought it back"
 else
@@ -243,19 +243,19 @@ fi
 
 # ---------------------------------------------------------------------------
 step "11. the bridge lives and dies with the data plane"
-# It binds the mesh address, which goes down with the TUN, so `ray down` must
+# It binds the mesh address, which goes down with the TUN, so `irohif down` must
 # release it rather than leave a socket on an address that no longer exists.
-on "$B" 'ray down' 2>&1 | strip | sed 's/^/   b| /'
+on "$B" 'irohif down' 2>&1 | strip | sed 's/^/   b| /'
 if retry_until 30 "[[ \"\$(bridged '$B' '$B_IP' $V4_PORT)\" == 0 ]]"; then
-  pass "'ray down' released the bridged port"
+  pass "'irohif down' released the bridged port"
 else
-  fail "'ray down' left a listener on the mesh address"
+  fail "'irohif down' left a listener on the mesh address"
 fi
-on "$B" 'ray up' >/dev/null 2>&1 || true
+on "$B" 'irohif up' >/dev/null 2>&1 || true
 if retry_until "$SETTLE" "[[ \"\$(bridged '$B' '$B_IP' $V4_PORT)\" == 1 ]]"; then
-  pass "'ray up' brought the bridge back"
+  pass "'irohif up' brought the bridge back"
 else
-  fail "the bridge did not return after 'ray up'"
+  fail "the bridge did not return after 'irohif up'"
 fi
 
 # ---------------------------------------------------------------------------

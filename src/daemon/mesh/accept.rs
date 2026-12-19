@@ -216,17 +216,17 @@ pub(crate) fn stranger_may_send(msg: &ControlMsg) -> bool {
 }
 
 /// Whether admitting `joiner` onto this network should also hand it the network
-/// secret key (co-coordinator), the `ray connect` direct-link grant.
+/// secret key (co-coordinator), the `irohif connect` direct-link grant.
 ///
 /// A direct link is symmetric, so its one intended peer coordinates it too. The
 /// grant therefore follows the *peer* recorded when the link was minted, not the
-/// network's `direct` flag, which any later `ray requests accept` would ride
+/// network's `direct` flag, which any later `irohif requests accept` would ride
 /// into a key it was never offered.
 ///
 /// `direct_peer` is `None` on links minted before it was recorded, so those fall
 /// back to the old rule but only while we are still the sole member: that is the
 /// state a direct network sits in until its one peer arrives, and it keeps an
-/// in-flight `ray connect` from an older build working, while still refusing a
+/// in-flight `irohif connect` from an older build working, while still refusing a
 /// third peer on an already-formed link.
 pub(crate) fn grants_direct_key(
     net: &config::NetworkConfig,
@@ -276,7 +276,7 @@ pub(crate) enum HelloIdentity {
 /// *different* identity: a sender claiming its own transport key still hands us a
 /// `user_identity` we would otherwise store on its word alone.
 ///
-/// A nullified device (`ray unpair`) keeps its valid signature forever, so the
+/// A nullified device (`irohif unpair`) keeps its valid signature forever, so the
 /// revocation has to be applied here too: its binding is dropped, and a claim
 /// that rests on it is refused outright. `revoked` is asked across every network
 /// this node runs, because the binding it guards is daemon-wide.
@@ -329,7 +329,7 @@ fn restore_displaced_member(
 }
 
 impl CoordinatorAcceptState {
-    /// Whether `device_key` was nullified (`ray unpair`) on this network or on
+    /// Whether `device_key` was nullified (`irohif unpair`) on this network or on
     /// any other network this node runs. The user binding a cert earns is
     /// daemon-wide, so a revocation this network has not heard about yet still
     /// counts.
@@ -427,7 +427,7 @@ impl CoordinatorAcceptState {
                 self.handle_invite_used(peer_id, secret_hash).await;
                 None
             }
-            // A member left this one network in-band (`ray leave`). Prune it here
+            // A member left this one network in-band (`irohif leave`). Prune it here
             // (roster + republish) without disturbing the networks it still shares
             // with us over the same connection.
             ControlMsg::LeaveNetwork => {
@@ -496,7 +496,7 @@ impl CoordinatorAcceptState {
                 .await;
         }
 
-        // A peer pre-approved via `ray accept` is admitted directly.
+        // A peer pre-approved via `irohif accept` is admitted directly.
         let is_approved = self
             .state
             .read()
@@ -520,7 +520,7 @@ impl CoordinatorAcceptState {
         }
 
         // Unknown peer, no invite: open networks auto-admit; closed networks queue
-        // the request for live operator approval (`ray accept`).
+        // the request for live operator approval (`irohif accept`).
         let mode = self.state.read().unwrap().mode;
         match mode {
             GroupMode::Open => self
@@ -1007,14 +1007,14 @@ impl CoordinatorAcceptState {
             }
         };
 
-        // A direct (`ray connect`) network is a symmetric 2-peer link, so the
+        // A direct (`irohif connect`) network is a symmetric 2-peer link, so the
         // pre-approved requester is made a co-coordinator: marked coordinator in
         // the roster here and granted the network key over its connection below.
         //
         // Pinned to the peer the link was minted for (`direct_peer`), not to the
         // network's `direct` flag: the flag says the *network* is a direct link,
         // so on its own it handed the network key to anyone ever approved here,
-        // and a later `ray requests accept` on that network would give the key
+        // and a later `irohif requests accept` on that network would give the key
         // away without saying so.
         let grant_direct = was_approved
             && config::load_network(&self.network_name)
@@ -1075,7 +1075,7 @@ impl CoordinatorAcceptState {
         )
         .await;
 
-        // A direct (`ray connect`) link is symmetric, so the pre-approved requester
+        // A direct (`irohif connect`) link is symmetric, so the pre-approved requester
         // is made a co-coordinator. Hand it the network key inside the Welcome it is
         // already reading on the join stream (deterministic, no separate best-effort
         // stream that could be dropped or race its handler setup).
@@ -1120,7 +1120,7 @@ impl CoordinatorAcceptState {
         .await;
 
         // The key rode the Welcome above (see `direct_key`). Record the grant
-        // locally (mirrors `admin_add`) so our own `ray admin list` shows the peer
+        // locally (mirrors `admin_add`) so our own `irohif admin list` shows the peer
         // as a co-coordinator too.
         if grant_direct {
             let _ = config::update_network(&self.network_name, |net| {
@@ -1287,7 +1287,7 @@ impl CoordinatorAcceptState {
 }
 
 /// A member's hostname claim, or `None` when it is not a single valid label.
-/// The roster name becomes `<name>.<network>.ray`, so a claim like `web.prod`
+/// The roster name becomes `<name>.<network>.iroh`, so a claim like `web.prod`
 /// would otherwise answer for a host on another network.
 fn valid_claim(peer: EndpointId, hostname: Option<String>) -> Option<String> {
     let name = hostname?;
@@ -1393,7 +1393,7 @@ impl MemberAcceptState {
             // write into our approved list, and an entry there is not inert: the
             // sender's next `MeshHello` takes the `is_approved` branch below
             // straight into `admit_approved_member`, which seats it as a member
-            // at the IP *this message* chose, writes its `.ray` name, and
+            // at the IP *this message* chose, writes its `.iroh` name, and
             // registers its route. Same gate as `InviteShare`/`KickedFromNetwork`.
             ControlMsg::MemberApproved {
                 identity, hostname, ..
@@ -1463,7 +1463,7 @@ impl MemberAcceptState {
                 }
                 None
             }
-            // Our coordinator says we have been removed from this network (`ray
+            // Our coordinator says we have been removed from this network (`irohif
             // kick`). Act only on a kick from a coordinator (a stranger is ignored),
             // and treat it as a trigger, not authority: confirm against the signed
             // record and leave only if it no longer lists us. Off the demux loop:
@@ -2178,7 +2178,7 @@ pub(crate) struct ProtocolRouter {
     /// delegates the file and pairing arms to this; `Daemon` holds
     /// the same handle for the IPC-side file/pairing commands.
     files: Arc<FileService>,
-    /// `ray connect` state (pending/approved/outgoing maps) and the `CONNECT_ALPN`
+    /// `irohif connect` state (pending/approved/outgoing maps) and the `CONNECT_ALPN`
     /// accept arm. The accept loop delegates to this; `Daemon` holds the same
     /// handle for the IPC-side connect commands.
     connect: Arc<ConnectService>,
@@ -2214,7 +2214,7 @@ impl ProtocolRouter {
         self.conn_mngr.register(net_pubkey, handler);
     }
 
-    /// In-flight `ray ping` probe map (nonce → oneshot), owned by the driver.
+    /// In-flight `irohif ping` probe map (nonce → oneshot), owned by the driver.
     pub(crate) fn pending_pongs(&self) -> &Arc<DashMap<u64, tokio::sync::oneshot::Sender<()>>> {
         &self.conn_mngr.pending_pongs
     }
@@ -2295,7 +2295,7 @@ mod welcome_delivery_tests {
         }
         let session_id = |conn: &Connection| {
             let mut id = [0u8; 32];
-            conn.export_keying_material(&mut id, b"EXPORTER-rayfish-mesh-selection-v1", b"")
+            conn.export_keying_material(&mut id, b"EXPORTER-irohif-mesh-selection-v1", b"")
                 .unwrap();
             id
         };
@@ -2581,7 +2581,7 @@ mod direct_grant_tests {
     }
 
     /// The regression. A direct network approving a *second* peer later (via
-    /// `ray requests accept`) used to hand it the network key too, because the
+    /// `irohif requests accept`) used to hand it the network key too, because the
     /// grant keyed on the network being `direct` rather than on who the link was
     /// for. Nothing tells the user they just made a stranger a co-coordinator.
     #[test]
@@ -2713,7 +2713,7 @@ mod hello_identity_tests {
         );
     }
 
-    /// `ray unpair` cannot invalidate a signature, so the nullifier set is the
+    /// `irohif unpair` cannot invalidate a signature, so the nullifier set is the
     /// only thing standing between a revoked device and the user's rights. A
     /// still-valid revoked cert earns no binding, and a claim resting on it is
     /// refused rather than downgraded.

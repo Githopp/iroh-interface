@@ -7,8 +7,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use rayfish::exit_node::{ExitServer, disable, install_client_routing, teardown_client_routing};
-use rayfish::tun::{self, TunRead, TunWrite};
+use iroh_interface::exit_node::{
+    ExitServer, disable, install_client_routing, teardown_client_routing,
+};
+use iroh_interface::tun::{self, TunRead, TunWrite};
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
 
@@ -66,11 +68,11 @@ fn rewrite_address(packet: &mut [u8], offset: usize, address: Ipv6Addr) {
 #[ignore = "requires an isolated network namespace and CAP_NET_ADMIN"]
 async fn ipv6_client_and_gateway_round_trip() -> Result<()> {
     anyhow::ensure!(
-        std::env::var("RAYFISH_ISOLATED_KERNEL_TEST").as_deref() == Ok("1"),
+        std::env::var("IROHIF_ISOLATED_KERNEL_TEST").as_deref() == Ok("1"),
         "run tests/exit-ipv4-kernel.sh"
     );
     let dir = tempfile::tempdir()?;
-    rayfish::config::set_config_dir_override(dir.path().to_owned());
+    iroh_interface::config::set_config_dir_override(dir.path().to_owned());
     run(&["ip", "netns", "add", "internet"])?;
     run(&[
         "ip", "link", "add", "uplink", "type", "veth", "peer", "name", "remote",
@@ -187,7 +189,7 @@ async fn ipv6_client_and_gateway_round_trip() -> Result<()> {
     );
 
     let bypass = UdpSocket::bind("[::]:0").await?;
-    socket2::SockRef::from(&bypass).set_mark(rayfish::exit_node::SOCKET_MARK)?;
+    socket2::SockRef::from(&bypass).set_mark(iroh_interface::exit_node::SOCKET_MARK)?;
     bypass.send_to(b"underlay", "[2001:db8:2::1]:9000").await?;
     let length = timeout(Duration::from_secs(3), bypass.recv(&mut response))
         .await
@@ -211,7 +213,7 @@ async fn ipv6_client_and_gateway_round_trip() -> Result<()> {
         "table",
         "100",
     ])?;
-    let mark = format!("{:#x}", rayfish::exit_node::SOCKET_MARK);
+    let mark = format!("{:#x}", iroh_interface::exit_node::SOCKET_MARK);
     run(&[
         "ip", "-6", "rule", "add", "to", "2000::/3", "fwmark", &mark, "table", "100", "pref", "90",
     ])?;

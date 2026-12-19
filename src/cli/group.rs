@@ -1,4 +1,4 @@
-//! `ray group` handlers: create, rename, delete, list, and assign local
+//! `irohif group` handlers: create, rename, delete, list, and assign local
 //! network groups/folders. Stored on this device only, never shared over the
 //! mesh.
 

@@ -7,13 +7,15 @@
 //! build. Never-panic properties cover the decoders, which run on strings a
 //! user pasted or bytes a peer sent, neither of which is trustworthy.
 
-use proptest::prelude::*;
-use rayfish::control::{
+use iroh_interface::control::{
     ControlFrame, ControlMsg, decode_pairing_ticket, encode_msg, encode_pairing_ticket,
 };
-use rayfish::firewall::{PortRange, Protocol, parse_port_list, parse_port_range, parse_spec_token};
-use rayfish::invite::{decode_invite_code, encode_invite_code};
-use rayfish::membership::decode_group_blob;
+use iroh_interface::firewall::{
+    PortRange, Protocol, parse_port_list, parse_port_range, parse_spec_token,
+};
+use iroh_interface::invite::{decode_invite_code, encode_invite_code};
+use iroh_interface::membership::decode_group_blob;
+use proptest::prelude::*;
 
 use iroh::EndpointId;
 

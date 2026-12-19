@@ -77,7 +77,7 @@ pub(crate) fn gossip_targets(members: &MemberList, me: EndpointId) -> Vec<Endpoi
         .collect()
 }
 
-/// Pick which connection path to report in `ray status`. Prefers the path iroh
+/// Pick which connection path to report in `irohif status`. Prefers the path iroh
 /// has selected; otherwise falls back to the best concrete path so a live
 /// connection never renders as `Unknown` (`?`). Priority Direct > Relay > Tor.
 /// Returns the index into `classes`, or `None` only when there are no paths.

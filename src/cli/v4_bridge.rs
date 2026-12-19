@@ -1,5 +1,5 @@
-//! `ray v4-bridge`: what the IPv4 listener bridge is doing (see
-//! `crate::v4bridge`). It is turned on and off with `ray config set v4-bridge`.
+//! `irohif v4-bridge`: what the IPv4 listener bridge is doing (see
+//! `crate::v4bridge`). It is turned on and off with `irohif config set v4-bridge`.
 
 use crate::*;
 
@@ -28,7 +28,7 @@ fn render(view: &ipc::V4BridgeView) -> String {
         (false, false) => "off",
     };
     let (source, ports) = if view.in_app_helper {
-        let unknown = "unknown (the Rayfish app's helper runs the bridge)".to_string();
+        let unknown = "unknown (the irohif app's helper runs the bridge)".to_string();
         (unknown.clone(), unknown)
     } else {
         let source = view

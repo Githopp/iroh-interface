@@ -17,10 +17,10 @@ pub fn generate_hostname() -> String {
 
 /// The hostname to take on a network when the user named none.
 ///
-/// `configured` is the node's `default_hostname` (`ray up --hostname`), an
+/// `configured` is the node's `default_hostname` (`irohif up --hostname`), an
 /// explicit choice, so it is taken as-is and any clash is left to the
 /// coordinator's `-1` suffix. Without one, the name this machine already
-/// answers to is the useful default: a `ray status` full of random nouns is a
+/// answers to is the useful default: a `irohif status` full of random nouns is a
 /// list nobody can match back to a box. A random name is the last resort, for
 /// the machine that has no usable name of its own and for the one whose name is
 /// already on the roster: `laptop-1` would read as the name of the `laptop`
@@ -126,7 +126,7 @@ pub fn is_valid_hostname(name: &str) -> bool {
 
 /// Decide the hostname to assign an admitted peer.
 ///
-/// `authoritative` names come from an invite binding (`ray invite --hostname`):
+/// `authoritative` names come from an invite binding (`irohif invite --hostname`):
 /// they are assigned verbatim, and a clash with a *different* identity is
 /// rejected (no silent rename) so no peer can claim another's name to inherit
 /// its suggested firewall rules. A joiner-chosen (non-authoritative) name keeps
@@ -140,7 +140,7 @@ pub fn admission_hostname(
     taken: &[&str],
     authoritative: bool,
 ) -> Result<String, String> {
-    // A dotted claim such as `web.prod` would answer for `web.prod.ray`.
+    // A dotted claim such as `web.prod` would answer for `web.prod.iroh`.
     if !is_valid_hostname(desired) {
         return Err(format!("invalid hostname '{desired}'"));
     }
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_default_hostname_prefers_the_configured_name_then_this_machines() {
-        // An explicit `ray up --hostname` wins outright, collision or not: the
+        // An explicit `irohif up --hostname` wins outright, collision or not: the
         // coordinator's `-1` suffix is what handles that case.
         assert_eq!(
             default_hostname(Some("laptop".into()), &["laptop"]),

@@ -1,4 +1,4 @@
-//! Exit-node control plane: `ray exit-node {allow,disallow,use,none,status}`.
+//! Exit-node control plane: `irohif exit-node {allow,disallow,use,none,status}`.
 //!
 //! Two roles, both per-network and both stored in `NetworkConfig` (never on the
 //! signed blob):
@@ -10,14 +10,14 @@
 //!   roster so peers can discover it. The allow-list itself stays local and is the
 //!   real gate on forwarding (a false blob claim only wastes a dial).
 //! - **Client** (`exit_node_use`): the exit peer this node routes all non-mesh
-//!   traffic through. Set here; the data plane wiring happens on `ray up`.
+//!   traffic through. Set here; the data plane wiring happens on `irohif up`.
 
 use smol_str::SmolStr;
 
 use super::super::*;
 use crate::exit_node::ExitSelection;
 
-/// How a member is named in `ray exit-node status`: its hostname, else a short id.
+/// How a member is named in `irohif exit-node status`: its hostname, else a short id.
 fn display_name(m: &Member) -> String {
     m.hostname
         .clone()
@@ -32,7 +32,7 @@ fn gateway_refusal(member: Option<&Member>, name: &str, network: &str) -> Option
             exit_node: false, ..
         }) => Some(format!(
             "{name} does not advertise an exit node on '{network}' \
-             (see `ray exit-node status`)"
+             (see `irohif exit-node status`)"
         )),
         Some(m) => gateway_family_refusal(m, name),
     }
@@ -60,7 +60,7 @@ fn gateway_unverified(m: &Member) -> bool {
     m.exit_node && m.exit_families.is_unknown()
 }
 
-/// Why `ray exit-node use --tor` cannot select `peer` on `net`, or `None` when
+/// Why `irohif exit-node use --tor` cannot select `peer` on `net`, or `None` when
 /// it can.
 ///
 /// Tor egress is declared by the gateway's own entry in the declarative file
@@ -134,7 +134,7 @@ fn selection_problem(
     // Without a resolved selection the client routing is torn down, so the
     // reason has to say traffic is not blocked.
     let reason = if !data_plane_up {
-        "the data plane is down (`ray up`)".to_string()
+        "the data plane is down (`irohif up`)".to_string()
     } else if let Some(member) = member {
         gateway_family_refusal(member, &display_name(member))
             .unwrap_or_else(|| "the full tunnel is not installed; see the daemon log".to_string())
@@ -193,7 +193,7 @@ fn offer_disagrees(
 /// into, because the declarative file *is* the roster and the only statement of
 /// who exits. Comparing there would compare a gateway the file named against a
 /// roster the file also named, and a node that turned its offer on with
-/// `ray exit-node allow` would republish it on every backstop tick forever.
+/// `irohif exit-node allow` would republish it on every backstop tick forever.
 fn offer_out_of_sync(
     sync_enabled: bool,
     static_roster: bool,
@@ -264,7 +264,7 @@ impl NetworkRegistry {
     }
 
     /// Whether `device_key` is nullified on *any* network this node runs
-    /// (`ray unpair`).
+    /// (`irohif unpair`).
     ///
     /// Nullifier sets are per-network, but the thing they gate here is not: a
     /// verified cert writes into `device_user_map`, which is one map for the whole
@@ -322,7 +322,7 @@ impl NetworkRegistry {
         // Not advertised from here: the roster flag must reflect a gateway that
         // actually forwards, so [`Self::sync_exit_offers`] publishes it only once
         // the reconcile has the kernel state in place (now if the daemon is up,
-        // else on `ray up`). Advertising on config alone would let peers select a
+        // else on `irohif up`). Advertising on config alone would let peers select a
         // gateway that blackholes them.
         let detail = if allow {
             format!("exit-node allow {peer} on {network} (this node now offers exit)")
@@ -336,7 +336,7 @@ impl NetworkRegistry {
 
     /// Select an advertised gateway with at least one usable address family.
     ///
-    /// `tor` (`ray exit-node use --tor`) asks that gateway to send our traffic
+    /// `tor` (`irohif exit-node use --tor`) asks that gateway to send our traffic
     /// through its Tor client. See [`tor_refusal`] for what it takes, and
     /// [`Self::announce_exit_tor`] for how the gateway is told.
     pub(crate) async fn exit_node_use(
@@ -348,7 +348,7 @@ impl NetworkRegistry {
         // Validate the selection against the live roster before persisting.
         // Set when the gateway is allowed on an absent IPv6 claim rather than a
         // positive one, so the reply can say so: a log line is not where someone
-        // running `ray exit-node use` looks.
+        // running `irohif exit-node use` looks.
         let mut unverified = false;
         let selection = match &peer {
             Some(name) => {
@@ -405,7 +405,7 @@ impl NetworkRegistry {
         match config::update_network(network, |net| {
             net.exit_node_use = selection;
             // `tor` belongs to the selection, so clearing the selection clears
-            // it: a stale flag would have the next `ray up` ask a gateway that
+            // it: a stale flag would have the next `irohif up` ask a gateway that
             // is no longer selected for Tor egress.
             net.exit_node_tor = net.exit_node_use.is_some() && tor;
             Ok(())
@@ -422,7 +422,7 @@ impl NetworkRegistry {
                     if unverified {
                         ". Gateway capabilities are unknown; using IPv6 only"
                     } else {
-                        ". See `ray exit-node status` for tunnelled families"
+                        ". See `irohif exit-node status` for tunnelled families"
                     }
                 )
             }
@@ -450,7 +450,7 @@ impl NetworkRegistry {
                 networks = ?names,
                 "an exit node is selected on more than one network; only one is used \
                  (all traffic leaves through one default route). Clear the others with \
-                 `ray exit-node none`.",
+                 `irohif exit-node none`.",
             );
         }
         let candidates: Vec<_> = selected
@@ -684,7 +684,7 @@ impl NetworkRegistry {
             return;
         }
         // Re-probe before comparing, so a gateway that gained (or lost) IPv6 since
-        // the last `ray up` republishes on this pass rather than advertising a
+        // the last `irohif up` republishes on this pass rather than advertising a
         // stale capability until someone restarts the data plane. Blocking pool:
         // it shells out, and this runs from the reconverge worker.
         {
@@ -822,7 +822,7 @@ impl NetworkRegistry {
             };
             let available_v6 = names(&|m| m.exit_families.carries_v6());
             let available_v4 = names(&|m| m.exit_families.carries_v4());
-            // From the same predicate `ray exit-node use` will run, so the list
+            // From the same predicate `irohif exit-node use` will run, so the list
             // cannot disagree with what the command does.
             let refused = names(&|m| gateway_family_refusal(m, "gw").is_some());
             let not_in_effect = n
@@ -1108,7 +1108,7 @@ mod tests {
         }
     }
 
-    /// Which gateways `ray exit-node use` will accept, and why it turns the
+    /// Which gateways `irohif exit-node use` will accept, and why it turns the
     /// unusable cases into a sentence instead of a dead tunnel.
     #[test]
     fn a_gateway_can_carry_either_family() {
@@ -1148,7 +1148,7 @@ mod tests {
     /// installs, so keying the nudge on that flag alone means the standing IPv6
     /// re-check never runs against a live tunnel: the roster is where a gateway's
     /// claim changes, and a gateway that loses its IPv6 uplink would keep the
-    /// client's whole tunnel pointed into a black hole until the next `ray up`.
+    /// client's whole tunnel pointed into a black hole until the next `irohif up`.
     #[test]
     fn a_live_tunnel_is_re_nudged_even_with_no_pending_selection() {
         assert!(super::wants_exit_reapply(false, true));
@@ -1204,7 +1204,7 @@ mod tests {
         assert!(super::offer_disagrees((false, Unknown), true, V4));
     }
 
-    /// `ray exit-node use --tor` is refused unless the gateway's own entry in
+    /// `irohif exit-node use --tor` is refused unless the gateway's own entry in
     /// the declarative file says it runs a Tor client.
     ///
     /// The refusal is the whole check the daemon does before persisting the
@@ -1344,7 +1344,7 @@ mod tests {
         // Down is a wait, and says which command ends it.
         let why = selection_problem(None, false, false, Some(&gateway(true, Dual)), false)
             .expect("a selection cannot be in effect while the data plane is down");
-        assert!(why.contains("ray up"), "{why}");
+        assert!(why.contains("irohif up"), "{why}");
 
         // Not on the roster yet is the other wait.
         let why = selection_problem(None, false, true, None, false).expect("no peer, no tunnel");
@@ -1353,7 +1353,7 @@ mod tests {
         assert!(why.ends_with("; traffic leaves directly"), "{why}");
 
         // The one that is not a wait: the reason the tunnel came down is the same
-        // string `ray exit-node use` would have refused with.
+        // string `irohif exit-node use` would have refused with.
         let why = selection_problem(
             None,
             false,

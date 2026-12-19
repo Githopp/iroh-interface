@@ -1,7 +1,7 @@
 use super::{SearchDomain, join_domains, resolver_addr};
 
 #[cfg(target_os = "freebsd")]
-const RAYFISH_MARKER: &str = "# Managed by rayfish.\n";
+const IROHIF_MARKER: &str = "# Managed by irohif.\n";
 
 fn render_resolvconf(domains: &[SearchDomain]) -> String {
     let mut search = join_domains(domains);
@@ -44,7 +44,7 @@ mod system {
     use tokio::process::Command;
 
     use super::{
-        RAYFISH_MARKER, SearchDomain, local_resolver_in_use, render_resolvconf,
+        IROHIF_MARKER, SearchDomain, local_resolver_in_use, render_resolvconf,
         resolvconf_updates_unbound,
     };
     use crate::dns::config::DnsConfigurator;
@@ -54,9 +54,9 @@ mod system {
     const RESOLVCONF: &str = "/sbin/resolvconf";
     const RESOLV_CONF: &str = "/etc/resolv.conf";
     const RESOLVCONF_CONF: &str = "/etc/resolvconf.conf";
-    const UNBOUND_CONFIG: &str = "/var/unbound/conf.d/rayfish.conf";
+    const UNBOUND_CONFIG: &str = "/var/unbound/conf.d/irohif.conf";
     const UNBOUND_CONFIG_BODY: &str =
-        "# Managed by rayfish.\nserver:\n    domain-insecure: \"ray.\"\n";
+        "# Managed by irohif.\nserver:\n    domain-insecure: \"iroh.\"\n";
 
     static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -68,7 +68,7 @@ mod system {
     impl FreeBsdLocalUnbound {
         pub(crate) fn new(tun_name: &str) -> Self {
             Self {
-                key: format!("{tun_name}.rayfish"),
+                key: format!("{tun_name}.irohif"),
                 search: ArcSwap::from_pointee(vec![SearchDomain::root()]),
             }
         }
@@ -122,7 +122,7 @@ mod system {
             anyhow::ensure!(
                 local_resolver_in_use(&resolv_conf),
                 "local_unbound is running, but /etc/resolv.conf does not use it; run \
-                 `service local_unbound setup` once, then restart rayfish"
+                 `service local_unbound setup` once, then restart irohif"
             );
 
             let resolvconf_conf = tokio::fs::read_to_string(RESOLVCONF_CONF)
@@ -131,7 +131,7 @@ mod system {
             anyhow::ensure!(
                 resolvconf_updates_unbound(&resolvconf_conf),
                 "local_unbound is running, but resolvconf does not update it; run \
-                 `service local_unbound setup` once, then restart rayfish"
+                 `service local_unbound setup` once, then restart irohif"
             );
             Ok(())
         }
@@ -175,7 +175,7 @@ mod system {
             self.register().await?;
             tracing::info!(
                 backend = "local_unbound",
-                "configured FreeBSD split DNS for .ray"
+                "configured FreeBSD split DNS for .iroh"
             );
             Ok(())
         }
@@ -221,7 +221,7 @@ mod system {
         match fs::read_to_string(path) {
             Ok(existing) if existing == UNBOUND_CONFIG_BODY => return Ok(()),
             Ok(existing) => anyhow::ensure!(
-                existing.starts_with(RAYFISH_MARKER),
+                existing.starts_with(IROHIF_MARKER),
                 "refusing to replace operator-managed {}",
                 path.display()
             ),
@@ -261,7 +261,7 @@ mod system {
     fn remove_unbound_config() -> Result<bool> {
         let path = Path::new(UNBOUND_CONFIG);
         match fs::read_to_string(path) {
-            Ok(existing) if existing.starts_with(RAYFISH_MARKER) => {
+            Ok(existing) if existing.starts_with(IROHIF_MARKER) => {
                 fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
                 Ok(true)
             }
@@ -273,7 +273,7 @@ mod system {
 
     fn temporary_path(parent: &Path) -> PathBuf {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        parent.join(format!(".rayfish.conf.tmp.{}.{}", id(), sequence))
+        parent.join(format!(".irohif.conf.tmp.{}.{}", id(), sequence))
     }
 }
 
@@ -289,9 +289,9 @@ mod tests {
         let domains = vec![SearchDomain::for_network("home"), SearchDomain::root()];
         assert_eq!(
             render_resolvconf(&domains),
-            "search home.ray ray\nnameserver 200::53\n"
+            "search home.iroh iroh\nnameserver 200::53\n"
         );
-        assert_eq!(render_resolvconf(&[]), "search ray\nnameserver 200::53\n");
+        assert_eq!(render_resolvconf(&[]), "search iroh\nnameserver 200::53\n");
     }
 
     #[test]

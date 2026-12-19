@@ -26,7 +26,7 @@
 //!   its rosters still list it. Nothing confirms that, so the entry stays.
 //! - Saving a new pairing with the same primary cancels the entry, which would
 //!   otherwise revoke it. A pairing with another primary leaves it be.
-//! - On the primary, `ray unpair <device>` saves the revocation, and the device
+//! - On the primary, `irohif unpair <device>` saves the revocation, and the device
 //!   in `pending_unpair_notices`, before telling the device
 //!   (`ControlMsg::PairingRevoked`). The notice is repeated, after a restart
 //!   too, until the device confirms with the same request, which it sends only

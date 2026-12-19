@@ -19,9 +19,9 @@ use common::{
     PROTO_ICMPV4, PROTO_ICMPV6, PROTO_TCP, PROTO_UDP, PacketSpec, checksum_valid, packet_spec,
     pseudo_checksum_valid,
 };
+use iroh_interface::firewall::{PacketInfo, parse_packet_info};
+use iroh_interface::reject::{build_packet_too_big, build_reject};
 use proptest::prelude::*;
-use rayfish::firewall::{PacketInfo, parse_packet_info};
-use rayfish::reject::{build_packet_too_big, build_reject};
 
 /// IPv6 minimum MTU. Synthesized error replies stay within this limit.
 const MTU: usize = 1280;

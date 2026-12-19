@@ -1,7 +1,7 @@
 //! Exit nodes: the runtime policy consulted on the data path, and the kernel state
 //! (forwarding, NAT, policy routing) that a gateway and its clients need.
 //!
-//! Rayfish's own firewall is entirely userspace (peer -> daemon -> TUN), but an
+//! The irohif daemon's own firewall is entirely userspace (peer -> daemon -> TUN), but an
 //! exit node is a kernel job on both ends. On the **gateway**, once the daemon
 //! writes a client's packet to the TUN with a public destination the kernel has to
 //! route it out the uplink, which needs IP forwarding plus a NAT masquerade so
@@ -330,12 +330,12 @@ pub struct ExitServer {
     nets: Arc<ArcSwap<HashMap<SmolStr, Allow>>>,
     /// The gateway's own addresses, refused as transit destinations: a packet to
     /// one of them would be local-delivered by the kernel, reaching this host's
-    /// services without ever passing its rayfish inbound firewall.
+    /// services without ever passing its irohif inbound firewall.
     self_addrs: Arc<ArcSwap<HashSet<IpAddr>>>,
     /// Whether this host can actually egress IPv6. Sampled by `apply_os`
     /// alongside `self_addrs`, and re-probed on the reconverge that publishes it
     /// ([`refresh_uplinks`](Self::refresh_uplinks)), since on a gateway
-    /// `apply_os` only runs on `ray up` and on a local `ray exit-node` command.
+    /// `apply_os` only runs on `irohif up` and on a local `irohif exit-node` command.
     /// Advertised as `Member.exit_families` so an IPv6-only client can tell a
     /// gateway it can use from one that would take its traffic and have nowhere
     /// to send it.
@@ -433,7 +433,7 @@ impl Ipv6Prefix {
 /// Who may route out through us on one network.
 #[derive(Clone, Default)]
 struct Allow {
-    /// `ray exit-node allow <net> '*'`: any member of the network.
+    /// `irohif exit-node allow <net> '*'`: any member of the network.
     any: bool,
     /// Specific permitted user identities.
     users: HashSet<EndpointId>,
@@ -512,9 +512,9 @@ impl ExitServer {
 
     /// Re-probe the IPv6 uplink, for the reconverge that publishes the claim.
     ///
-    /// `apply_os` samples it too, but on a gateway that path only runs on `ray up`
-    /// and on a local `ray exit-node` command, so a box that gains IPv6 an hour
-    /// later would keep advertising IPv4-only until the next `ray up`. This runs
+    /// `apply_os` samples it too, but on a gateway that path only runs on `irohif up`
+    /// and on a local `irohif exit-node` command, so a box that gains IPv6 an hour
+    /// later would keep advertising IPv4-only until the next `irohif up`. This runs
     /// on the roster's own cadence instead. Spawns a process, so callers put it on
     /// the blocking pool; a no-op unless we actually offer an exit node.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
@@ -573,7 +573,7 @@ impl ExitServer {
     /// Re-read the host's addresses and on-link prefixes that transit is refused
     /// to. Runs on every reconcile and on the daemon's periodic kernel check, so a
     /// new lease or interface is covered within one tick instead of at the next
-    /// `ray up`. Spawns a process; callers keep it off the async runtime.
+    /// `irohif up`. Spawns a process; callers keep it off the async runtime.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
     pub fn refresh_host_interfaces(&self) {
         let host = host_interfaces();
@@ -1270,7 +1270,7 @@ const V6_FORWARD: &str = "net.inet6.ip6.forwarding";
 /// What [`enable`] changed, so [`disable`] can put it back. Written to disk rather
 /// than kept in memory because the panic hook (which `abort()`s) has to be able to
 /// tear the gateway down, and because a crashed daemon must never leave the host
-/// forwarding: the next start, or a hand-run `ray down`, restores from this file.
+/// forwarding: the next start, or a hand-run `irohif down`, restores from this file.
 ///
 /// Present-but-empty fields mean "we could not read the original, so do not touch
 /// it on the way out". `pf_token` is BSD-only (see [`pf_enable`]).
@@ -1401,7 +1401,7 @@ mod forward_fw;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod host_cmd;
 #[cfg(all(test, not(target_os = "linux")))]
-const SERVER_TABLE: &str = "rayfish_exit";
+const SERVER_TABLE: &str = "irohif_exit";
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -1814,7 +1814,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_client_marks_never_clobber_another_tools_bits() {
-        let script = client_nft_script("tun-rayfish", &GuardExceptions::default());
+        let script = client_nft_script("tun-irohif", &GuardExceptions::default());
         assert!(
             script.contains("fib daddr type local ct mark set ct mark | 0x7261"),
             "{script}"
@@ -1844,14 +1844,14 @@ mod tests {
             v4: strs(&["10.0.0.0/8", "172.17.0.0/16"]),
             v6: strs(&["fc00::/7"]),
         };
-        let script = client_nft_script("tun-rayfish", &local);
+        let script = client_nft_script("tun-irohif", &local);
         let guard = script
             .split("chain guard {")
             .nth(1)
             .and_then(|rest| rest.split("chain guard_output").next())
             .expect("the script has a guard chain");
         let order = [
-            "oifname { \"lo\", \"tun-rayfish\" } return",
+            "oifname { \"lo\", \"tun-irohif\" } return",
             "ct direction reply return",
             "ip daddr { 10.0.0.0/8, 172.17.0.0/16 } return",
             "ip6 daddr { fc00::/7 } return",
@@ -1894,15 +1894,15 @@ default via 192.0.2.1 dev eth0 proto dhcp metric 100
 192.0.2.0/24 dev eth0 proto kernel scope link src 192.0.2.10
 172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1
 100.64.0.0/10 dev tailscale0 table 52
-default dev tun-rayfish table 29793
-198.51.100.0/24 dev tun-rayfish scope link
+default dev tun-irohif table 29793
+198.51.100.0/24 dev tun-irohif scope link
 203.0.113.7 dev wg0 scope link
 local 192.0.2.10 dev eth0 table local proto kernel scope host src 192.0.2.10
 unreachable default metric 4294967295 table 29793
 \tnexthop via 192.0.2.1 dev eth0 weight 1
 ";
         assert_eq!(
-            parse_routed_prefixes(show, "tun-rayfish"),
+            parse_routed_prefixes(show, "tun-irohif"),
             strs(&[
                 "192.0.2.0/24",
                 "172.17.0.0/16",
@@ -1981,13 +1981,13 @@ unreachable default metric 4294967295 table 29793
     #[cfg(target_os = "linux")]
     #[test]
     fn a_table_check_without_json_falls_back_to_listing_it() {
-        let json = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish-exit"}}]}"#;
+        let json = r#"{"nftables":[{"table":{"family":"inet","name":"irohif-exit"}}]}"#;
         let never = || panic!("a readable dump needs no second run");
-        assert!(nft_table_exists_with(Some(json), "rayfish-exit", never));
+        assert!(nft_table_exists_with(Some(json), "irohif-exit", never));
         assert!(!nft_table_exists_with(Some(json), "other", never));
         for unreadable in [None, Some(""), Some("JSON support not compiled-in")] {
-            assert!(nft_table_exists_with(unreadable, "rayfish-exit", || true));
-            assert!(!nft_table_exists_with(unreadable, "rayfish-exit", || false));
+            assert!(nft_table_exists_with(unreadable, "irohif-exit", || true));
+            assert!(!nft_table_exists_with(unreadable, "irohif-exit", || false));
         }
     }
 
@@ -1996,7 +1996,7 @@ unreachable default metric 4294967295 table 29793
     #[cfg(target_os = "linux")]
     #[test]
     fn the_server_nft_ruleset_clamps_mss_on_the_tun() {
-        let rules = server_nft_ruleset("tun-rayfish");
+        let rules = server_nft_ruleset("tun-irohif");
         assert!(
             rules.contains("type filter hook forward priority mangle; policy accept;"),
             "{rules}"
@@ -2004,7 +2004,7 @@ unreachable default metric 4294967295 table 29793
         for dir in ["iifname", "oifname"] {
             assert!(
                 rules.contains(&format!(
-                    "{dir} \"tun-rayfish\" tcp flags & (syn | rst) == syn \
+                    "{dir} \"tun-irohif\" tcp flags & (syn | rst) == syn \
                      tcp option maxseg size > 1220 tcp option maxseg size set 1220"
                 )),
                 "{rules}"
@@ -2016,7 +2016,7 @@ unreachable default metric 4294967295 table 29793
         assert!(
             drops.iter().all(|l| l
                 .trim()
-                .starts_with("iifname != \"tun-rayfish\" oifname \"tun-rayfish\"")
+                .starts_with("iifname != \"tun-irohif\" oifname \"tun-irohif\"")
                 && l.ends_with("ct direction original drop")),
             "{rules}"
         );
@@ -2057,7 +2057,7 @@ unreachable default metric 4294967295 table 29793
             ("all", "1"),
             ("default", "1"),
             ("lo", "1"),
-            ("tun-rayfish", "1"),
+            ("tun-irohif", "1"),
             ("eth0", "1"),
             ("eth1", "0"),
             ("wlan0", "2"),
@@ -2067,18 +2067,18 @@ unreachable default metric 4294967295 table 29793
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
         assert_eq!(
-            ra_interfaces_to_raise(&current, "tun-rayfish", &[]),
+            ra_interfaces_to_raise(&current, "tun-irohif", &[]),
             ["eth0", "enp3s0"]
         );
         // An interface that was forwarding on its own already ignored RAs.
         assert_eq!(
-            ra_interfaces_to_raise(&current, "tun-rayfish", &["enp3s0".to_string()]),
+            ra_interfaces_to_raise(&current, "tun-irohif", &["enp3s0".to_string()]),
             ["eth0"]
         );
     }
 
     /// The snapshot keeps its extra sysctls in order and still reads a file an
-    /// older build wrote, which has none and whose `v4` rayfish never set.
+    /// older build wrote, which has none and whose `v4` irohif never set.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_snapshot_round_trips_extra_sysctls_and_reads_old_files() {
@@ -2114,10 +2114,10 @@ unreachable default metric 4294967295 table 29793
     #[cfg(target_os = "linux")]
     #[test]
     fn the_server_nft_ruleset_masquerades_only_mesh_and_exit_addresses() {
-        let rules = server_nft_ruleset("tun-rayfish");
+        let rules = server_nft_ruleset("tun-irohif");
         assert!(
             rules.contains(
-                "iifname \"tun-rayfish\" ip6 saddr 200::/7 oifname != \"tun-rayfish\" masquerade"
+                "iifname \"tun-irohif\" ip6 saddr 200::/7 oifname != \"tun-irohif\" masquerade"
             ),
             "the overlay's own range is what a gateway masquerades: {rules}"
         );
@@ -2348,9 +2348,9 @@ en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
     #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_tor_table_is_missing_gateway_state_only_while_it_is_owed() {
-        let gateway = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish_exit"}}]}"#;
-        let tor = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish_exit_tor"}}]}"#;
-        let both = r#"{"nftables":[{"table":{"family":"inet","name":"rayfish_exit"}},{"table":{"family":"inet","name":"rayfish_exit_tor"}}]}"#;
+        let gateway = r#"{"nftables":[{"table":{"family":"inet","name":"irohif_exit"}}]}"#;
+        let tor = r#"{"nftables":[{"table":{"family":"inet","name":"irohif_exit_tor"}}]}"#;
+        let both = r#"{"nftables":[{"table":{"family":"inet","name":"irohif_exit"}},{"table":{"family":"inet","name":"irohif_exit_tor"}}]}"#;
         assert!(server_tables_intact(Some(both), false));
         assert!(server_tables_intact(Some(both), true));
         assert!(

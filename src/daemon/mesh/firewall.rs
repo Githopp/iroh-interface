@@ -138,7 +138,7 @@ impl NetworkRegistry {
         }
     }
 
-    /// `ray firewall test`: how the firewall would treat a new packet from or to
+    /// `irohif firewall test`: how the firewall would treat a new packet from or to
     /// `peer`. [`firewall::SharedFirewall::explain`] decides it from the inputs
     /// the data path would pass for that packet (`forward::spawn_peer_reader`
     /// inbound, `forward::prepare_datagrams` outbound). Read-only.
@@ -304,7 +304,7 @@ impl NetworkRegistry {
         IpcMessage::FirewallSuggestionsResponse { suggestions }
     }
 
-    /// Materialized suggested rules awaiting manual review (`ray firewall
+    /// Materialized suggested rules awaiting manual review (`irohif firewall
     /// pending`). Returns the rules as structured views; the CLI renders them as
     /// an interactive picker on a TTY or a static table otherwise.
     pub(crate) fn firewall_pending(&self, network: &str) -> OpResult<Vec<FirewallRuleView>> {
@@ -427,7 +427,7 @@ impl NetworkRegistry {
         }
     }
 
-    /// `ray firewall default allow|deny` flips the **inbound** default (the
+    /// `irohif firewall default allow|deny` flips the **inbound** default (the
     /// outbound default stays `Allow`, you always initiate freely). `allow`
     /// restores the old permissive inbound posture; `deny` is the secure default.
     /// Inbound ICMP-allow is a separate built-in default and is unaffected.
@@ -442,12 +442,12 @@ impl NetworkRegistry {
         self.firewall.edit(edit, save_firewall_warn);
     }
 
-    /// Apply one firewall settings key (`ray firewall on|off|reject|default`,
-    /// or `ray config set firewall.*`).
+    /// Apply one firewall settings key (`irohif firewall on|off|reject|default`,
+    /// or `irohif config set firewall.*`).
     ///
     /// Hot-swaps rather than doing a load/mutate/save: the packet path reads the
     /// config from a lock-free `ArcSwap`, so the edit has to be swapped into it
-    /// for `ray firewall off` to take effect now instead of at the next daemon
+    /// for `irohif firewall off` to take effect now instead of at the next daemon
     /// restart. A rejected value never reaches the swap. Parsing and validation belong to
     /// the registry (`settings::apply_firewall`); this method owns the live swap,
     /// the persist, and the per-key confirmation message.
@@ -471,7 +471,7 @@ impl NetworkRegistry {
 
     /// Firewall settings as `(key, value)` rows, read from the live config so a
     /// get agrees with what the packet path is enforcing. `None` renders every
-    /// key, which is how the bare `ray config get` picks them up alongside the
+    /// key, which is how the bare `irohif config get` picks them up alongside the
     /// globals.
     pub(crate) fn firewall_config_rows(&self, key: Option<FirewallKey>) -> Vec<(String, String)> {
         let config = self.firewall.get_config();
@@ -486,7 +486,7 @@ impl NetworkRegistry {
 }
 
 impl Daemon {
-    // Thin delegates so the `ray-mobile` FFI (which can only reach public
+    // Thin delegates so the `irohif-mobile` FFI (which can only reach public
     // Daemon methods, not the pub(crate) registry) keeps its firewall
     // surface. The logic lives on NetworkRegistry.
     pub async fn firewall_add(
@@ -546,7 +546,7 @@ impl Daemon {
     /// ports it is bridging, read from the bridge itself.
     pub(crate) fn v4_bridge_show(&self) -> IpcMessage {
         let enabled = config::load().map(|c| c.v4_bridge).unwrap_or(true);
-        let idle = ray_proto::ipc::V4BridgeView {
+        let idle = irohif_proto::ipc::V4BridgeView {
             enabled,
             running: false,
             host_v4: None,
@@ -557,13 +557,13 @@ impl Daemon {
         let view = match self.v4_bridge.lock().unwrap().as_ref() {
             None => idle,
             Some(bridge) => match &bridge.state {
-                Some(state) => ray_proto::ipc::V4BridgeView {
+                Some(state) => irohif_proto::ipc::V4BridgeView {
                     running: true,
                     host_v4: state.host_v4(),
                     ports: state.ports(),
                     ..idle
                 },
-                None => ray_proto::ipc::V4BridgeView {
+                None => irohif_proto::ipc::V4BridgeView {
                     running: true,
                     in_app_helper: true,
                     ..idle

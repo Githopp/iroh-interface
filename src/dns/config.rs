@@ -1,6 +1,6 @@
 //! OS-level DNS resolver configuration for Magic DNS.
 //!
-//! Configures the system to route `.ray` queries to our local resolver at
+//! Configures the system to route `.iroh` queries to our local resolver at
 //! `[200::53]:53`.
 //! macOS: SCDynamicStore with session keys (auto-cleanup on process exit).
 //! Linux: systemd-resolved / resolvconf / direct /etc/resolv.conf.
@@ -35,7 +35,7 @@ use zbus::Connection;
 
 use crate::DNS_DOMAIN;
 
-/// The address to hand the OS as the `.ray` nameserver. Always the v6 one: the
+/// The address to hand the OS as the `.iroh` nameserver. Always the v6 one: the
 /// overlay carries no IPv4, and `100.64.0.0/10` belongs to whatever other VPN
 /// shares the host, which would drop our reply before it reached the stub.
 pub fn resolver_addr() -> IpAddr {
@@ -43,12 +43,12 @@ pub fn resolver_addr() -> IpAddr {
 }
 
 /// A DNS search domain: a suffix the resolver appends to a bare name before
-/// giving up on it. `homelab.ray`, `ray`, or one the host already had.
+/// giving up on it. `homelab.iroh`, `iroh`, or one the host already had.
 ///
 /// Its own type because the strings either side of [`search_domains_for`] are
 /// otherwise indistinguishable: a *network name* goes in and a *search domain*
 /// comes out, both `String`, and nothing stopped the output being fed back in
-/// to produce `homelab.ray.ray`. The constructors are the only way to build
+/// to produce `homelab.iroh.iroh`. The constructors are the only way to build
 /// one, so the `.{DNS_DOMAIN}` suffix is applied exactly once, in one place.
 ///
 /// `SmolStr` for the same reason network names use it in `peers.rs`: a search
@@ -58,12 +58,12 @@ pub fn resolver_addr() -> IpAddr {
 pub struct SearchDomain(SmolStr);
 
 impl SearchDomain {
-    /// `<network>.ray`: what makes a bare `box` resolve inside one network.
+    /// `<network>.iroh`: what makes a bare `box` resolve inside one network.
     fn for_network(network: &str) -> Self {
         Self(SmolStr::new(format!("{network}.{DNS_DOMAIN}")))
     }
 
-    /// `ray`: the catch-all every node carries, so `box.homelab` resolves too.
+    /// `iroh`: the catch-all every node carries, so `box.homelab` resolves too.
     fn root() -> Self {
         Self(SmolStr::new_static(DNS_DOMAIN))
     }
@@ -87,15 +87,15 @@ impl SearchDomain {
     /// It matters when reading back a file we wrote: a daemon restarted while
     /// our own resolv.conf is in place captures its `search` line as "the
     /// host's", and without this the networks that line named would stay in the
-    /// list forever, surviving the `ray leave` that should have dropped them.
+    /// list forever, surviving the `iroh leave` that should have dropped them.
     #[cfg(any(target_os = "linux", test))]
     fn is_ours(&self) -> bool {
         self.0 == DNS_DOMAIN || self.0.ends_with(&format!(".{DNS_DOMAIN}"))
     }
 
-    /// The bare network name this was built from, for a `<network>.ray`.
+    /// The bare network name this was built from, for a `<network>.iroh`.
     ///
-    /// `None` for the `ray` root and for anything captured from the host, which
+    /// `None` for the `iroh` root and for anything captured from the host, which
     /// name no network of ours. Windows wants both forms and is handed only
     /// this list, so the split happens here rather than by re-splitting strings
     /// at the call site, which is the confusion the type exists to prevent.
@@ -135,7 +135,7 @@ pub trait DnsConfigurator: Send + Sync {
     async fn revert(&self) -> Result<()>;
     fn name(&self) -> &'static str;
     /// Return the upstream DNS servers, of either family, captured from the
-    /// system before rayfish overwrote resolv.conf. Seeds the resolver's
+    /// system before irohif overwrote resolv.conf. Seeds the resolver's
     /// forwarder. Default: empty (split-DNS configurators don't capture).
     fn captured_upstreams(&self) -> Vec<IpAddr> {
         Vec::new()
@@ -143,7 +143,7 @@ pub trait DnsConfigurator: Send + Sync {
     /// Install the OS search domains for the currently joined networks.
     ///
     /// The default is the split-DNS path: hand them to the manager that already
-    /// holds `.ray`, out of band from the file. The two backends that own a
+    /// holds `.iroh`, out of band from the file. The two backends that own a
     /// file of their own write the domains into it instead and override this,
     /// because nothing else would: `set_manager_search_domains` only speaks
     /// resolved, so on a host that fell past it the domains went nowhere and a
@@ -173,7 +173,7 @@ pub trait DnsConfigurator: Send + Sync {
     /// `/etc/resolv.conf` with one.
     ///
     /// Its presence is what lets the in-daemon resolver decline names outside
-    /// `.ray` instead of forwarding them: the file lists it after ours, so the
+    /// `.iroh` instead of forwarding them: the file lists it after ours, so the
     /// stub asks it directly the moment we refuse.
     /// Default: none (no other backend shares a file with anybody).
     fn shared_resolver(&self) -> Option<Ipv4Addr> {
@@ -215,12 +215,12 @@ pub async fn detect_and_configure(
 
     #[cfg(target_os = "linux")]
     {
-        // Every backend below hands `.ray` to a DNS manager, which only helps if
+        // Every backend below hands `.iroh` to a DNS manager, which only helps if
         // the C library actually asks that manager. When resolved is running but
         // out of the resolution path, all three resolved-backed paths (D-Bus,
         // resolvectl, and the resolvconf shim that redirects into resolved) apply
-        // cleanly and resolve nothing: `resolvectl query x.ray` answers while
-        // `getent hosts x.ray` fails. Skip them so we fall through to writing
+        // cleanly and resolve nothing: `resolvectl query x.iroh` answers while
+        // `getent hosts x.iroh` fails. Skip them so we fall through to writing
         // resolv.conf ourselves, which is what the host is really reading.
         let resolved_in_path = resolved_is_in_resolution_path().await;
         if !resolved_in_path {
@@ -287,7 +287,7 @@ pub fn restore_stale_backups() {
     #[cfg(target_os = "macos")]
     {
         let resolver_file = PathBuf::from(format!("/etc/resolver/{DNS_DOMAIN}"));
-        let backup = PathBuf::from(format!("/etc/resolver/{DNS_DOMAIN}.before-rayfish"));
+        let backup = PathBuf::from(format!("/etc/resolver/{DNS_DOMAIN}.before-irohif"));
         if backup.exists() {
             tracing::info!("removing stale /etc/resolver backup from old DNS approach");
             let _ = std::fs::copy(&backup, &resolver_file);
@@ -295,7 +295,7 @@ pub fn restore_stale_backups() {
         }
         if resolver_file.exists()
             && let Ok(content) = std::fs::read_to_string(&resolver_file)
-            && content.contains("rayfish")
+            && content.contains("irohif")
         {
             tracing::info!("removing old /etc/resolver/{DNS_DOMAIN} (migrated to SCDynamicStore)");
             let _ = std::fs::remove_file(&resolver_file);
@@ -379,11 +379,11 @@ pub fn restore_stale_backups() {
     #[cfg(target_os = "illumos")]
     {
         let path = std::path::Path::new("/etc/resolv.conf");
-        let backup = std::path::Path::new("/etc/resolv.conf.before-rayfish");
+        let backup = std::path::Path::new("/etc/resolv.conf.before-irohif");
         if exists_no_follow(backup) {
             match std::fs::read_to_string(path) {
                 Ok(current) => {
-                    if current.lines().any(|l| l.trim() == "# Managed by rayfish.") {
+                    if current.lines().any(|l| l.trim() == "# Managed by irohif.") {
                         tracing::info!("restoring stale DNS backup from previous crash");
                         match restore_resolv_backup(backup, path) {
                             Ok(()) => {
@@ -451,9 +451,9 @@ fn stale_backup_action(current: Option<&str>) -> StaleBackup {
     }
 }
 
-/// The search domains that make bare hostnames resolve: `<network>.ray` for
-/// each joined network, then `ray`, so a bare `<host>` is tried as
-/// `<host>.<network>.ray` and `<host>.ray`. `.ray` itself is the only domain
+/// The search domains that make bare hostnames resolve: `<network>.iroh` for
+/// each joined network, then `iroh`, so a bare `<host>` is tried as
+/// `<host>.<network>.iroh` and `<host>.iroh`. `.iroh` itself is the only domain
 /// routed to us. Bare network names are deliberately never registered: a
 /// network called `dev` would otherwise capture every `*.dev` lookup.
 ///
@@ -467,7 +467,7 @@ pub fn search_domains_for(network_names: &[String]) -> Vec<SearchDomain> {
     search
 }
 
-/// Remove all rayfish search domains (called on daemon shutdown).
+/// Remove all irohif search domains (called on daemon shutdown).
 ///
 /// Only the manager path needs this. The backends that own a file undo their
 /// domains by undoing the file: direct mode restores the backup, resolvconf
@@ -487,13 +487,13 @@ pub async fn clear_search_domains(tun_name: &str) {
         macos::remove_dns_config();
     }
     // Linux clears the same way, for the same reason: the set path always
-    // carries `~ray`, so an empty list sent through it re-registered `.ray` on
+    // carries `~iroh`, so an empty list sent through it re-registered `.iroh` on
     // the link right after the backend's revert dropped it. Reverting the link
     // is what "no domains" means to resolved, and it is a no-op on a host where
     // resolved never held it.
     #[cfg(target_os = "linux")]
     revert_resolved_link(tun_name).await;
-    // Windows likewise: its set path always routes `.ray` too.
+    // Windows likewise: its set path always routes `.iroh` too.
     #[cfg(windows)]
     {
         let _ = tun_name;
@@ -507,28 +507,28 @@ pub async fn clear_search_domains(tun_name: &str) {
     }
 }
 
-/// Hand the search domains to the OS DNS manager that already holds `.ray`
+/// Hand the search domains to the OS DNS manager that already holds `.iroh`
 /// (resolved on Linux, SCDynamicStore on macOS). The default for every
 /// split-DNS backend, and a no-op on a host with no manager at all.
 pub(crate) async fn set_manager_search_domains(
-    rayfish_domains: &[SearchDomain],
+    irohif_domains: &[SearchDomain],
     tun_name: &str,
 ) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        write_dns_config_macos(rayfish_domains, tun_name)
+        write_dns_config_macos(irohif_domains, tun_name)
     }
     #[cfg(target_os = "linux")]
     {
-        set_search_domains_linux(rayfish_domains, tun_name).await
+        set_search_domains_linux(irohif_domains, tun_name).await
     }
     #[cfg(windows)]
     {
-        set_search_domains_windows(rayfish_domains, tun_name).await
+        set_search_domains_windows(irohif_domains, tun_name).await
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _ = (rayfish_domains, tun_name);
+        let _ = (irohif_domains, tun_name);
         Ok(())
     }
 }
@@ -564,7 +564,7 @@ use macos::MacosDynamicStoreDns;
 /// install our own configuration, and it stays frozen for the life of the
 /// backend. That is wrong the moment the host's DNS moves under it: joining
 /// another network, or another VPN connecting or disconnecting, replaces the
-/// resolvers the snapshot names, and the forwarder keeps sending every non-`.ray`
+/// resolvers the snapshot names, and the forwarder keeps sending every non-`.iroh`
 /// name to addresses that have stopped answering. Connecting a VPN and then
 /// restarting is the worst version, because the snapshot then holds *that VPN's*
 /// resolvers and they become black holes the moment it disconnects.
@@ -622,7 +622,7 @@ fn write_dns_config_macos(search_domains: &[SearchDomain], tun_name: &str) -> Re
 /// How often the macOS re-assert pass reads its own key back.
 ///
 /// A plain delay, not a deadline like the Linux `REASSERT_TICK`: nothing else
-/// drives that loop, so the interval is also the worst case for how long `.ray`
+/// drives that loop, so the interval is also the worst case for how long `.iroh`
 /// stays unresolvable after another VPN drops our key. The pass is one Mach IPC
 /// round trip to configd, so it is cheap enough to ask often.
 #[cfg(target_os = "macos")]
@@ -735,7 +735,7 @@ resolver #2
     /// network names from them, for the NRPT namespaces. The two lists must not
     /// be interchangeable: a bare `homelab` in the machine-wide
     /// `SuffixSearchList` would be appended to every unqualified lookup on the
-    /// host, and it survived `ray down` and uninstall once because it was never
+    /// host, and it survived `iroh down` and uninstall once because it was never
     /// recorded as one of ours.
     #[test]
     fn only_a_network_dot_ray_yields_a_network_name() {
@@ -751,16 +751,16 @@ resolver #2
             names(&search_domains_for(&networks(&["homelab"]))),
             ["homelab"]
         );
-        // The `ray` root is in every list and names no network.
+        // The `iroh` root is in every list and names no network.
         assert!(names(&search_domains_for(&[])).is_empty());
         // Nothing the host already had is ours to turn into a namespace, even
         // when it happens to end in our domain.
         assert!(names(&host(&["corp", "other.example.com"])).is_empty());
-        // A deeper name under `.ray` is not a network either.
-        assert!(names(&host(&["box.homelab.ray"])).is_empty());
+        // A deeper name under `.iroh` is not a network either.
+        assert!(names(&host(&["box.homelab.iroh"])).is_empty());
     }
 
-    /// resolved keys a link's domains by name, so sending `ray` twice (once
+    /// resolved keys a link's domains by name, so sending `iroh` twice (once
     /// routing-only, once as a search domain) let the second flag win and left
     /// the link with no routing-only domain. Each domain goes in once.
     #[test]
@@ -769,24 +769,24 @@ resolver #2
         assert_eq!(
             with_short_names,
             vec![
-                ("homelab.ray".to_string(), false),
-                ("ray".to_string(), false)
+                ("homelab.iroh".to_string(), false),
+                ("iroh".to_string(), false)
             ]
         );
-        // Short names off: `.ray` still has to route to us, routing-only.
-        assert_eq!(resolved_link_domains(&[]), vec![("ray".to_string(), true)]);
+        // Short names off: `.iroh` still has to route to us, routing-only.
+        assert_eq!(resolved_link_domains(&[]), vec![("iroh".to_string(), true)]);
         assert_eq!(
             resolvectl_domain_args(&search_domains_for(&networks(&["homelab"]))),
-            ["homelab.ray", "ray"]
+            ["homelab.iroh", "iroh"]
         );
-        assert_eq!(resolvectl_domain_args(&[]), ["~ray"]);
+        assert_eq!(resolvectl_domain_args(&[]), ["~iroh"]);
     }
 
     /// A backup is only restored over a file that is still ours. Anything else
     /// wrote the live file after the crash, so it is newer than the backup.
     #[test]
     fn stale_backup_only_replaces_our_own_file() {
-        let ours = "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 9.9.9.9\n";
+        let ours = "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 9.9.9.9\n";
         assert_eq!(stale_backup_action(Some(ours)), StaleBackup::Restore);
         assert_eq!(stale_backup_action(None), StaleBackup::Restore);
         assert_eq!(
@@ -796,7 +796,7 @@ resolver #2
             StaleBackup::Discard
         );
         let merged =
-            "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\n";
+            "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\n";
         assert_eq!(
             stale_backup_action(Some(merged)),
             StaleBackup::StripOurs(Ipv4Addr::new(100, 100, 100, 100))
@@ -806,7 +806,7 @@ resolver #2
     #[test]
     fn resolv_conf_is_ours_detects_marker() {
         assert!(resolv_conf_is_ours(
-            "# Added by rayfish - do not edit\nnameserver 200::53\n"
+            "# Added by irohif - do not edit\nnameserver 200::53\n"
         ));
         assert!(!resolv_conf_is_ours(
             "# Generated by NetworkManager\nnameserver 192.168.1.1\n"
@@ -830,7 +830,7 @@ resolver #2
         // Ours is not foreign, whether we look at the marker or the address.
         assert_eq!(
             foreign_mesh_resolver(
-                "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 1.1.1.1\n"
+                "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 1.1.1.1\n"
             ),
             None
         );
@@ -853,7 +853,7 @@ resolver #2
         // Ours: nothing to do.
         assert_eq!(
             reassert_decision(
-                "# Added by rayfish - do not edit\nnameserver 200::53\n",
+                "# Added by irohif - do not edit\nnameserver 200::53\n",
                 None
             ),
             Reassert::Held
@@ -894,14 +894,14 @@ resolver #2
     /// marker, our nameserver, and our search domains gone, theirs untouched.
     #[test]
     fn stripping_our_entries_leaves_the_other_vpn_theirs() {
-        let merged = "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\nsearch tailnet.ts.net homelab.ray ray\n";
+        let merged = "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\nsearch tailnet.ts.net homelab.iroh iroh\n";
         assert_eq!(
             strip_our_resolv_entries(merged),
             "nameserver 100.100.100.100\nsearch tailnet.ts.net\n"
         );
         // The v6 magic IP is ours too (an IPv6-only host, which is exactly the
         // host that has another VPN on 100.64.0.0/10).
-        let merged_v6 = "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\nsearch ray\n";
+        let merged_v6 = "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\nsearch iroh\n";
         assert_eq!(
             strip_our_resolv_entries(merged_v6),
             "nameserver 100.100.100.100\n"
@@ -918,7 +918,7 @@ resolver #2
     #[test]
     fn other_overlay_resolver_sees_through_our_own_marker() {
         let merged =
-            "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\n";
+            "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 100.100.100.100\n";
         assert_eq!(foreign_mesh_resolver(merged), None);
         assert_eq!(
             other_overlay_resolver(merged),
@@ -926,69 +926,69 @@ resolver #2
         );
         // Ours alone is not another overlay, or every revert would think it was
         // merged and leave the file behind.
-        let plain = "# Added by rayfish - do not edit\nnameserver 200::53\n";
+        let plain = "# Added by irohif - do not edit\nnameserver 200::53\n";
         assert_eq!(other_overlay_resolver(plain), None);
     }
 
     #[test]
     fn first_nameserver_is_the_one_glibc_asks() {
         // A file resolvconf merged from two stanzas: only the first is queried.
-        let merged = "# Dynamic resolv.conf\nnameserver 100.100.100.100\nnameserver 200::53\nsearch ts.net ray\n";
+        let merged = "# Dynamic resolv.conf\nnameserver 100.100.100.100\nnameserver 200::53\nsearch ts.net iroh\n";
         assert_eq!(
             first_nameserver(merged),
             Some("100.100.100.100".parse().unwrap())
         );
         assert_eq!(
-            first_nameserver("search ray\nnameserver\t200::53\n"),
+            first_nameserver("search iroh\nnameserver\t200::53\n"),
             Some("200::53".parse().unwrap())
         );
-        assert_eq!(first_nameserver("search ray\n"), None);
+        assert_eq!(first_nameserver("search iroh\n"), None);
     }
 
     #[test]
     fn search_domains_keep_the_hosts_own_first() {
-        let rayfish = search_domains_for(&networks(&["homelab", "work"]));
+        let irohif = search_domains_for(&networks(&["homelab", "work"]));
         // The suffix is applied exactly once, by the constructor: a network
         // name goes in and a search domain comes out, and they are now
         // different types, so the output cannot be fed back through.
-        assert_eq!(join_domains(&rayfish), "homelab.ray work.ray ray");
+        assert_eq!(join_domains(&irohif), "homelab.iroh work.iroh iroh");
         // The host's own domains still resolve, and a domain named twice is
         // listed once (glibc caps the search list, so duplicates cost real
         // candidates).
         assert_eq!(
-            join_domains(&merge_search_domains(&host(&["lan", "ray"]), &rayfish)),
-            "lan ray homelab.ray work.ray"
+            join_domains(&merge_search_domains(&host(&["lan", "iroh"]), &irohif)),
+            "lan iroh homelab.iroh work.iroh"
         );
-        assert_eq!(merge_search_domains(&[], &rayfish), rayfish);
+        assert_eq!(merge_search_domains(&[], &irohif), irohif);
         // Reading back a file we wrote must not turn our own domains into the
-        // host's, or a `ray leave` would never drop them.
-        assert!(SearchDomain::from_host("ray").is_ours());
-        assert!(SearchDomain::from_host("homelab.ray").is_ours());
+        // host's, or a `iroh leave` would never drop them.
+        assert!(SearchDomain::from_host("iroh").is_ours());
+        assert!(SearchDomain::from_host("homelab.iroh").is_ours());
         assert!(!SearchDomain::from_host("lan").is_ours());
-        assert!(!SearchDomain::from_host("notray").is_ours());
+        assert!(!SearchDomain::from_host("notiroh").is_ours());
     }
 
     #[test]
     fn search_domains_overflow_keeps_the_catch_all() {
         // Three host domains plus four networks is eight entries, and the
-        // resolver reads six. `ray` is last in our list, so a plain truncation
+        // resolver reads six. `iroh` is last in our list, so a plain truncation
         // drops the one entry that makes any bare mesh name resolve.
         let captured = host(&["corp.example.com", "example.com", "lan"]);
-        let rayfish = search_domains_for(&networks(&["a", "b", "c", "d"]));
-        let merged = merge_search_domains(&captured, &rayfish);
+        let irohif = search_domains_for(&networks(&["a", "b", "c", "d"]));
+        let merged = merge_search_domains(&captured, &irohif);
         assert_eq!(merged.len(), 6);
         // The host's own domains outrank ours: they resolved here before.
         assert_eq!(
             join_domains(&merged),
-            "corp.example.com example.com lan a.ray b.ray ray"
+            "corp.example.com example.com lan a.iroh b.iroh iroh"
         );
         // Already inside the cap: nothing is rearranged.
         let small = merge_search_domains(&host(&["lan"]), &search_domains_for(&[]));
-        assert_eq!(join_domains(&small), "lan ray");
+        assert_eq!(join_domains(&small), "lan iroh");
     }
 
     #[test]
-    fn search_domains_overflow_without_rayfish_does_not_add_ray() {
+    fn search_domains_overflow_without_irohif_does_not_add_iroh() {
         let captured = host(&["a", "b", "c", "d", "e", "f", "g"]);
         let merged = merge_search_domains(&captured, &[]);
         assert_eq!(join_domains(&merged), "a b c d e f");
@@ -1000,12 +1000,12 @@ resolver #2
     #[test]
     fn reassert_renders_the_live_search_list() {
         let handle = std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(search_domains_for(&[])));
-        assert!(render_direct_resolv_conf(&handle.load(), &[]).contains("search ray\n"));
+        assert!(render_direct_resolv_conf(&handle.load(), &[]).contains("search iroh\n"));
         handle.store(std::sync::Arc::new(search_domains_for(&networks(&[
             "homelab",
         ]))));
         assert!(
-            render_direct_resolv_conf(&handle.load(), &[]).contains("search homelab.ray ray\n")
+            render_direct_resolv_conf(&handle.load(), &[]).contains("search homelab.iroh iroh\n")
         );
     }
 
@@ -1113,9 +1113,9 @@ resolver #2
     #[test]
     fn render_direct_resolv_conf_points_at_magic_ip() {
         let out = render_direct_resolv_conf(&search_domains_for(&networks(&["homelab"])), &[]);
-        assert!(out.starts_with("# Added by rayfish"));
+        assert!(out.starts_with("# Added by irohif"));
         assert!(out.contains("nameserver 200::53"));
-        assert!(out.contains("search homelab.ray ray"));
+        assert!(out.contains("search homelab.iroh iroh"));
     }
 
     /// An IPv6-only host must be pointed at the v6 resolver: the v4 one sits in
@@ -1140,15 +1140,14 @@ resolver #2
     #[test]
     #[cfg(target_os = "linux")]
     fn strip_removes_either_magic_address() {
-        let v6 = "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 9.9.9.9\n";
+        let v6 = "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 9.9.9.9\n";
         assert_eq!(strip_our_resolv_entries(v6), "nameserver 9.9.9.9\n");
         // The v4 half is the whole reason `MAGIC_DNS_V4` still exists as a
         // constant, so it has to be the address an older build actually wrote.
-        let v4 =
-            "# Added by rayfish - do not edit\nnameserver 100.100.100.53\nnameserver 9.9.9.9\n";
+        let v4 = "# Added by irohif - do not edit\nnameserver 100.100.100.53\nnameserver 9.9.9.9\n";
         assert_eq!(strip_our_resolv_entries(v4), "nameserver 9.9.9.9\n");
         // And both at once: a file written across the upgrade names each.
-        let both = "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 100.100.100.53\nnameserver 9.9.9.9\n";
+        let both = "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 100.100.100.53\nnameserver 9.9.9.9\n";
         assert_eq!(strip_our_resolv_entries(both), "nameserver 9.9.9.9\n");
     }
 
@@ -1158,15 +1157,14 @@ resolver #2
         // Verbatim from a host running direct mode. A revert with no backup used
         // to delete this file outright, leaving the machine with no resolver at
         // all; it must come back as the upstream it had before we prepended ours.
-        let ours =
-            "# Added by rayfish - do not edit\nnameserver 200::53\nnameserver 108.61.10.10\n";
+        let ours = "# Added by irohif - do not edit\nnameserver 200::53\nnameserver 108.61.10.10\n";
         assert_eq!(strip_our_resolv_entries(ours), "nameserver 108.61.10.10\n");
     }
 
     #[test]
     #[cfg(target_os = "linux")]
     fn backup_less_revert_preserves_search_domains_and_options() {
-        let ours = "# Added by rayfish - do not edit\nsearch home lan\nnameserver 200::53\nnameserver 1.1.1.1\noptions ndots:2\n";
+        let ours = "# Added by irohif - do not edit\nsearch home lan\nnameserver 200::53\nnameserver 1.1.1.1\noptions ndots:2\n";
         let out = strip_our_resolv_entries(ours);
         assert!(out.contains("search home lan"));
         assert!(out.contains("nameserver 1.1.1.1"));
@@ -1179,7 +1177,7 @@ resolver #2
     fn backup_less_revert_can_empty_the_server_list_without_losing_the_file() {
         // Our resolver was the only entry. The result is a file with no servers,
         // which lets NetworkManager/resolvconf regenerate one. Still not a delete.
-        let ours = "# Added by rayfish - do not edit\nnameserver 200::53\n";
+        let ours = "# Added by irohif - do not edit\nnameserver 200::53\n";
         assert_eq!(strip_our_resolv_entries(ours), "\n");
     }
 
@@ -1187,7 +1185,7 @@ resolver #2
     #[cfg(target_os = "linux")]
     fn foreign_resolv_conf_does_not_count_as_reaching_resolved() {
         // Verbatim from a Vultr Ubuntu image where resolved runs but nothing
-        // asks it: registering `.ray` on the tun link there resolves nothing.
+        // asks it: registering `.iroh` on the tun link there resolves nothing.
         let c = "nameserver 108.61.10.10\nnameserver 9.9.9.9\nnameserver 2001:19f0:300:1704::6\n";
         assert!(!resolv_conf_points_at_resolved(c));
         assert!(!resolv_conf_owned_by_resolved(c, None));
@@ -1237,14 +1235,14 @@ resolver #2
     fn render_direct_resolv_conf_lists_fallback_after_magic_ip() {
         let out = render_direct_resolv_conf(&[], &["192.168.1.1".parse().unwrap()]);
         // Order is load-bearing: the resolver library tries entries top-down, so
-        // ours must come first or `.ray` names go to the upstream and NXDOMAIN.
+        // ours must come first or `.iroh` names go to the upstream and NXDOMAIN.
         let magic = out.find("nameserver 200::53").unwrap();
         let fallback = out.find("nameserver 192.168.1.1").unwrap();
         assert!(magic < fallback, "magic IP must be listed first:\n{out}");
     }
 
     /// Every captured server is written, not just the first: on a host where we
-    /// decline names outside `.ray`, these lines *are* the resolution path for
+    /// decline names outside `.iroh`, these lines *are* the resolution path for
     /// everything else, so dropping one drops what the stub tries next.
     #[test]
     fn render_direct_resolv_conf_carries_every_server_up_to_maxns() {
@@ -1278,7 +1276,7 @@ resolver #2
 
     #[test]
     fn parse_resolv_search_accepts_any_whitespace_and_drops_ours() {
-        let c = "search\tlan corp.example\ndomain   home\nsearch homelab.ray ray\n# search nope\nsearchx bad\n";
+        let c = "search\tlan corp.example\ndomain   home\nsearch homelab.iroh iroh\n# search nope\nsearchx bad\n";
         assert_eq!(
             join_domains(&parse_resolv_search(c)),
             "lan corp.example home"
@@ -1354,7 +1352,7 @@ resolver #2
         assert_eq!(ps_quote("O'Brien"), "O''Brien");
 
         let zero = windows_dns_reconcile_script(&[], &[], &[], "txn-zero");
-        assert!(zero.contains("DisplayName -like 'rayfish:*'"));
+        assert!(zero.contains("DisplayName -like 'irohif:*'"));
         assert!(!zero.contains("Where-Object { $_.DisplayName -notlike"));
         assert!(zero.contains("ManagedDnsSuffixes"));
         assert!(zero.contains("$foreign=@($current | Where-Object"));
@@ -1362,12 +1360,12 @@ resolver #2
         assert!(windows_dns_snapshot_script().contains("ConvertTo-Json"));
 
         let one = windows_dns_reconcile_script(
-            &["corp.ray".to_string()],
-            &["corp.ray".to_string()],
-            &["corp.ray".to_string()],
+            &["corp.iroh".to_string()],
+            &["corp.iroh".to_string()],
+            &["corp.iroh".to_string()],
             "txn-one",
         );
-        assert!(one.contains("$desired=@('corp.ray')"));
+        assert!(one.contains("$desired=@('corp.iroh')"));
         assert!(one.contains("$matches.Count -ne 1 -or $valid.Count -ne 1"));
         assert!(one.contains("@($_.Namespace).Count -eq 1"));
         assert!(one.contains("@($_.Namespace)[0] -eq $namespace"));
@@ -1381,53 +1379,53 @@ resolver #2
         assert!(one.contains("-Comment $txnMarker"));
 
         let many = windows_dns_reconcile_script(
-            &["a.ray".to_string(), "O'Brian.ray".to_string()],
-            &["a.ray".to_string(), "O'Brian.ray".to_string()],
-            &["a.ray".to_string(), "O'Brian.ray".to_string()],
+            &["a.iroh".to_string(), "O'Brian.iroh".to_string()],
+            &["a.iroh".to_string(), "O'Brian.iroh".to_string()],
+            &["a.iroh".to_string(), "O'Brian.iroh".to_string()],
             "txn-many",
         );
-        assert!(many.contains("$desired=@('a.ray','O''Brian.ray')"));
-        assert!(many.contains("$display='rayfish:'+$domain"));
+        assert!(many.contains("$desired=@('a.iroh','O''Brian.iroh')"));
+        assert!(many.contains("$display='irohif:'+$domain"));
 
         let nrpt_domains = windows_nrpt_domains(
-            &["corp.ray".to_owned(), "ray".to_owned()],
+            &["corp.iroh".to_owned(), "iroh".to_owned()],
             &["corp".to_owned(), "other".to_owned()],
         );
-        assert_eq!(nrpt_domains, ["ray", "corp.ray", "corp", "other"]);
-        assert_eq!(windows_nrpt_domains(&[], &[]), ["ray"]);
+        assert_eq!(nrpt_domains, ["iroh", "corp.iroh", "corp", "other"]);
+        assert_eq!(windows_nrpt_domains(&[], &[]), ["iroh"]);
         let match_domains = windows_dns_reconcile_script(
             &nrpt_domains,
-            &["corp.ray".to_owned(), "ray".to_owned()],
-            &["corp.ray".to_owned(), "ray".to_owned()],
+            &["corp.iroh".to_owned(), "iroh".to_owned()],
+            &["corp.iroh".to_owned(), "iroh".to_owned()],
             "txn-match",
         );
-        assert!(match_domains.contains("$desired=@('ray','corp.ray','corp','other')"));
-        assert!(match_domains.contains("$suffixDesired=@('corp.ray','ray')"));
-        assert!(match_domains.contains("$nextManaged=@('corp.ray','ray')"));
+        assert!(match_domains.contains("$desired=@('iroh','corp.iroh','corp','other')"));
+        assert!(match_domains.contains("$suffixDesired=@('corp.iroh','iroh')"));
+        assert!(match_domains.contains("$nextManaged=@('corp.iroh','iroh')"));
         assert!(match_domains.contains("$next=@($foreign + $suffixDesired"));
-        assert!(!match_domains.contains("$suffixDesired=@('corp.ray','ray','corp','other')"));
+        assert!(!match_domains.contains("$suffixDesired=@('corp.iroh','iroh','corp','other')"));
 
         let snapshot = WindowsDnsSnapshot {
             nrpt_rules: vec![WindowsNrptRuleSnapshot {
                 name: "prior-rule-guid".to_owned(),
-                display_name: "rayfish:old.ray".to_owned(),
-                namespace: vec![".old.ray".to_owned()],
+                display_name: "irohif:old.iroh".to_owned(),
+                namespace: vec![".old.iroh".to_owned()],
                 name_servers: vec!["100.100.100.53".to_owned()],
                 comment: Some("operator note".to_owned()),
             }],
-            suffix_search_list: vec!["foreign.example".to_owned(), "old.ray".to_owned()],
-            managed_suffixes: Some(vec!["old.ray".to_owned()]),
+            suffix_search_list: vec!["foreign.example".to_owned(), "old.iroh".to_owned()],
+            managed_suffixes: Some(vec!["old.iroh".to_owned()]),
         };
         let touched = touched_rule_displays(&snapshot, &[]);
         let rollback = windows_dns_rollback_script(
             &snapshot,
             &touched,
-            &["new.ray".to_owned()],
+            &["new.iroh".to_owned()],
             "txn-rollback",
         );
-        assert!(rollback.contains("DisplayName 'rayfish:old.ray'"));
+        assert!(rollback.contains("DisplayName 'irohif:old.iroh'"));
         assert!(rollback.contains("Comment -eq $txnMarker"));
-        assert!(!rollback.contains("DisplayName -like 'rayfish:*'"));
+        assert!(!rollback.contains("DisplayName -like 'irohif:*'"));
         assert!(rollback.contains("$markerMatches -and $recordMatches -and $suffixMatches"));
         assert!(rollback.contains("ManagedDnsSuffixExpected"));
         assert!(rollback.contains("Set-DnsClientGlobalSetting -SuffixSearchList $priorSuffix"));
@@ -1435,8 +1433,8 @@ resolver #2
         assert!(rollback.contains("$priorNames=@('prior-rule-guid')"));
         assert!(rollback.contains("ManagedDnsSuffixes"));
 
-        let desired = vec!["foreign.example".to_owned(), "new.ray".to_owned()];
-        assert_eq!(next_managed_suffixes(&snapshot, &desired), vec!["new.ray"]);
+        let desired = vec!["foreign.example".to_owned(), "new.iroh".to_owned()];
+        assert_eq!(next_managed_suffixes(&snapshot, &desired), vec!["new.iroh"]);
         let expected = expected_suffixes_after(&snapshot, &desired);
         assert!(suffix_rollback_cas_matches(
             Some("txn-rollback"),
@@ -1445,14 +1443,14 @@ resolver #2
             &expected
         ));
         let mut external_add = expected.clone();
-        external_add.push("external-desired.ray".to_owned());
+        external_add.push("external-desired.iroh".to_owned());
         assert!(!suffix_rollback_cas_matches(
             Some("txn-rollback"),
             "txn-rollback",
             &external_add,
             &expected
         ));
-        let retain_prior = vec!["foreign.example".to_owned(), "old.ray".to_owned()];
+        let retain_prior = vec!["foreign.example".to_owned(), "old.iroh".to_owned()];
         let after_external_remove = vec!["foreign.example".to_owned()];
         assert!(!suffix_rollback_cas_matches(
             Some("txn-rollback"),
@@ -1509,7 +1507,7 @@ resolver #2
     #[cfg(windows)]
     #[test]
     fn ddd_wintun_cleanup_resets_adapter_dns_instead_of_copying_host_upstreams() {
-        let reset = super::reset_wintun_dns_script("Rayfish Tunnel");
+        let reset = super::reset_wintun_dns_script("irohif Tunnel");
         assert!(reset.contains("-ResetServerAddresses"));
         assert!(!reset.contains("-ServerAddresses '192."));
     }
@@ -1520,7 +1518,7 @@ resolver #2
         use super::{DnsConfigurator, WindowsDns};
 
         let dns = WindowsDns {
-            interface_alias: "Rayfish Tunnel".to_string(),
+            interface_alias: "irohif Tunnel".to_string(),
             upstreams: vec!["192.168.1.1".parse().unwrap()],
         };
         assert_eq!(dns.name(), "windows-powershell-dns");

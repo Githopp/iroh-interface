@@ -14,7 +14,7 @@ unknown_case(){ (
   local peer=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   on(){
     case "$2" in
-      "timeout --kill-after=5s 30s ray connect $peer")
+      "timeout --kill-after=5s 30s irohif connect $peer")
         case "$mode" in
           unrelated_error) echo 'connect failed: cannot load configuration'; return 1 ;;
           success) echo 'connected'; return 0 ;;

@@ -209,7 +209,7 @@ fn retry_for(key: EndpointId) -> PendingJoinRetry {
     }
 }
 
-/// A join queued twice retries once. Each `ray join`, startup resume and paired
+/// A join queued twice retries once. Each `irohif join`, startup resume and paired
 /// primary used to start its own loop, and none of them stopped once another
 /// had landed the join: they kept retrying into "already in network".
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn a_queued_join_has_one_retry_loop() {
     );
 }
 
-/// A second `ray join` for a network whose retry already runs is told so, and
+/// A second `irohif join` for a network whose retry already runs is told so, and
 /// the saved entry keeps the running retry's options. A second `--tor` join
 /// used to report a fresh request while the running loop dropped its transport.
 #[tokio::test]
@@ -304,7 +304,7 @@ async fn a_fresh_join_refuses_a_network_live_under_another_name() {
 }
 
 /// A restore of a saved name is refused the same way when the network is live
-/// under another one, as after a `ray join --name lab` of a saved `home`.
+/// under another one, as after a `irohif join --name lab` of a saved `home`.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn a_restore_refuses_a_network_live_under_another_name() {
@@ -326,7 +326,7 @@ async fn refuses_a_network_live_under_another_name(initial: bool) {
     daemon.shutdown_and_close().await;
 }
 
-/// Two joins of one network under two names, as with `ray join --name a` and
+/// Two joins of one network under two names, as with `irohif join --name a` and
 /// `--name b` of the same invite, or a restore of a saved name racing a join:
 /// the second is refused while the first is still dialing, before it can
 /// register an accept handler over the first's.
@@ -529,7 +529,7 @@ async fn a_warm_resumed_member_reconverges_on_a_trigger() {
 
 /// A warm resume gives up its claim on the name while the record it checks
 /// the mesh version against is unreadable. It used to hold the claim until the
-/// record was read, so on an offline boot `ray network rename` was refused as
+/// record was read, so on an offline boot `irohif network rename` was refused as
 /// "still being restored" for as long as the boot stayed offline.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
@@ -563,7 +563,7 @@ async fn a_warm_resume_releases_its_claim_while_the_record_is_unreadable() {
 
 /// A warm resume marks a network whose record advertises a mesh version this
 /// build does not speak, as the cold restore of the same record does. It used
-/// to register it as healthy: `ray status` showed a network no peer on it could
+/// to register it as healthy: `irohif status` showed a network no peer on it could
 /// reach, and nothing watched for the coordinator to republish.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
@@ -575,7 +575,7 @@ async fn a_warm_resume_records_an_incompatible_mesh_version() {
     let registry = Arc::clone(&daemon.registry);
     let network_key = SecretKey::generate();
     let saved = cache_member_network(&registry, "home", network_key.public(), &[]).await;
-    let old = transport::MESH_PROTOCOL_VERSION - 3;
+    let old = transport::MESH_PROTOCOL_VERSION - 1;
     assert!(!mesh_version_is_speakable(
         Some(old),
         transport::MESH_PROTOCOL_VERSION

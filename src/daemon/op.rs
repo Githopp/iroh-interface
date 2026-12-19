@@ -1,6 +1,6 @@
 //! Typed results of the daemon's operations. An operation returns
 //! [`OpResult`]; only the IPC edge turns that into an [`IpcMessage`], so the
-//! embedders (`ray-mobile`, `ray-apple`) read fields instead of re-matching
+//! embedders (`irohif-mobile`, `irohif-apple`) read fields instead of re-matching
 //! reply variants.
 
 use std::net::Ipv6Addr;
@@ -133,7 +133,7 @@ pub(crate) fn op_err<T>(message: impl Into<String>) -> OpResult<T> {
     Err(OpError::msg(message))
 }
 
-/// How `ray connect` ended.
+/// How `irohif connect` ended.
 #[derive(Debug, Clone)]
 pub enum ConnectOutcome {
     /// The peer approved at once and this node joined the network it minted.
@@ -167,12 +167,12 @@ impl From<ConnectOutcome> for IpcMessage {
 /// Every file this node is receiving, sending or has just moved.
 #[derive(Debug)]
 pub struct FileQueues {
-    /// Offers waiting for `ray files accept`.
-    pub incoming: Vec<ray_proto::ipc::PendingFileInfo>,
+    /// Offers waiting for `irohif files accept`.
+    pub incoming: Vec<irohif_proto::ipc::PendingFileInfo>,
     /// Sends queued until their peer comes online.
-    pub outbox: Vec<ray_proto::ipc::OutboxFileInfo>,
+    pub outbox: Vec<irohif_proto::ipc::OutboxFileInfo>,
     /// In-flight and recently finished transfers.
-    pub transfers: Vec<ray_proto::ipc::TransferFileInfo>,
+    pub transfers: Vec<irohif_proto::ipc::TransferFileInfo>,
 }
 
 impl From<FileQueues> for IpcMessage {
@@ -185,14 +185,14 @@ impl From<FileQueues> for IpcMessage {
     }
 }
 
-/// The firewall's posture and rules, as `ray firewall show` prints them.
+/// The firewall's posture and rules, as `irohif firewall show` prints them.
 #[derive(Debug)]
 pub struct FirewallView {
     pub default_inbound: crate::firewall::Action,
     pub default_outbound: crate::firewall::Action,
     pub reject: bool,
     pub disabled: bool,
-    pub rules: Vec<ray_proto::ipc::FirewallRuleView>,
+    pub rules: Vec<irohif_proto::ipc::FirewallRuleView>,
 }
 
 impl From<FirewallView> for IpcMessage {

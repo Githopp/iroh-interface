@@ -17,7 +17,7 @@ fn pending_match(state: &NetworkState, selector: &str) -> Result<Option<Endpoint
 }
 
 impl Daemon {
-    // Thin delegates kept for the ray-mobile FFI surface (a separate crate, so it
+    // Thin delegates kept for the irohif-mobile FFI surface (a separate crate, so it
     // can only call public Daemon methods). The bodies live on NetworkRegistry.
     pub async fn invite_create(
         &self,
@@ -45,7 +45,7 @@ impl Daemon {
 }
 
 impl NetworkRegistry {
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     pub async fn invite_create(
         &self,
         network: &str,
@@ -321,7 +321,7 @@ impl NetworkRegistry {
         };
         // The joiner is approved in live state either way, so tell the other
         // admins and the caller. Failing here instead left the request gone, a
-        // retried `ray accept` with nothing to match, and no broadcast.
+        // retried `irohif accept` with nothing to match, and no broadcast.
         let saved = self.store_and_publish_group(network).await;
         broadcast_control_msg(
             &self.peers,

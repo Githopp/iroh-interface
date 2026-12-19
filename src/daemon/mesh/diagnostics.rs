@@ -7,19 +7,19 @@ use std::time::Instant;
 
 use super::super::*;
 
-/// How recent a failed reach must be to render a peer `Offline` in `ray status`.
+/// How recent a failed reach must be to render a peer `Offline` in `irohif status`.
 /// Older failures decay back to `Idle` (the optimistic default) so a peer that was
 /// briefly unreachable doesn't stay flagged offline forever without a re-probe.
 const STATUS_OFFLINE_WINDOW: Duration = Duration::from_secs(300);
 
-/// Most probes one `ray ping` sends.
+/// Most probes one `irohif ping` sends.
 const PING_MAX_COUNT: u32 = 100;
-/// Longest wait between two probes of one `ray ping`. With the count cap it
+/// Longest wait between two probes of one `irohif ping`. With the count cap it
 /// bounds how long one request can hold its IPC connection and the daemon task
 /// serving it.
 const PING_MAX_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How many probes a `ray ping` sends and how far apart, after clamping what
+/// How many probes a `irohif ping` sends and how far apart, after clamping what
 /// the client asked for.
 #[derive(Debug, PartialEq, Eq)]
 struct PingPlan {
@@ -358,7 +358,7 @@ mod connection_quality_tests {
 }
 
 impl Daemon {
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// snapshot the daemon's status (identity, networks, peers).
     pub fn status(&self) -> NodeStatus {
         let hostname_snapshot = self.registry.dns.hostname_table.try_read().ok();
@@ -509,7 +509,7 @@ impl Daemon {
         }
     }
 
-    /// Build one network's `NetworkStatus` for `ray status`. The peer list comes
+    /// Build one network's `NetworkStatus` for `irohif status`. The peer list comes
     /// from the *roster* (every known member, not just live connections) so
     /// offline peers still show (Tailscale-style) with `connection: None`.
     fn network_status(
@@ -521,7 +521,7 @@ impl Daemon {
     ) -> NetworkStatus {
         // A declarative network is its own role: the file is the roster, so
         // there is no coordinator to be and no member to become. Checked before
-        // `direct`, since a static mesh is never a `ray connect` link.
+        // `direct`, since a static mesh is never a `irohif connect` link.
         let static_roster = h.has_static_roster();
         let role = if static_roster {
             NetworkRole::Static
@@ -532,7 +532,7 @@ impl Daemon {
         };
         // No join code either: a static network is joined by naming it in the
         // declarative file, and its id signs nothing. Reporting one would print
-        // a `join <key>` line that no `ray join` can redeem.
+        // a `join <key>` line that no `irohif join` can redeem.
         let network_key = (!static_roster).then(|| h.network_key.to_string());
         // The admission mode belongs to a coordinator. A static roster admits
         // everyone already in it, so there is nobody deciding it and nothing to
@@ -548,7 +548,7 @@ impl Daemon {
         let ephemeral_ttl_secs = net_cfg.as_ref().and_then(|n| n.ephemeral_ttl_secs);
         let group = net_cfg.as_ref().and_then(|n| n.group.clone());
         let created_at = net_cfg.as_ref().and_then(|n| n.created_at);
-        // Resolve a mesh address back to its `.ray` hostname via the DNS snapshot,
+        // Resolve a mesh address back to its `.iroh` hostname via the DNS snapshot,
         // matching on the address derived from the member's identity.
         let lookup_hostname = |id: EndpointId| {
             let v6 = derive_ipv6(&id);
@@ -612,7 +612,7 @@ impl Daemon {
         // Our own user identity: the cert's user id on a paired device, else our
         // own endpoint id (mirrors the `try_auto_accept_file` "own device" rule).
         let own_user = self.registry.own_identity();
-        // The exit peer we route internet traffic through (`ray exit-node use`),
+        // The exit peer we route internet traffic through (`irohif exit-node use`),
         // matched the way the roster keys members: by device id, or by the user
         // identity a paired multi-device peer is stored under.
         let exit_id = net_cfg
@@ -766,10 +766,10 @@ impl Daemon {
     }
 
     // -----------------------------------------------------------------------
-    // Diagnostics (ray ping / ray netcheck)
+    // Diagnostics (irohif ping / irohif netcheck)
     // -----------------------------------------------------------------------
 
-    /// Resolve a `ray ping` peer argument (hostname / mesh IPv6 / short id /
+    /// Resolve a `irohif ping` peer argument (hostname / mesh IPv6 / short id /
     /// `self`) to its mesh IPv6 plus a display name. Mirrors `resolve_peer_name`
     /// but returns the address (so `lookup_v6` can yield a live connection).
     pub(crate) async fn resolve_peer_ip(&self, name: &str) -> Option<(Ipv6Addr, String)> {
@@ -797,7 +797,7 @@ impl Daemon {
     /// in `status` when the dial fails) and leaves the link up, so the file
     /// offer's own `FILES_ALPN` dial lands on an already-awake device.
     ///
-    /// Part of the embedding API (used by `ray-mobile`'s share picker).
+    /// Part of the embedding API (used by `irohif-mobile`'s share picker).
     pub async fn wake_peer(&self, peer: &str) -> bool {
         let Some(id) = self.resolve_peer_flexible(peer).await else {
             return false;
@@ -890,7 +890,7 @@ impl Daemon {
 
         let bound = self.transport.endpoint.bound_sockets();
         let bound_port = bound.first().map(|a| a.port()).unwrap_or(0);
-        let port_is_fixed = bound_port == transport::RAYFISH_LISTEN_PORT;
+        let port_is_fixed = bound_port == transport::IROHIF_LISTEN_PORT;
 
         // The endpoint runs net reports continuously; the first may still be in
         // flight, so wait briefly for an initialized report, then fall back to
@@ -947,7 +947,7 @@ impl Daemon {
 }
 
 /// Project a saved but unregistered network into the `NetworkStatus` shape, so
-/// `ray status` can draw the group from disk while the restore is still dialling
+/// `irohif status` can draw the group from disk while the restore is still dialling
 /// its coordinator.
 ///
 /// Restoring a membership needs the network's signed pkarr record, and that can
@@ -964,7 +964,7 @@ pub(crate) fn saved_network_status(
     net: &config::NetworkConfig,
     my_id: EndpointId,
 ) -> NetworkStatus {
-    // Same order the registered path decides in: a `ray connect` link is
+    // Same order the registered path decides in: a `irohif connect` link is
     // `direct` whatever else it is, then holding the network secret key is what
     // makes this node the coordinator.
     let role = if net.direct {
@@ -1099,7 +1099,7 @@ mod saved_network_tests {
         assert_eq!(status.mode, Some(GroupMode::Open));
     }
 
-    /// A `ray connect` link is tagged `direct` wherever it renders, including
+    /// A `irohif connect` link is tagged `direct` wherever it renders, including
     /// here, so its (non-shareable) room id stays suppressed.
     #[test]
     fn a_direct_link_projects_as_direct() {

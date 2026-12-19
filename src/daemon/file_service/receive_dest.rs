@@ -1,7 +1,7 @@
 //! Where an accepted file lands, opened without trusting the path.
 //!
 //! The daemon runs as root, but the directory a file is saved to comes from a
-//! local caller (`ray files accept -o`) and the file name from a peer. Writing
+//! local caller (`irohif files accept -o`) and the file name from a peer. Writing
 //! through a plain path would let either one aim root's write elsewhere: a
 //! symlink planted at the file name redirects it, and a directory the caller
 //! cannot write to is one they could never have put a file in themselves.
@@ -741,7 +741,7 @@ mod tests {
         file.write_all(b"data").unwrap();
         let during = names(tmp.path());
         assert_eq!(during.len(), 1);
-        assert!(during[0].starts_with(".rayfish-"), "{during:?}");
+        assert!(during[0].starts_with(".irohif-"), "{during:?}");
         drop(file);
         assert_eq!(staged.commit(|_| {}).unwrap(), "f.bin");
         assert_eq!(names(tmp.path()), ["f.bin"]);

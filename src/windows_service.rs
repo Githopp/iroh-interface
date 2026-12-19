@@ -21,7 +21,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use crate::{config, daemon, stats};
 
-pub(crate) const SERVICE_NAME: &str = "rayfish";
+pub(crate) const SERVICE_NAME: &str = "irohif";
 
 fn manager(access: ServiceManagerAccess) -> Result<ServiceManager> {
     ServiceManager::local_computer(None::<&OsStr>, access)
@@ -31,7 +31,7 @@ fn manager(access: ServiceManagerAccess) -> Result<ServiceManager> {
 fn service_info(executable: &Path) -> ServiceInfo {
     ServiceInfo {
         name: OsString::from(SERVICE_NAME),
-        display_name: OsString::from("Rayfish Mesh VPN"),
+        display_name: OsString::from("irohif Mesh VPN"),
         service_type: ServiceType::OWN_PROCESS,
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
@@ -72,12 +72,12 @@ pub fn install(executable: &Path) -> Result<()> {
             }
             service
                 .change_config(&info)
-                .context("refresh rayfish service")?;
+                .context("refresh irohif service")?;
             service
         }
         Err(_) => scm
             .create_service(&info, ServiceAccess::ALL_ACCESS)
-            .context("create rayfish Windows service")?,
+            .context("create irohif Windows service")?,
     };
     configure_failure_actions(&service)?;
     if let Some(sid) = crate::windows_identity::current_user_sid() {
@@ -117,7 +117,7 @@ pub fn set_operator_account(account: &OsStr) -> Result<String> {
 fn open(access: ServiceAccess) -> Result<windows_service::service::Service> {
     manager(ServiceManagerAccess::CONNECT)?
         .open_service(SERVICE_NAME, access)
-        .context("open rayfish Windows service")
+        .context("open irohif Windows service")
 }
 
 pub fn exists() -> bool {
@@ -134,18 +134,18 @@ pub fn start() -> Result<()> {
         }
         StartTransition::StartNow => {}
         StartTransition::RejectPaused => {
-            anyhow::bail!("cannot start rayfish Windows service while it is paused")
+            anyhow::bail!("cannot start irohif Windows service while it is paused")
         }
     }
     service
         .start::<OsString>(&[])
-        .context("start rayfish Windows service")?;
+        .context("start irohif Windows service")?;
     wait_for_state(&service, ServiceState::Running)
 }
 
 fn stop_and_wait(service: &windows_service::service::Service) -> Result<()> {
     if service.query_status()?.current_state != ServiceState::Stopped {
-        let _ = service.stop().context("stop rayfish Windows service")?;
+        let _ = service.stop().context("stop irohif Windows service")?;
         wait_for_state(service, ServiceState::Stopped)?;
     }
     Ok(())
@@ -159,14 +159,14 @@ pub fn stop() -> Result<()> {
 pub fn remove() -> Result<()> {
     let service = open(ServiceAccess::STOP | ServiceAccess::DELETE | ServiceAccess::QUERY_STATUS)?;
     stop_and_wait(&service)?;
-    service.delete().context("remove rayfish Windows service")
+    service.delete().context("remove irohif Windows service")
 }
 
 define_windows_service!(ffi_service_main, service_main);
 
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(error) = run_service() {
-        tracing::error!(%error, "rayfish Windows service exited with an error");
+        tracing::error!(%error, "irohif Windows service exited with an error");
     }
 }
 
@@ -274,7 +274,7 @@ fn start_transition(state: ServiceState) -> StartTransition {
 ///
 /// The daemon is LocalSystem, so it can open its own service for the change.
 /// Called from [`run_service`] rather than only from [`install`], because the
-/// MSI installs the service itself and never runs `ray install`.
+/// MSI installs the service itself and never runs `irohif install`.
 fn apply_own_failure_actions() -> Result<()> {
     let scm = manager(ServiceManagerAccess::CONNECT)?;
     // START looks wrong here and is not: `ChangeServiceConfig2` requires it
@@ -289,7 +289,7 @@ fn apply_own_failure_actions() -> Result<()> {
             SERVICE_NAME,
             ServiceAccess::START | ServiceAccess::CHANGE_CONFIG,
         )
-        .context("open the rayfish service to configure its restart policy")?;
+        .context("open the irohif service to configure its restart policy")?;
     configure_failure_actions(&service)
 }
 
@@ -297,7 +297,7 @@ fn apply_own_failure_actions() -> Result<()> {
 /// day of staying up. The documented panic hook `abort()`s on the assumption
 /// that the service manager restarts the process, which is true for systemd and
 /// launchd but is not the SCM default: without this a panic leaves the VPN down
-/// until someone runs `ray start` by hand.
+/// until someone runs `irohif start` by hand.
 fn failure_actions() -> ServiceFailureActions {
     ServiceFailureActions {
         reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(24 * 60 * 60)),
@@ -357,9 +357,9 @@ mod tests {
 
     #[test]
     fn service_info_is_auto_starting_local_system_compatible_daemon() {
-        let info = service_info(Path::new(r"C:\Program Files\Rayfish\ray.exe"));
+        let info = service_info(Path::new(r"C:\Program Files\irohif\irohif.exe"));
         assert_eq!(info.name.to_string_lossy(), SERVICE_NAME);
-        assert_eq!(info.display_name.to_string_lossy(), "Rayfish Mesh VPN");
+        assert_eq!(info.display_name.to_string_lossy(), "irohif Mesh VPN");
         assert_eq!(info.service_type, ServiceType::OWN_PROCESS);
         assert_eq!(info.start_type, ServiceStartType::AutoStart);
         assert_eq!(

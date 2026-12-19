@@ -40,7 +40,7 @@ pub(crate) fn is_own_resolver(ip: IpAddr) -> bool {
 /// Loopback counts for the same reason. Mullvad runs its resolver on a
 /// `127.0.0.0/8` address and makes it the host's only nameserver, so the capture
 /// finds it and we forward there; point Mullvad's own custom-DNS setting back at
-/// us, which is what makes `.ray` resolve while its tunnel is up, and the two
+/// us, which is what makes `.iroh` resolve while its tunnel is up, and the two
 /// forward to each other with the host's whole DNS in the cycle.
 ///
 /// Rate-limited rather than dropped, unlike [`is_own_resolver`]: it is a real
@@ -68,12 +68,12 @@ pub struct Resolver {
     /// sent to another mesh's resolver. See [`Resolver::loop_guard_allows`].
     overlay_forwards: DashMap<SmolStr, (Instant, u32)>,
     /// Whether the stub has another nameserver listed after ours, so a name
-    /// outside `.ray` can be declined instead of forwarded. See
+    /// outside `.iroh` can be declined instead of forwarded. See
     /// [`Resolver::set_defer_off_mesh`].
     defer_off_mesh: AtomicBool,
-    /// Whether a `<host>.<network>` name outside `.ray` may be claimed. Off
+    /// Whether a `<host>.<network>` name outside `.iroh` may be claimed. Off
     /// until [`Resolver::set_short_names`] turns it on, so a resolver nobody
-    /// configured answers `.ray` names only.
+    /// configured answers `.iroh` names only.
     short_names: AtomicBool,
 }
 
@@ -131,7 +131,7 @@ impl Resolver {
         self.tunnel_upstreams.store(addrs.map(Arc::new));
     }
 
-    /// Whether to decline names outside `.ray` instead of forwarding them.
+    /// Whether to decline names outside `.iroh` instead of forwarding them.
     ///
     /// Only true while `/etc/resolv.conf` lists a live resolver after ours,
     /// which is what sharing the file with another mesh leaves behind. The stub
@@ -144,12 +144,12 @@ impl Resolver {
         self.defer_off_mesh.store(on, Ordering::Relaxed);
     }
 
-    /// Whether a name outside `.ray` may be claimed. See [`Self::set_short_names`].
+    /// Whether a name outside `.iroh` may be claimed. See [`Self::set_short_names`].
     pub fn short_names(&self) -> bool {
         self.short_names.load(Ordering::Relaxed)
     }
 
-    /// Allow or refuse names outside `.ray`. Only [`crate::config::DnsMode::On`],
+    /// Allow or refuse names outside `.iroh`. Only [`crate::config::DnsMode::On`],
     /// which installs the matching search domains, turns this on.
     pub fn set_short_names(&self, enabled: bool) {
         self.short_names.store(enabled, Ordering::Relaxed);
@@ -164,7 +164,7 @@ impl Resolver {
 
     /// Replace the upstream set with explicit socket addresses (ip:port). Lets a
     /// caller point the resolver at a loopback proxy on a non-53 port: Android
-    /// runs a local `DnsResolver.rawQuery` proxy so non-`.ray` lookups honor the
+    /// runs a local `DnsResolver.rawQuery` proxy so non-`.iroh` lookups honor the
     /// system Private DNS (DoT/DoH) instead of being downgraded to cleartext :53.
     pub fn set_upstream_addrs(&self, addrs: impl IntoIterator<Item = SocketAddr>) {
         let v: Vec<SocketAddr> = addrs
@@ -192,7 +192,7 @@ impl Resolver {
     /// The fallback is what makes a name that looks like a mesh name but isn't
     /// work: with a network called `dev` joined, `zed.dev` misses the roster and
     /// goes upstream to the real internet instead of failing. It does not apply
-    /// inside `.ray`, where [`crate::dns::handle_query_with_short_names`] answers a miss itself.
+    /// inside `.iroh`, where [`crate::dns::handle_query_with_short_names`] answers a miss itself.
     pub async fn resolve(&self, query: &[u8]) -> Option<Vec<u8>> {
         if let Some(local) = crate::dns::handle_query_with_short_names(
             query,
@@ -212,14 +212,14 @@ impl Resolver {
         // DNS, its own encrypted upstreams) into one plain UDP query, and is
         // the only reason two resolvers pointed at each other can loop.
         if self.defer_off_mesh.load(Ordering::Relaxed) && self.tunnel_upstreams.load().is_none() {
-            // `.ray` is ours to answer, misses included: passing those on would
+            // `.iroh` is ours to answer, misses included: passing those on would
             // hand a mesh name to the other resolver for the same failure.
             return crate::dns::nxdomain_if_in_zone(query).or_else(|| refused(query));
         }
         if let Some(forwarded) = self.forward(query).await {
             return Some(forwarded);
         }
-        // Nobody to ask. A `.ray` name is still ours to fail.
+        // Nobody to ask. A `.iroh` name is still ours to fail.
         crate::dns::nxdomain_if_in_zone(query)
     }
 
@@ -369,7 +369,7 @@ fn query_name(query: &[u8]) -> Option<SmolStr> {
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long to wait for an upstream to answer the liveness probe. Shorter than
-/// [`FORWARD_TIMEOUT`]: this runs on the `ray up` path, once per candidate.
+/// [`FORWARD_TIMEOUT`]: this runs on the `iroh up` path, once per candidate.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 async fn forward_once(query: &[u8], up: SocketAddr, wait: Duration) -> std::io::Result<Vec<u8>> {
@@ -421,7 +421,7 @@ const DOTTED_A_QUERY: [u8; 29] = [
 ///
 /// Captured upstreams are only ever a *claim* about where DNS lives: on a box
 /// whose resolv.conf is rendered by another manager the entry can be stale, and
-/// forwarding to it silently blackholes every non-`.ray` name (see #111). Any
+/// forwarding to it silently blackholes every non-`.iroh` name (see #111). Any
 /// well-formed reply counts, including SERVFAIL: this asks "is something
 /// listening", not "is it a good resolver", and a dead upstream answers nothing.
 ///
@@ -598,7 +598,7 @@ mod tests {
     }
 
     /// Off-mesh names are declined, not forwarded, so the stub asks the next
-    /// nameserver itself. `.ray` stays ours to answer either way, including the
+    /// nameserver itself. `.iroh` stays ours to answer either way, including the
     /// misses: sending those on would leak a mesh name to the other resolver
     /// and get the same failure back a round trip later.
     #[tokio::test]
@@ -624,9 +624,9 @@ mod tests {
             "the upstream must not have been asked at all"
         );
 
-        // A `.ray` name nobody holds is still ours to fail authoritatively.
+        // A `.iroh` name nobody holds is still ours to fail authoritatively.
         let resp = r
-            .resolve(&build_a_query("nobody.homelab.ray"))
+            .resolve(&build_a_query("nobody.homelab.iroh"))
             .await
             .expect("local NXDOMAIN");
         assert_eq!(
@@ -732,7 +732,7 @@ mod tests {
 
         // Build a full IPv6/UDP query packet to MAGIC_IP:53 (use build_udp_reply
         // in reverse: synthesize a query with src=app, dst=magic).
-        let dns_query = build_aaaa_query("laptop.homelab.ray");
+        let dns_query = build_aaaa_query("laptop.homelab.iroh");
         let app = crate::firewall::PacketInfo {
             src_ip: IpAddr::V6("200::5".parse().unwrap()),
             dst_ip: IpAddr::V6(crate::dns::MAGIC_DNS_V6),
@@ -805,14 +805,14 @@ mod tests {
         )
         .await;
         let r = Resolver::new(table, reverse);
-        // No upstreams set; a .ray name must still resolve locally.
-        let query = build_aaaa_query("laptop.homelab.ray");
+        // No upstreams set; a .iroh name must still resolve locally.
+        let query = build_aaaa_query("laptop.homelab.iroh");
         let resp = r.resolve(&query).await.expect("local answer");
         assert!(response_has_aaaa(&resp, "200::7".parse().unwrap()));
     }
 
     /// With short names off, the default, `box.dev` is not ours even though the
-    /// roster holds it: only `.ray` names are answered locally.
+    /// roster holds it: only `.iroh` names are answered locally.
     #[tokio::test]
     async fn bare_network_names_are_not_answered_by_default() {
         let table = crate::dns::new_hostname_table();
@@ -831,7 +831,7 @@ mod tests {
             .await
             .expect("forwarded, not claimed");
         assert!(!response_has_aaaa(&resp, peer_ip));
-        for name in ["box.ray", "box.dev.ray"] {
+        for name in ["box.iroh", "box.dev.iroh"] {
             let resp = r
                 .resolve(&build_aaaa_query(name))
                 .await
@@ -897,7 +897,7 @@ mod tests {
         // The peer that does exist keeps resolving to the mesh, suffix or not.
         // AAAA, because the overlay has no IPv4 to put in an A record.
         let peer_ip: std::net::Ipv6Addr = "200::7".parse().unwrap();
-        for name in ["box.dev", "box.dev.ray", "box.ray"] {
+        for name in ["box.dev", "box.dev.iroh", "box.iroh"] {
             let resp = r
                 .resolve(&build_aaaa_query(name))
                 .await
@@ -909,7 +909,7 @@ mod tests {
         }
     }
 
-    /// A `.ray` name nobody holds is failed here, never forwarded. The zone is
+    /// A `.iroh` name nobody holds is failed here, never forwarded. The zone is
     /// ours, so even an upstream that would gladly answer must not be asked: its
     /// NXDOMAIN carries the public root's 86400 negative TTL, which would cache
     /// the name dead for a day once the roster does hold it.
@@ -924,12 +924,12 @@ mod tests {
         r.set_upstream_addrs([up]);
 
         let resp = r
-            .resolve(&build_a_query("nobody.ray"))
+            .resolve(&build_a_query("nobody.iroh"))
             .await
             .expect("local NXDOMAIN");
         assert!(
             !response_has_a(&resp, upstream_answer),
-            "a `.ray` name must not be answered by the upstream"
+            "a `.iroh` name must not be answered by the upstream"
         );
         let pkt = Packet::parse(&resp).expect("parse NXDOMAIN");
         assert_eq!(pkt.rcode(), simple_dns::RCODE::NameError);
@@ -964,7 +964,7 @@ mod tests {
         addr
     }
 
-    /// The reporter path in #111: a non-`.ray` name must be forwarded to the
+    /// The reporter path in #111: a non-`.iroh` name must be forwarded to the
     /// captured upstream and the answer injected back into the TUN. Without
     /// this the host loses all DNS the moment Magic DNS takes over resolv.conf.
     #[tokio::test]

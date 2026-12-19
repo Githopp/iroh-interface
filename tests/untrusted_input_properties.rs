@@ -11,15 +11,15 @@ use std::sync::LazyLock;
 
 use iroh::{EndpointId, SecretKey};
 use iroh_dns::pkarr::SignedPacket;
-use proptest::prelude::*;
-use proptest::sample::Index;
-use rayfish::control::{ConnectMsg, ControlFrame, DeviceCert, FileReply, PairMsg};
-use rayfish::dht::{
+use iroh_interface::control::{ConnectMsg, ControlFrame, DeviceCert, FileReply, PairMsg};
+use iroh_interface::dht::{
     decode_network_record, encode_network_record, mesh_version_from_record, verify_network_record,
 };
-use rayfish::ipc::IpcMessage;
-use rayfish::membership::decode_group_blob;
-use rayfish::term::style::{printable, printable_lines};
+use iroh_interface::ipc::IpcMessage;
+use iroh_interface::membership::decode_group_blob;
+use iroh_interface::term::style::{printable, printable_lines};
+use proptest::prelude::*;
+use proptest::sample::Index;
 use serde::de::DeserializeOwned;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
@@ -178,7 +178,7 @@ fn damaged(mut bytes: Vec<u8>, damage: &Damage) -> Vec<u8> {
 
 static IPC_VARIANTS: LazyLock<Vec<String>> = LazyLock::new(variant_names::<IpcMessage>);
 static CONTROL_VARIANTS: LazyLock<Vec<String>> =
-    LazyLock::new(variant_names::<rayfish::control::ControlMsg>);
+    LazyLock::new(variant_names::<iroh_interface::control::ControlMsg>);
 
 fn decodes_or_errs<T: DeserializeOwned>(bytes: &[u8]) {
     let _ = rmp_serde::from_slice::<T>(bytes);
@@ -233,7 +233,7 @@ proptest! {
         decodes_or_errs::<ControlFrame>(&damaged(bytes, &hurt));
     }
 
-    /// Pair, file and unpair streams carry `PairMsg`; `ray connect` and
+    /// Pair, file and unpair streams carry `PairMsg`; `irohif connect` and
     /// private invitations carry `ConnectMsg`.
     #[test]
     fn peer_message_decode_never_panics(
@@ -345,7 +345,7 @@ proptest! {
         entries in prop::collection::vec(txt_entry(), 0..8),
     ) {
         let key = SecretKey::from(key);
-        let packet = SignedPacket::from_txt_strings(&key, "_rayfish", entries.clone(), 300);
+        let packet = SignedPacket::from_txt_strings(&key, "_irohif", entries.clone(), 300);
         prop_assume!(packet.is_ok());
         let packet = packet.unwrap();
         let _ = mesh_version_from_record(&packet);
@@ -399,7 +399,7 @@ fn hostile_text() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    /// A peer's hostname or file name printed by `ray` cannot carry a
+    /// A peer's hostname or file name printed by `irohif` cannot carry a
     /// character that moves the cursor, rewrites the screen or reorders the
     /// line, and text without one is printed as it is.
     #[test]

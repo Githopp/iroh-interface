@@ -1,10 +1,10 @@
 //! Keeping the Linux TUN's address, route and link state in place while the
 //! VPN is up, and spotting other interfaces that claim part of the overlay.
 //!
-//! `ray up` configures the device once. Anything else on the host can undo
-//! that afterwards: `ip link set rayfish0 down` drops the `200::/7` route (and,
+//! `irohif up` configures the device once. Anything else on the host can undo
+//! that afterwards: `ip link set iroh0 down` drops the `200::/7` route (and,
 //! without `keep_addr_on_down`, the address), and nothing would put them back
-//! until the next `ray up`, while `ray status` kept saying the VPN was up. The
+//! until the next `irohif up`, while `irohif status` kept saying the VPN was up. The
 //! watcher listens for the kernel's own change notifications rather than
 //! polling, so it costs nothing while nothing changes, and it only reacts to
 //! losses: re-adding what is missing raises "new" notifications, which it
@@ -34,7 +34,7 @@ use crate::membership::is_overlay_ip;
 /// something keeps undoing them.
 const SETTLE: Duration = Duration::from_secs(1);
 
-/// Whether a notification says the TUN lost something `ray up` put there: its
+/// Whether a notification says the TUN lost something `irohif up` put there: its
 /// link went down, an address was removed from it, or a route through it was
 /// deleted.
 fn is_loss(message: &RouteNetlinkMessage, index: u32) -> bool {
@@ -76,7 +76,7 @@ fn route_oif(route: &RouteMessage) -> Option<u32> {
 
 /// Watches the TUN until `token` is cancelled and puts the link, our `/128` and
 /// the `200::/7` route back whenever the kernel reports one of them gone.
-/// `active` is checked again before each repair, so a `ray down` that races a
+/// `active` is checked again before each repair, so a `irohif down` that races a
 /// notification is never undone. A link that went down also took the exit
 /// client's default route through the TUN, so each repair nudges
 /// `exit_reapply` to put that back too.
@@ -90,7 +90,7 @@ pub(crate) fn spawn_repair_watcher(
     tokio::spawn(async move {
         if let Err(error) = watch(&tun_name, v6, &active, &exit_reapply, &token).await {
             tracing::warn!(error = %format!("{error:#}"), tun = %tun_name,
-                "TUN watcher stopped; a link, address or route removed by something else will not be restored until the next `ray up`");
+                "TUN watcher stopped; a link, address or route removed by something else will not be restored until the next `irohif up`");
         }
     });
 }
@@ -112,7 +112,7 @@ async fn watch(
     let result = async {
         let index = tun_link_index(&handle, tun_name).await?;
         loop {
-            // Biased: once `ray down` cancels, a notification that arrives in
+            // Biased: once `irohif down` cancels, a notification that arrives in
             // the same poll (its own link going down) must not win.
             let message = tokio::select! {
                 biased;
@@ -156,13 +156,13 @@ async fn watch(
 #[derive(Debug, PartialEq, Eq)]
 enum Repair {
     Done,
-    /// `ray down` began partway through, so the rest was left undone: it is
+    /// `irohif down` began partway through, so the rest was left undone: it is
     /// taking the link down on purpose.
     Stopped,
 }
 
-/// The same three steps `ray up` takes, in the same order. Each is idempotent.
-/// `stopped` is checked before each one, so a repair that races `ray down`
+/// The same three steps `irohif up` takes, in the same order. Each is idempotent.
+/// `stopped` is checked before each one, so a repair that races `irohif down`
 /// does not bring back up what it is tearing down.
 async fn repair(
     tun_name: &str,
@@ -221,7 +221,7 @@ fn overlay_conflicts(routes: &[RouteMessage], our_index: u32) -> Vec<OverlayRout
 }
 
 /// One warning per route through another interface that overlaps `200::/7`,
-/// naming that interface. Read once at `ray up`; a full route dump is too
+/// naming that interface. Read once at `irohif up`; a full route dump is too
 /// heavy to repeat on a host carrying a large table.
 pub(crate) async fn overlay_route_warnings(tun_name: &str) -> Result<Vec<String>> {
     with_tun_link(tun_name, async |handle, our_index| {
@@ -238,7 +238,7 @@ pub(crate) async fn overlay_route_warnings(tun_name: &str) -> Result<Vec<String>
                 .await
                 .unwrap_or_else(|| format!("interface #{}", conflict.oif));
             warnings.push(format!(
-                "route {}/{} on {device} overlaps the mesh range 200::/7, so mesh traffic to it goes to {device} instead of rayfish (another overlay such as Yggdrasil uses this range too)",
+                "route {}/{} on {device} overlaps the mesh range 200::/7, so mesh traffic to it goes to {device} instead of irohif (another overlay such as Yggdrasil uses this range too)",
                 conflict.prefix, conflict.len
             ));
         }
@@ -272,7 +272,7 @@ mod tests {
 
     const TUN: u32 = 7;
 
-    /// A repair that finds `ray down` already under way touches nothing. The
+    /// A repair that finds `irohif down` already under way touches nothing. The
     /// interface name does not exist, so any step it did take would fail.
     #[tokio::test]
     async fn a_stopped_repair_changes_nothing() {

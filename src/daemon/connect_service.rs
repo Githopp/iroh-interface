@@ -1,4 +1,4 @@
-//! `ray connect` (direct-connection) state and its ALPN accept arm, owned as one
+//! `irohif connect` (direct-connection) state and its ALPN accept arm, owned as one
 //! unit instead of living loose inside `ProtocolRouter`.
 //!
 //! Holds the three connect maps (pending/approved/outgoing) and the
@@ -9,7 +9,7 @@
 
 use super::*;
 
-/// Cap on the queue of unapproved incoming `ray connect` requests.
+/// Cap on the queue of unapproved incoming `irohif connect` requests.
 ///
 /// The dial that fills it is unauthenticated (a stranger needs only our
 /// identity) and every entry is keyed by an endpoint id the requester generates, so
@@ -23,7 +23,7 @@ pub(crate) const MAX_PENDING_CONNECTS: usize = 256;
 /// open and idle otherwise ties up a handler task indefinitely.
 pub(super) const CONNECT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A pending incoming `ray connect` request, awaiting `ray connect approve`.
+/// A pending incoming `irohif connect` request, awaiting `irohif connect approve`.
 /// Keyed by the requester's authenticated transport endpoint id.
 #[derive(Clone)]
 pub(crate) struct PendingConnect {
@@ -84,14 +84,14 @@ struct ConnectDecision {
 }
 
 pub(crate) struct ConnectService {
-    /// `ray connect` requests received on `CONNECT_ALPN`, awaiting approval.
+    /// `irohif connect` requests received on `CONNECT_ALPN`, awaiting approval.
     /// Keyed by the requester's transport endpoint id.
     pub(crate) pending_connects: DashMap<EndpointId, PendingConnect>,
     /// Approved connect requests: requester endpoint id → (room id, coordinator).
     /// The `CONNECT_ALPN` handler replies `Approved` from here when the requester
-    /// re-dials after `ray connect approve`.
+    /// re-dials after `irohif connect approve`.
     pub(crate) approved_connects: DashMap<EndpointId, (EndpointId, EndpointId)>,
-    /// Peer endpoints we have sent an outgoing `ray connect` request to. Used by
+    /// Peer endpoints we have sent an outgoing `irohif connect` request to. Used by
     /// the concurrency tie-break: if both peers requested *and* approved each
     /// other, only the higher endpoint id mints, avoiding a duplicate network.
     pub(crate) outgoing_connects: DashSet<EndpointId>,
@@ -134,9 +134,9 @@ impl ConnectService {
         }
     }
 
-    /// Turn a `ray connect` argument into the peer endpoint to dial.
+    /// Turn a `irohif connect` argument into the peer endpoint to dial.
     ///
-    /// A LAN sighting (a prefix from `ray mdns scan`) wins. Otherwise the
+    /// A LAN sighting (a prefix from `irohif mdns scan`) wins. Otherwise the
     /// argument is an identity, dialed directly: iroh's address lookup finds the
     /// endpoint and QUIC proves who answers, so nothing is looked up here.
     ///
@@ -156,7 +156,7 @@ impl ConnectService {
         Ok(peer)
     }
 
-    /// Approve a pending `ray connect` request by hostname or endpoint prefix: mint a
+    /// Approve a pending `irohif connect` request by hostname or endpoint prefix: mint a
     /// restricted 2-peer network with the requester pre-approved (idempotent if
     /// already linked; defers to the higher endpoint id on a simultaneous
     /// cross-connect). The initiator's connect-retry loop then joins it.
@@ -218,11 +218,11 @@ impl ConnectService {
         }
     }
 
-    /// `ray connect <identity>`: dial that identity over CONNECT_ALPN and send a
+    /// `irohif connect <identity>`: dial that identity over CONNECT_ALPN and send a
     /// request. If approved immediately we join the minted direct network; if
     /// pending we retry on a backoff.
     ///
-    /// The argument may also be a neighbour from `ray mdns scan`, which works on
+    /// The argument may also be a neighbour from `irohif mdns scan`, which works on
     /// a LAN with no internet. Approval is recipient-only either way.
     pub(crate) async fn connect(
         self: &Arc<Self>,
@@ -304,7 +304,7 @@ impl ConnectService {
     }
 
     /// Join a direct network the remote peer minted for us (flags it `direct` in
-    /// config so `ray status` tags it).
+    /// config so `irohif status` tags it).
     pub(crate) async fn join_direct(
         &self,
         room_id: EndpointId,
@@ -334,7 +334,7 @@ impl ConnectService {
     }
 
     /// Retry a pending connect request on a backoff until approved/denied.
-    /// One loop per peer: while one runs, a repeated `ray connect` to the same
+    /// One loop per peer: while one runs, a repeated `irohif connect` to the same
     /// peer starts nothing and returns `None`.
     pub(crate) fn spawn_connect_retry(
         self: &Arc<Self>,
@@ -391,7 +391,7 @@ impl ConnectService {
         }))
     }
 
-    /// List pending incoming `ray connect` requests awaiting approval.
+    /// List pending incoming `irohif connect` requests awaiting approval.
     pub(crate) fn list_connections(&self) -> Vec<ipc::PendingRequestInfo> {
         let now = Instant::now();
         self.pending_connects
@@ -417,7 +417,7 @@ impl ConnectService {
 
     /// Add `remote` to the block list and forget what it has queued.
     pub(crate) async fn block(&self, remote: EndpointId) -> Result<()> {
-        // The same settings arm `ray block` writes through, so there is one
+        // The same settings arm `irohif block` writes through, so there is one
         // rule for adding to the list.
         let cfg = config::update_settings(|cfg| {
             config::config_set(cfg, GlobalKey::Blocked, &remote.to_string(), false)
@@ -434,7 +434,7 @@ impl ConnectService {
         Ok(Done(format!("declined connection request '{selector}'")))
     }
 
-    /// `ray connect deny`: drop a pending request by hostname or endpoint
+    /// `irohif connect deny`: drop a pending request by hostname or endpoint
     /// prefix and block the requester, so it cannot simply ask again.
     pub(crate) async fn deny_connection(&self, selector: &str) -> OpResult<Done> {
         let req = self
@@ -452,7 +452,7 @@ impl ConnectService {
                 .remove_if(&req.from_endpoint, |_, remembered| *remembered == rejection);
         }
         Ok(Done(format!(
-            "denied and blocked {} (undo with: ray unblock {})",
+            "denied and blocked {} (undo with: irohif unblock {})",
             req.from_endpoint.fmt_short(),
             req.from_endpoint
         )))
@@ -655,9 +655,9 @@ impl ConnectService {
             .ok_or_else(|| format!("pending connection request '{selector}' disappeared"))
     }
 
-    /// `CONNECT_ALPN`: handle a `ray connect` friend request. Binds the request
+    /// `CONNECT_ALPN`: handle a `irohif connect` friend request. Binds the request
     /// to the dialing identity, replies `Approved` if already accepted
-    /// (idempotent), else queues it as `Pending` for `ray connect approve`.
+    /// (idempotent), else queues it as `Pending` for `irohif connect approve`.
     /// `INVITE_ALPN`: store an invitation offer. Each channel takes only its
     /// own message.
     ///

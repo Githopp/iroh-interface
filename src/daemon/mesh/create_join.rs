@@ -41,13 +41,13 @@ struct JoinContext<'a> {
 /// What a mesh-protocol version mismatch means for the path that hit it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum VersionGate {
-    /// A fresh `ray join`. Admission needs a mesh connection the versioned ALPN
+    /// A fresh `irohif join`. Admission needs a mesh connection the versioned ALPN
     /// refuses, so nothing can be registered and the precise error is the whole
     /// answer.
     Refuse,
     /// A restore of a network this node is already a member of. Its roster blob
     /// rides the (unversioned) blob ALPN and still decodes, so the network
-    /// registers from it and the mismatch is recorded for `ray status` instead
+    /// registers from it and the mismatch is recorded for `irohif status` instead
     /// of taking the network out of existence.
     Record,
 }
@@ -201,7 +201,7 @@ fn gate_mesh_version(
     anyhow::ensure!(
         gate == VersionGate::Record,
         "incompatible mesh protocol: this network runs v{network}, this build speaks v{ours} \
-         - update rayfish so both sides match"
+         - update irohif so both sides match"
     );
     Ok(Some(MeshVersionMismatch { network, ours }))
 }
@@ -281,7 +281,7 @@ impl EstablishedMesh {
 }
 
 impl Daemon {
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// create a new network and register this node as its coordinator.
     #[tracing::instrument(skip(self, hostname), fields(mode = ?mode))]
     pub async fn create_network(
@@ -296,7 +296,7 @@ impl Daemon {
             .await?)
     }
 
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// join an existing network by key (optionally with an invite/coordinator).
     /// Thin delegate to the network registry, which owns the join path.
     #[allow(clippy::too_many_arguments)]
@@ -395,7 +395,7 @@ impl NetworkRegistry {
             }
             Ok(TryJoin::Pending) => {
                 // Closed network: queued for live approval. Retry in the
-                // background on a backoff until `ray accept` admits us.
+                // background on a backoff until `irohif accept` admits us.
                 let Ok(key) = network_key.parse::<EndpointId>() else {
                     return Err(OpError::msg("invalid network key"));
                 };
@@ -431,7 +431,7 @@ impl NetworkRegistry {
         };
         if self.spawn_pending_join_retry(retry).is_none() {
             return Done(
-                "a join request for this network is already queued and keeps the options it was sent with (run `ray status` to check)"
+                "a join request for this network is already queued and keeps the options it was sent with (run `irohif status` to check)"
                     .to_string(),
             );
         }
@@ -439,7 +439,7 @@ impl NetworkRegistry {
             tracing::warn!(%error, "could not save the pending join; it will not resume after a restart");
         }
         Done(
-            "join request sent - waiting for coordinator approval (run `ray status` to check)"
+            "join request sent - waiting for coordinator approval (run `irohif status` to check)"
                 .to_string(),
         )
     }
@@ -641,7 +641,7 @@ impl NetworkRegistry {
         } = self.resolve_and_fetch_blob(net_pubkey, gate).await?;
 
         // If our own primary has nullified this device in the signed blob
-        // (`ray unpair`), tear ourselves out instead of trying (and failing) to
+        // (`irohif unpair`), tear ourselves out instead of trying (and failing) to
         // join. This is the reliable teardown path when the device was offline at
         // unpair time (so it never got the primary's notice) and the coordinator
         // now rejects its cert at the mesh handshake: the blob is fetched from the
@@ -719,7 +719,7 @@ impl NetworkRegistry {
         // blob's dial order (minter first) until one welcomes us; a reconnect/
         // restore uses the legacy single-coordinator handshake where the
         // coordinator speaks first. Either may return `None` (closed network,
-        // queued for `ray accept`), propagate that to the caller as `Pending`.
+        // queued for `irohif accept`), propagate that to the caller as `Pending`.
         let established = if initial {
             self.dial_fresh_join(&ctx, &data).await?
         } else {
@@ -802,7 +802,7 @@ impl NetworkRegistry {
                 }
             }
         }
-        // Carry the last seed's reason into the message. Without it `ray join`
+        // Carry the last seed's reason into the message. Without it `irohif join`
         // says only that every peer failed, which is the one thing the person
         // running it already knows.
         match last_err {
@@ -983,7 +983,7 @@ impl NetworkRegistry {
                 Ok(JoinResult::Pending) => {
                     // Closed network: queued for live approval. Stop the just-
                     // spawned reconnect loop (nothing connected yet); caller
-                    // retries on a backoff until `ray accept` lets us in.
+                    // retries on a backoff until `irohif accept` lets us in.
                     cancel.cancel();
                     return Ok(None);
                 }
@@ -1574,7 +1574,7 @@ impl NetworkRegistry {
                 // Registered: later callers find the connection in the peer table.
                 drop(claim);
                 // Eager-connect reachability: a successful dial marks the peer
-                // reachable so `ray status` shows it active/idle, not offline.
+                // reachable so `irohif status` shows it active/idle, not offline.
                 self.reachability.note_ok(m.identity);
                 tracing::info!(
                     network = %network_name,
@@ -1584,7 +1584,7 @@ impl NetworkRegistry {
             }
             Err(e) => {
                 // Distinguish an incompatible-version peer (ALPN gate) from a
-                // merely-unreachable one, so `ray status` can flag it instead
+                // merely-unreachable one, so `irohif status` can flag it instead
                 // of showing plain offline. A success later clears this in
                 // `PeerTable::add`.
                 if transport::is_alpn_mismatch(&format!("{e:#}")) {
@@ -1614,7 +1614,7 @@ mod tests {
     /// A restore of a network we already belong to must not be undone by the
     /// version gate. The roster blob is not ALPN-gated, so the network still
     /// registers from it; the mismatch is recorded and shown. Without this the
-    /// network vanished from `ray status` entirely, which reads as "gone", not
+    /// network vanished from `irohif status` entirely, which reads as "gone", not
     /// as "you and it are on different protocol versions".
     #[test]
     fn a_restore_records_a_version_mismatch_instead_of_failing() {
@@ -1640,7 +1640,7 @@ mod tests {
         let msg = format!("{err:#}");
         assert!(msg.contains("this network runs v2"), "{msg}");
         assert!(msg.contains("this build speaks v4"), "{msg}");
-        assert!(msg.contains("update rayfish"), "{msg}");
+        assert!(msg.contains("update irohif"), "{msg}");
     }
 
     #[test]
@@ -2338,7 +2338,7 @@ mod tests {
         daemon.shutdown_and_close().await;
     }
 
-    /// `ray rename` refuses an invalid name, a name another saved network holds,
+    /// `irohif rename` refuses an invalid name, a name another saved network holds,
     /// the network's own name and a network it does not know, and moves nothing.
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
@@ -2367,7 +2367,7 @@ mod tests {
         daemon.shutdown_and_close().await;
     }
 
-    /// `ray create --tor` reached the daemon and was dropped there, so the
+    /// `irohif create --tor` reached the daemon and was dropped there, so the
     /// network never asked for Tor and the endpoint never enabled it. It is now
     /// saved on the network, or refused when this build has no Tor support.
     #[tokio::test]

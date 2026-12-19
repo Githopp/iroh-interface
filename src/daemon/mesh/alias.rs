@@ -1,13 +1,13 @@
 //! Local alias handlers for `Daemon`: `set_alias` / `remove_alias` /
 //! `list_aliases`. Aliases are a node-local, per-network convenience (`alias
-//! name -> identity string`) that show inline in `ray status` and seed `ray
+//! name -> identity string`) that show inline in `irohif status` and seed `irohif
 //! apply`'s `aliases:` map. They are never published in the signed GroupBlob.
 
 use super::super::*;
 
 impl NetworkRegistry {
     /// Bind a local alias to an identity for a network. The identity is already
-    /// canonicalized CLI-side (the string `ray identityof` prints); this just
+    /// canonicalized CLI-side (the string `irohif identityof` prints); this just
     /// persists the mapping. Overwrites any existing alias of the same name.
     pub(crate) fn set_alias(&self, network: &str, identity: &str, alias: &str) -> IpcMessage {
         match config::update_network(network, |net| {

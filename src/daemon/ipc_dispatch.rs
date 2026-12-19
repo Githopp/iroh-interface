@@ -9,7 +9,7 @@ pub(crate) const ROOT_ONLY_DOWNLOAD_SETTING: &str = "permission denied: download
 
 /// A path send makes the daemon open the path with its own privileges.
 pub(crate) const ROOT_ONLY_PATH_SEND: &str = "permission denied: sending a file by path requires root; \
-     update the ray CLI, which sends an open file instead";
+     update the irohif CLI, which sends an open file instead";
 
 impl Daemon {
     pub(crate) fn is_open_read(req: &IpcMessage) -> bool {
@@ -80,7 +80,7 @@ impl Daemon {
                           (re-run with sudo)"
                     .to_string(),
             ));
-            // There is no root here to be, and `ray set-operator` does not use
+            // There is no root here to be, and `irohif set-operator` does not use
             // this path on Windows: it writes the SID itself from an elevated
             // process (see `cmd_set_operator`). A frame arriving here is either
             // an older CLI or something hand-rolled, so say which command works
@@ -88,7 +88,7 @@ impl Daemon {
             #[cfg(windows)]
             return Some(ipc_err(
                 "permission denied: set the operator from an Administrator \
-                 terminal with: ray set-operator <user>"
+                 terminal with: irohif set-operator <user>"
                     .to_string(),
             ));
         }
@@ -128,14 +128,14 @@ impl Daemon {
         // and its `set-operator` needs an elevated terminal rather than a prefix.
         #[cfg(unix)]
         return Some(ipc_err(
-            "permission denied: this user is not authorized to control rayfish.\n\
-                      Grant access with: sudo ray set-operator <user>"
+            "permission denied: this user is not authorized to control irohif.\n\
+                      Grant access with: sudo irohif set-operator <user>"
                 .to_string(),
         ));
         #[cfg(windows)]
         Some(ipc_err(
-            "permission denied: this user is not authorized to control rayfish.\n\
-             Grant access from an Administrator terminal with: ray set-operator <user>"
+            "permission denied: this user is not authorized to control irohif.\n\
+             Grant access from an Administrator terminal with: irohif set-operator <user>"
                 .to_string(),
         ))
     }
@@ -153,7 +153,7 @@ impl Daemon {
         )
     }
 
-    /// Persist the operator UID so that user can run mutating `ray` commands
+    /// Persist the operator UID so that user can run mutating `irohif` commands
     /// without root. Authorization (root-only) is enforced in `check_authorized`.
     pub(crate) fn set_operator(&self, uid: u32) -> IpcMessage {
         if let Err(e) = config::update_settings(|cfg| {
@@ -163,13 +163,15 @@ impl Daemon {
             return ipc_err(format!("failed to save config: {e}"));
         }
         IpcMessage::Ok {
-            message: format!("operator set to uid {uid}; that user can now run ray without sudo"),
+            message: format!(
+                "operator set to uid {uid}; that user can now run irohif without sudo"
+            ),
         }
     }
 
     /// The nodes mDNS has seen on this LAN, newest sighting first, each marked
-    /// with a network already shared with it (if any). Shared by `ray mdns scan`
-    /// and the nearby block in `ray status`, so the two never disagree.
+    /// with a network already shared with it (if any). Shared by `irohif mdns scan`
+    /// and the nearby block in `irohif status`, so the two never disagree.
     pub(crate) fn lan_peer_infos(&self) -> Vec<LanPeerInfo> {
         let me = self.transport.endpoint.id();
         let mut peers: Vec<LanPeerInfo> = self
@@ -190,7 +192,7 @@ impl Daemon {
         peers
     }
 
-    /// `ray mdns scan`: every LAN sighting, connected or not.
+    /// `irohif mdns scan`: every LAN sighting, connected or not.
     pub(crate) fn list_lan_peers(&self) -> IpcMessage {
         IpcMessage::LanPeersList {
             peers: self.lan_peer_infos(),
@@ -212,14 +214,14 @@ impl Daemon {
         .await
     }
 
-    /// `ray config set <key> <value>` for an embedder, with the same live
+    /// `irohif config set <key> <value>` for an embedder, with the same live
     /// effects as the CLI.
     pub async fn config_set(self: &Arc<Self>, key: GlobalKey, value: &str) -> OpResult<Done> {
         self.config_apply(NodeKey::Global(key), value, false, false)
             .await
     }
 
-    /// Per-network `ray config` setter for an embedder, running the same live
+    /// Per-network `irohif config` setter for an embedder, running the same live
     /// re-materialization as `NetConfigSet`.
     pub async fn net_config_set(
         self: &Arc<Self>,
@@ -230,7 +232,7 @@ impl Daemon {
         self.net_config_apply(network, key, value).await
     }
 
-    /// `ray block <peer>` and friends for an embedder: add or remove exactly
+    /// `irohif block <peer>` and friends for an embedder: add or remove exactly
     /// one peer in a peer-list key. Blocking drops what the peer has queued.
     pub async fn edit_peer_list(
         self: &Arc<Self>,
@@ -247,14 +249,14 @@ impl Daemon {
         }
     }
 
-    /// Apply one settings key and persist it. Serves `ray config set|unset` and
+    /// Apply one settings key and persist it. Serves `irohif config set|unset` and
     /// every single-value command that used to carry its own IPC variant
-    /// (`ray mdns`, `ray firewall on|off|reject|default`,
-    /// `ray files download-dir|download-user`).
+    /// (`irohif mdns`, `irohif firewall on|off|reject|default`,
+    /// `irohif files download-dir|download-user`).
     ///
     /// Dispatch is on the key's store, because the two a [`NodeKey`] can name
     /// are not interchangeable: a firewall key writes the live `ArcSwap` the
-    /// packet path reads (a load/mutate/save there would silently turn `ray
+    /// packet path reads (a load/mutate/save there would silently turn `irohif
     /// firewall off` into "restart required"). Only a plain global key takes
     /// the load/mutate/save below. A per-network key cannot reach here:
     /// `ConfigSet` carries a `NodeKey`, which has no variant for one.
@@ -344,7 +346,7 @@ impl Daemon {
             .await
     }
 
-    /// Apply `ray dns on|off` immediately. Unlike the other settings, DNS owns
+    /// Apply `irohif dns on|off` immediately. Unlike the other settings, DNS owns
     /// host state that must be restored before the command reports success.
     async fn dns_config_set(self: &Arc<Self>, value: &str) -> OpResult<Done> {
         let mode = save_global(GlobalKey::Dns, value, false)?.dns_mode;
@@ -356,18 +358,18 @@ impl Daemon {
         if !mode.enabled() {
             self.registry.dns.revert(&tun_name).await;
             return Ok(Done(
-                "DNS disabled and Rayfish's system DNS configuration removed.".to_string(),
+                "DNS disabled and irohif's system DNS configuration removed.".to_string(),
             ));
         }
         self.registry.refresh_search_domains().await;
         let state = if mode == config::DnsMode::Partial {
-            "DNS limited to .ray names."
+            "DNS limited to .iroh names."
         } else {
             "DNS enabled."
         };
         if !self.active.load(Ordering::SeqCst) {
             return Ok(Done(format!(
-                "{state} It will be configured when Rayfish is up."
+                "{state} It will be configured when irohif is up."
             )));
         }
         let mut warnings = Vec::new();
@@ -380,7 +382,7 @@ impl Daemon {
         Ok(Done(message))
     }
 
-    /// Read node config rows for `ray config get` from the daemon's own config.
+    /// Read node config rows for `irohif config get` from the daemon's own config.
     /// Firewall-scoped keys are read from the live config, not from disk, so a
     /// get always agrees with what the packet path is enforcing.
     ///
@@ -613,7 +615,7 @@ impl Daemon {
             } => {
                 let resp = self.registry.exit_node_allow(&network, &peer, allow).await;
                 // If the data plane is up, reconcile the runtime state and kernel
-                // plumbing now; otherwise `activate()` picks it up on `ray up`.
+                // plumbing now; otherwise `activate()` picks it up on `irohif up`.
                 self.reconcile_exit_node(resp).await
             }
             IpcMessage::ExitNodeUse { network, peer, tor } => {
@@ -622,7 +624,7 @@ impl Daemon {
                 #[cfg(target_os = "macos")]
                 if self.external_exit_tun.load(Ordering::Acquire) {
                     return ipc_err(
-                        "the Rayfish app owns exit routing here: select the exit node from its menu",
+                        "the irohif app owns exit routing here: select the exit node from its menu",
                     );
                 }
                 let resp = self.registry.exit_node_use(&network, peer, tor).await;
@@ -828,7 +830,7 @@ mod tests {
         assert!(Daemon::check_authorized(&IpcMessage::V4BridgeShow, None).is_none());
     }
 
-    /// Like `ray firewall show`, a test only reads the rules, so any local user
+    /// Like `irohif firewall show`, a test only reads the rules, so any local user
     /// may run it.
     #[test]
     fn firewall_test_is_an_open_read() {

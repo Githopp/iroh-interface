@@ -20,20 +20,20 @@ use async_trait::async_trait;
 
 use super::{DNS_DOMAIN, DnsConfigurator};
 
-const SC_DNS_KEY: &str = "State:/Network/Service/rayfish/DNS";
+const SC_DNS_KEY: &str = "State:/Network/Service/irohif/DNS";
 /// The IPv6 half of the same service, written alongside the DNS key; see
 /// [`write_service_config`].
-const SC_IPV6_KEY: &str = "State:/Network/Service/rayfish/IPv6";
+const SC_IPV6_KEY: &str = "State:/Network/Service/irohif/IPv6";
 /// The service itself, carrying only its rank. See [`write_service_config`].
-const SC_SERVICE_KEY: &str = "State:/Network/Service/rayfish";
+const SC_SERVICE_KEY: &str = "State:/Network/Service/irohif";
 /// The interface our service runs on, in the `Setup:` half of the store.
 ///
 /// The only key here that is not for configd. See [`write_service_config`].
-const SC_SETUP_INTERFACE_KEY: &str = "Setup:/Network/Service/rayfish/Interface";
+const SC_SETUP_INTERFACE_KEY: &str = "Setup:/Network/Service/irohif/Interface";
 /// The service id, which is the last path component of the keys above.
 /// `ConfirmedServiceID` has to repeat it to be believed; see
 /// [`write_dns_config`].
-const SC_SERVICE_ID: &str = "rayfish";
+const SC_SERVICE_ID: &str = "irohif";
 
 struct SendSyncStore(SCDynamicStore);
 
@@ -54,7 +54,7 @@ fn init_store() -> Result<&'static Mutex<SendSyncStore>> {
     if let Some(existing) = STORE.get() {
         return Ok(existing);
     }
-    let store = SCDynamicStoreBuilder::new("rayfish")
+    let store = SCDynamicStoreBuilder::new("irohif")
         .session_keys(true)
         .build()
         .context("failed to create SCDynamicStore session")?;
@@ -72,7 +72,7 @@ fn init_store() -> Result<&'static Mutex<SendSyncStore>> {
 /// is the fight `MERGE_COOLDOWN` exists to avoid on Linux. A key
 /// that is simply *gone* has no owner to fight, and is what a VPN leaves
 /// behind on the way out: it removes the key rather than restoring the
-/// value it found, so `.ray` stops resolving when the other VPN
+/// value it found, so `.iroh` stops resolving when the other VPN
 /// disconnects, not while it is up.
 pub enum DnsKeyState {
     /// Our resolver is installed and nothing has touched it.
@@ -151,7 +151,7 @@ pub fn write_dns_config(search_domains: &[super::SearchDomain], tun_name: &str) 
     let server_key = unsafe { CFString::wrap_under_get_rule(kSCPropNetDNSServerAddresses) };
     let server_val = CFArray::from_CFTypes(&[CFString::new(&super::resolver_addr().to_string())]);
 
-    // Route .ray to our resolver. Only .ray: a bare network name as a match
+    // Route .iroh to our resolver. Only .iroh: a bare network name as a match
     // domain would hijack the public domain of the same name.
     let match_key = unsafe { CFString::wrap_under_get_rule(kSCPropNetDNSSupplementalMatchDomains) };
     let mut match_domains: Vec<CFString> = vec![CFString::new(DNS_DOMAIN)];
@@ -160,7 +160,7 @@ pub fn write_dns_config(search_domains: &[super::SearchDomain], tun_name: &str) 
     // our resolver handle everything not matched more specifically, so name
     // resolution is forwarded upstream *through the tunnel* (from the daemon)
     // instead of leaking out the physical link, where macOS scopes the query
-    // and it never traverses the exit. Split (.ray only) when no exit is up.
+    // and it never traverses the exit. Split (.iroh only) when no exit is up.
     if crate::exit_node::full_tunnel_active() {
         match_domains.push(CFString::new(""));
     }
@@ -174,14 +174,14 @@ pub fn write_dns_config(search_domains: &[super::SearchDomain], tun_name: &str) 
     let search_val = CFArray::from_CFTypes(&search_cfstrings);
 
     // Ask configd to trust this resolver, which is the only way it is ever
-    // asked for AAAA, and AAAA is the only answer a `.ray` name has. configd
+    // asked for AAAA, and AAAA is the only answer a `.iroh` name has. configd
     // computes the per-resolver "Request A / Request AAAA" flags, and for a
     // supplemental resolver there is exactly one branch that sets them from
     // the resolver's own service: the one guarded by an internal
     // `__SCOPED_QUERY__` marker (configd's dns-configuration.c). Fail it and
     // configd strips the InterfaceName below, assigns no families of its
     // own, and falls back to merging in the flags of the *default* resolver.
-    // On a Mac with no native IPv6 that fallback is A-only, so `.ray` names
+    // On a Mac with no native IPv6 that fallback is A-only, so `.iroh` names
     // resolve to nothing while `dig` against the same resolver answers fine.
     //
     // We cannot write that marker: configd rebuilds this dictionary from a
@@ -282,7 +282,7 @@ fn write_service_config(tun_name: &str, mesh_v6: Ipv6Addr) -> Result<()> {
     // records "no DNS" as our previous state and removes our resolver on the
     // way out, which is the disconnect breakage `run_sc_reassert` repairs
     // from the other side; with it, our resolver is put back and that watcher
-    // becomes a safety net rather than the thing holding `.ray` up.
+    // becomes a safety net rather than the thing holding `.iroh` up.
     //
     // A `Setup:` key usually means persistent configuration, but ours is a
     // session key in the dynamic store, not a preferences entry, and it joins
@@ -322,7 +322,7 @@ fn write_service_config(tun_name: &str, mesh_v6: Ipv6Addr) -> Result<()> {
 }
 
 /// Read the system's current default-resolver upstreams from `scutil --dns`,
-/// so a full-tunnel catch-all can forward non-`.ray` queries to them. Captured
+/// so a full-tunnel catch-all can forward non-`.iroh` queries to them. Captured
 /// once, before we install our own config, so we never capture ourselves.
 pub(super) fn capture_system_upstreams() -> Vec<IpAddr> {
     let out = std::process::Command::new("scutil")

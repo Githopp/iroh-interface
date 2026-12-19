@@ -8,7 +8,7 @@
 //! chain that drops: everything arriving from the TUN, and replies going back into
 //! it. Nothing is added to a firewall that would forward anyway.
 //!
-//! Every rule carries a `rayfish-exit-*` comment, which is how teardown finds them.
+//! Every rule carries a `irohif-exit-*` comment, which is how teardown finds them.
 //! That keeps removal stateless, so the panic hook and a restart after a crash can
 //! clean up without knowing the TUN name or what was added.
 
@@ -20,9 +20,9 @@ use serde::Deserialize;
 
 use super::host_cmd::{self, Manager};
 
-const COMMENT_IN: &str = "rayfish-exit-in";
-const COMMENT_OUT: &str = "rayfish-exit-out";
-const COMMENT_PREFIX: &str = "rayfish-exit-";
+const COMMENT_IN: &str = "irohif-exit-in";
+const COMMENT_OUT: &str = "irohif-exit-out";
+const COMMENT_PREFIX: &str = "irohif-exit-";
 
 const IPTABLES_DUMP: [&str; 5] = ["iptables", "-w", "5", "-S", "FORWARD"];
 const IP6TABLES_DUMP: [&str; 5] = ["ip6tables", "-w", "5", "-S", "FORWARD"];
@@ -299,8 +299,8 @@ fn manager_fix(manager: Manager, tun: &str) -> String {
         Manager::Ufw => format!("ufw route allow in on {tun} && ufw route allow out on {tun}"),
         Manager::Firewalld => format!(
             "firewall-cmd --permanent --zone=trusted --add-interface={tun} && \
-             firewall-cmd --permanent --new-policy rayfish-exit && \
-             firewall-cmd --permanent --policy rayfish-exit --add-ingress-zone=trusted \
+             firewall-cmd --permanent --new-policy irohif-exit && \
+             firewall-cmd --permanent --policy irohif-exit --add-ingress-zone=trusted \
              --add-egress-zone=ANY --set-target=ACCEPT && firewall-cmd --reload"
         ),
     }
@@ -560,7 +560,7 @@ mod tests {
   "expr": [{"reject": {"type": "icmpx", "expr": "admin-prohibited"}}]}},
 {"chain": {"family": "ip6", "table": "filter", "name": "FORWARD", "handle": 2,
   "type": "filter", "hook": "forward", "prio": 0, "policy": "drop"}},
-{"chain": {"family": "inet", "table": "rayfish_exit", "name": "forward", "handle": 3,
+{"chain": {"family": "inet", "table": "irohif_exit", "name": "forward", "handle": 3,
   "type": "filter", "hook": "forward", "prio": -150, "policy": "accept"}},
 {"chain": {"family": "inet", "table": "plain", "name": "forward", "handle": 4,
   "type": "filter", "hook": "forward", "prio": 0, "policy": "accept"}},
@@ -648,10 +648,10 @@ mod tests {
         assert_eq!(report.added, 2);
         assert_eq!(report.manual_fix, None);
         assert!(fake.calls.iter().any(|c| c
-            == "ip6tables -w 5 -I FORWARD 1 -i tun0 -m comment --comment rayfish-exit-in -j ACCEPT"));
+            == "ip6tables -w 5 -I FORWARD 1 -i tun0 -m comment --comment irohif-exit-in -j ACCEPT"));
         assert!(fake.calls.iter().any(|c| c
             == "ip6tables -w 5 -I FORWARD 1 -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED \
-                -m comment --comment rayfish-exit-out -j ACCEPT"));
+                -m comment --comment irohif-exit-out -j ACCEPT"));
         // A second pass finds them with `-C` and inserts nothing.
         let again = allow_with("tun0", &mut |a| fake.run(a));
         assert_eq!(again.added, 0);
@@ -660,15 +660,15 @@ mod tests {
     #[test]
     fn ip6tables_rules_for_another_tun_are_removed() {
         let dump = format!(
-            "{DOCKER_FORWARD}-A FORWARD -i old0 -m comment --comment rayfish-exit-in -j ACCEPT\n\
-             -A FORWARD -i tun0 -m comment --comment rayfish-exit-in -j ACCEPT\n"
+            "{DOCKER_FORWARD}-A FORWARD -i old0 -m comment --comment irohif-exit-in -j ACCEPT\n\
+             -A FORWARD -i tun0 -m comment --comment irohif-exit-in -j ACCEPT\n"
         );
         let mut fake = Fake::new(Some(&dump), None);
         allow_with("tun0", &mut |a| fake.run(a));
         let deletes: Vec<&String> = fake.calls.iter().filter(|c| c.contains(" -D ")).collect();
         assert_eq!(
             deletes,
-            ["ip6tables -w 5 -D FORWARD -i old0 -m comment --comment rayfish-exit-in -j ACCEPT"]
+            ["ip6tables -w 5 -D FORWARD -i old0 -m comment --comment irohif-exit-in -j ACCEPT"]
         );
     }
 
@@ -717,7 +717,7 @@ mod tests {
         let report = allow_with("tun0", &mut |a| fake.run(a));
         assert_eq!(report.added, 2);
         assert!(fake.calls.iter().any(|c| c
-            == "nft insert rule inet firewalld filter_FORWARD iifname \"tun0\" accept comment \"rayfish-exit-in\""));
+            == "nft insert rule inet firewalld filter_FORWARD iifname \"tun0\" accept comment \"irohif-exit-in\""));
     }
 
     #[test]
@@ -726,9 +726,9 @@ mod tests {
 {"chain": {"family": "inet", "table": "filter", "name": "forward", "handle": 1,
   "type": "filter", "hook": "forward", "prio": 0, "policy": "drop"}},
 {"rule": {"family": "inet", "table": "filter", "chain": "forward", "handle": 7,
-  "comment": "rayfish-exit-in", "expr": [{"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "tun0"}}, {"accept": null}]}},
+  "comment": "irohif-exit-in", "expr": [{"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "tun0"}}, {"accept": null}]}},
 {"rule": {"family": "inet", "table": "filter", "chain": "forward", "handle": 8,
-  "comment": "rayfish-exit-out", "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "tun0"}}, {"accept": null}]}}
+  "comment": "irohif-exit-out", "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "tun0"}}, {"accept": null}]}}
 ]}"#;
         let mut fake = Fake::new(None, Some(json));
         assert_eq!(allow_with("tun0", &mut |a| fake.run(a)).added, 0);
@@ -760,8 +760,8 @@ mod tests {
     fn teardown_deletes_only_commented_rules() {
         let dump = "\
 -P FORWARD DROP
--A FORWARD -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment \"rayfish-exit-out\" -j ACCEPT
--A FORWARD -i tun0 -m comment --comment rayfish-exit-in -j ACCEPT
+-A FORWARD -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment \"irohif-exit-out\" -j ACCEPT
+-A FORWARD -i tun0 -m comment --comment irohif-exit-in -j ACCEPT
 -A FORWARD -i tun0 -j ACCEPT
 -A FORWARD -j DOCKER-USER
 ";
@@ -772,8 +772,8 @@ mod tests {
         assert_eq!(
             dels,
             [
-                "-D FORWARD -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment rayfish-exit-out -j ACCEPT",
-                "-D FORWARD -i tun0 -m comment --comment rayfish-exit-in -j ACCEPT",
+                "-D FORWARD -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment irohif-exit-out -j ACCEPT",
+                "-D FORWARD -i tun0 -m comment --comment irohif-exit-in -j ACCEPT",
             ]
         );
     }
@@ -801,13 +801,13 @@ mod tests {
     fn the_periodic_check_reads_whether_anything_needs_adding() {
         assert!(needs_allow("tun0", &dumps(Some(DOCKER_FORWARD), None)));
         let done = format!(
-            "{DOCKER_FORWARD}-A FORWARD -i tun0 -m comment --comment rayfish-exit-in -j ACCEPT\n\
-             -A FORWARD -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment rayfish-exit-out -j ACCEPT\n"
+            "{DOCKER_FORWARD}-A FORWARD -i tun0 -m comment --comment irohif-exit-in -j ACCEPT\n\
+             -A FORWARD -o tun0 -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment irohif-exit-out -j ACCEPT\n"
         );
         assert!(!needs_allow("tun0", &dumps(Some(&done), None)));
         // Ours for another TUN is stale and has to go.
         let stale =
-            format!("{done}-A FORWARD -i old0 -m comment --comment rayfish-exit-in -j ACCEPT\n");
+            format!("{done}-A FORWARD -i old0 -m comment --comment irohif-exit-in -j ACCEPT\n");
         assert!(needs_allow("tun0", &dumps(Some(&stale), None)));
         // A firewall that forwards anyway needs nothing.
         assert!(!needs_allow(

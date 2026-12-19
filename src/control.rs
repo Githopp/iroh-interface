@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::invite::InviteCode;
 use crate::membership::{ApprovedList, ExitFamilies, MemberList};
-use ray_proto::ipc::NetworkName;
+use irohif_proto::ipc::NetworkName;
 
 /// Certificate proving a device belongs to a user identity.
 ///
 /// The user's private key signs the device's public key. Any peer can verify
 /// the binding using only the user's public key.
 ///
-/// Revocation is per device. `ray unpair`, or the device's own request to its
+/// Revocation is per device. `irohif unpair`, or the device's own request to its
 /// primary, adds the device key to the primary's `revoked_devices`, and from
 /// there to the nullifier set of every network the primary coordinates, which
 /// rides the network-key-signed blob. Verifiers reject a certificate whose
@@ -85,7 +85,7 @@ pub struct PairNetwork {
 }
 
 /// Messages for device pairing, paired-device network discovery and unpairing
-/// (ALPN `rayfish/pair/3`). Version 3 adds the unpair exchange and the device's
+/// (ALPN `irohif/pair/3`). Version 3 adds the unpair exchange and the device's
 /// confirmation that it saved its certificate. The other variants keep their
 /// version 2 wire representation, and version 2 is still served and offered,
 /// so builds on either version pair with each other.
@@ -135,8 +135,8 @@ pub enum PairMsg {
     },
 }
 
-/// Messages for the `ray connect` friend-request handshake (ALPN
-/// `rayfish/connect/2`) and for invitation delivery (`rayfish/invite/1`, which
+/// Messages for the `irohif connect` friend-request handshake (ALPN
+/// `irohif/connect/2`) and for invitation delivery (`irohif/invite/1`, which
 /// carries only `InviteOffer`). The initiator (A) dials the recipient's (B) identity,
 /// sends `Request`, and polls until `Approved`. Approval is recipient-only:
 /// only B acts, A just waits.
@@ -166,7 +166,7 @@ pub enum ConnectMsg {
     Denied { reason: String },
     /// Private invitation from a network's coordinator. Receipt only stores it;
     /// joining needs the recipient's explicit accept. Acked with `Pending`;
-    /// a refused offer gets `Denied`, a postponed one `Deferred`. Sent only on `rayfish/invite/1`, which
+    /// a refused offer gets `Denied`, a postponed one `Deferred`. Sent only on `irohif/invite/1`, which
     /// older peers lack, so they fail the handshake rather than the decode.
     InviteOffer {
         /// The sender's label for the network, display only.
@@ -263,7 +263,7 @@ pub enum ControlMsg {
         members: MemberList,
         approved: ApprovedList,
         /// The per-network secret key, present only when the coordinator admits a
-        /// pre-approved peer onto a `direct` (`ray connect`) 2-peer network. A
+        /// pre-approved peer onto a `direct` (`irohif connect`) 2-peer network. A
         /// direct link is symmetric, so the requester is made a co-coordinator on
         /// admission. Folding the key into the Welcome (delivered on the join
         /// handshake stream the joiner already reads) makes the grant deterministic:
@@ -288,10 +288,10 @@ pub enum ControlMsg {
     /// record, never from any peer-supplied hash.
     BlobUpdated,
     /// Member -> coordinators: announce whether this sender currently offers itself
-    /// as an exit node on this network (`ray exit-node allow/none`). The
+    /// as an exit node on this network (`irohif exit-node allow/none`). The
     /// coordinator records the claim on the sender's roster entry
     /// (`Member.exit_node`) and republishes the signed blob so peers can discover
-    /// the offer via `ray status`. A self-claim about the sender's own capability:
+    /// the offer via `irohif status`. A self-claim about the sender's own capability:
     /// it only advertises availability; the exit node still gates real forwarding
     /// with its local `exit_allow` list. Scoped to the enclosing
     /// [`ControlFrame`]'s `net`.
@@ -359,7 +359,7 @@ pub enum ControlMsg {
     InviteUsed {
         secret_hash: Vec<u8>,
     },
-    /// Active liveness probe for `ray ping`. The receiver echoes back a `Pong`
+    /// Active liveness probe for `irohif ping`. The receiver echoes back a `Pong`
     /// carrying the same nonce over a fresh stream (the control readers drop the
     /// stream's send half, so the reply cannot ride the request stream). The
     /// pinging side correlates by nonce to measure round-trip time.
@@ -393,14 +393,14 @@ pub enum ControlMsg {
         receive_mtu: u16,
     },
     /// Primary to secondary over mesh version 6 or 5: this device has been
-    /// unpaired (`ray unpair`), as [`ControlMsg::PairingRevoked`] says on
+    /// unpaired (`irohif unpair`), as [`ControlMsg::PairingRevoked`] says on
     /// version 7, but naming no pairing. A device acts on it only from a primary
     /// on an older version, which signs every pairing of a device alike, and
     /// only when the sender's identity is the `user_identity` in its own device
     /// cert (so a stranger cannot trigger a wipe).
     Unpaired,
     /// Primary to secondary over mesh version 7: this device's pairing is
-    /// revoked (`ray unpair`), up to the certificate `generation`. The primary
+    /// revoked (`irohif unpair`), up to the certificate `generation`. The primary
     /// saves the revocation, and that the device has yet to be told, before
     /// sending it, then sends it again, over a live link or one dialed for it,
     /// until the device confirms, also after a restart. The receiver acts on it
@@ -425,7 +425,7 @@ pub enum ControlMsg {
     CertRefresh {
         cert: DeviceCert,
     },
-    /// A member deliberately leaving *this one* network (`ray leave`), signalled
+    /// A member deliberately leaving *this one* network (`irohif leave`), signalled
     /// in-band and scoped by the frame's `net`. Since one mesh connection now
     /// carries every network two peers share, a plain connection close would sever
     /// them all; this message lets the sender depart a single network while the
@@ -436,7 +436,7 @@ pub enum ControlMsg {
     LeaveNetwork,
     /// Secondary to primary, the request that came before
     /// `PairMsg::UnpairRequest`: this device is unpairing itself and asks its
-    /// primary to write the authoritative nullifier (`ray unpair`-equivalent),
+    /// primary to write the authoritative nullifier (`irohif unpair`-equivalent),
     /// since only the primary holds the network key that signs the blob's
     /// nullifier set. Payload-free: the requesting device is the connection's
     /// authenticated remote, and the primary acts only when its rosters list the
@@ -447,7 +447,7 @@ pub enum ControlMsg {
     /// after `LeaveNetwork`, so an older peer that cannot decode this variant
     /// simply skips the frame.
     RequestUnpair,
-    /// Coordinator to member: you have been removed from *this* network (`ray
+    /// Coordinator to member: you have been removed from *this* network (`irohif
     /// kick`), the network scoped by the frame's `net`. A trigger, not authority:
     /// the receiver confirms against the network-key-signed record and leaves the
     /// network only if the record no longer lists it, so a stale or spurious kick
@@ -499,7 +499,7 @@ pub struct NetworkHandle {
 
 /// Envelope wrapping every mesh control message with the network it pertains to.
 ///
-/// The mesh transport uses a single ALPN (`rayfish/mesh/<version>`), so a
+/// The mesh transport uses a single ALPN (`irohif/mesh/<version>`), so a
 /// connection is no longer bound to one network — the network can't be inferred
 /// from the ALPN and must ride in-band. `net` is the network public key for
 /// network-scoped messages (join, hello, roster/firewall triggers, gossip,
@@ -651,7 +651,7 @@ pub async fn recv_frame(stream: &mut RecvStream) -> Result<FrameRead> {
 
 /// Send any serializable message as a length-prefixed msgpack frame, then finish
 /// the stream (same one-message-per-stream contract as [`send_msg`]). Used by
-/// the `ray connect` handshake (`ConnectMsg`).
+/// the `irohif connect` handshake (`ConnectMsg`).
 pub async fn send_framed<T: Serialize>(stream: &mut SendStream, msg: &T) -> Result<()> {
     let body = rmp_serde::to_vec(msg).context("serialize framed message")?;
     let len = (body.len() as u32).to_be_bytes();

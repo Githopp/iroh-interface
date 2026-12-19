@@ -37,7 +37,7 @@ impl Daemon {
     }
 
     /// Drop a queued outbound send before it is delivered (delegates to
-    /// [`FileService`]). Public for the `ray-mobile` FFI, matching how the CLI
+    /// [`FileService`]). Public for the `irohif-mobile` FFI, matching how the CLI
     /// reaches it via `IpcMessage::CancelSend`.
     pub fn cancel_send(&self, id: u64) -> OpResult<Done> {
         self.files.cancel_send(id)
@@ -48,7 +48,7 @@ impl Daemon {
     }
 
     /// Accept a queued file offer (delegates to [`FileService`]). Kept as a
-    /// public Daemon method for the `ray-mobile` FFI.
+    /// public Daemon method for the `irohif-mobile` FFI.
     pub async fn accept_file(
         &self,
         id: u64,
@@ -69,13 +69,13 @@ impl Daemon {
         self.files.start_accepting_file(id, output, peer_cred).await
     }
 
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// mint a pairing ticket for this device (delegates to [`FileService`]).
     pub fn start_pairing(&self) -> OpResult<String> {
         self.files.start_pairing()
     }
 
-    /// Part of the embedding API (used by `ray-mobile` and future embedders):
+    /// Part of the embedding API (used by `irohif-mobile` and future embedders):
     /// pair this device with a primary device using a scanned ticket.
     #[tracing::instrument(skip_all, fields(primary = %endpoint_id.fmt_short()))]
     pub async fn pair_with_device(
@@ -114,7 +114,7 @@ impl Daemon {
                 );
                 return op_err(
                     "timed out reaching the primary device. Make sure it is online and \
-                              that you opened pairing on it (run `ray pair` there)."
+                              that you opened pairing on it (run `irohif pair` there)."
                         .to_string(),
                 );
             }
@@ -282,12 +282,12 @@ impl Daemon {
         }
     }
 
-    /// `ray pair list`: enumerate this user's other paired devices.
+    /// `irohif pair list`: enumerate this user's other paired devices.
     pub(crate) fn list_paired_devices(&self) -> IpcMessage {
         self.files.list_paired_devices()
     }
 
-    /// Revoke one of this user's paired devices (`ray unpair`). Primary-only.
+    /// Revoke one of this user's paired devices (`irohif unpair`). Primary-only.
     ///
     /// Records the device key as a durable nullifier (`revoked_devices`), and in
     /// the same write that the device has yet to be told

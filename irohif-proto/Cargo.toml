@@ -1,14 +1,14 @@
 [package]
-name = "ray-proto"
+name = "irohif-proto"
 version = "0.1.22"
 edition = "2024"
 rust-version = "1.91"
 authors = ["Dario <dario@rayfish.xyz>"]
 license = "MPL-2.0"
-description = "Shared IPC wire protocol for the rayfish daemon/CLI and frontends"
-repository = "https://github.com/rayfish/rayfish"
+description = "Shared IPC wire protocol for the irohif daemon/CLI and frontends"
+repository = "https://github.com/Githopp/iroh-interface"
 
-# Shared wire protocol between the `ray` daemon/CLI and GUI frontends.
+# Shared wire protocol between the `irohif` daemon/CLI and GUI frontends.
 # Holds the IPC message enum + msgpack codec and the small enums those
 # messages reference. Intentionally light on dependencies so frontends
 # (e.g. the Tauri UI) don't pull in the daemon's TUN/DNS/blob stack.

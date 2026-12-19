@@ -1,4 +1,4 @@
-//! Sending private invitations (`ray apply --invite-missing`).
+//! Sending private invitations (`irohif apply --invite-missing`).
 //!
 //! The outbox is the invite ledger: a delivery invite keeps its code so every
 //! retry offers the same credential. A delivery is dialed to the recipient's
@@ -185,11 +185,11 @@ impl ConnectService {
                     %network,
                     peer = %recipient.fmt_short(),
                     invite = %invite.id,
-                    "recipient runs an older Rayfish and cannot receive invites; no longer retrying, send the invite again to get its code"
+                    "recipient runs an older irohif and cannot receive invites; no longer retrying, send the invite again to get its code"
                 );
                 // The coordinator's own credential, shown only to its operator.
                 return Ok(DeliveryOutcome::Done(format!(
-                    "{} runs an older Rayfish that cannot receive invites; send them this code instead: {}",
+                    "{} runs an older irohif that cannot receive invites; send them this code instead: {}",
                     recipient.fmt_short(),
                     delivery.code.as_str()
                 )));

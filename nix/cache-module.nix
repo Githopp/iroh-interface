@@ -1,11 +1,11 @@
-# `services.ray-cache`: the mesh's binary caches as one substituter Nix can
+# `services.irohif-cache`: the mesh's binary caches as one substituter Nix can
 # always reach.
 #
 # Nix asks a substituter two questions and understands two answers: a narinfo,
 # or a 404. It has no notion of "that cache is a mesh, and the peer that has the
 # path may or may not be online". So this module does not point Nix at the peers.
-# It runs `ray-cache`, a loopback router that answers `/nix-cache-info` itself,
-# asks the cache of every peer the local rayfish daemon reports as connected,
+# It runs `irohif-cache`, a loopback router that answers `/nix-cache-info` itself,
+# asks the cache of every peer the local irohif daemon reports as connected,
 # returns the first narinfo hit with its URLs rewritten to `/peer/<name>/...`,
 # proxies the NARs, and answers 404 when no peer has the path.
 #
@@ -28,35 +28,35 @@
   ...
 }:
 let
-  cfg = config.services.ray-cache;
+  cfg = config.services.irohif-cache;
 
-  # The file the router is started with. `ray-cache --config` takes one TOML file
+  # The file the router is started with. `irohif-cache --config` takes one TOML file
   # and rejects an unknown key, so a typo fails the unit at startup rather than
   # quietly routing to a default. `mesh` pins the peer list to the mesh the
-  # rayfish module declares, so a host that is in several networks does not ask
+  # irohif module declares, so a host that is in several networks does not ask
   # the caches of peers from the wrong one.
-  configFile = (pkgs.formats.toml { }).generate "ray-cache.toml" {
+  configFile = (pkgs.formats.toml { }).generate "irohif-cache.toml" {
     listen = "127.0.0.1:${toString cfg.port}";
     inherit (cfg) priority peers;
     upstream_port = cfg.upstreamPort;
     narinfo_timeout_ms = cfg.narinfoTimeout;
-    mesh = config.services.rayfish.mesh.name;
+    mesh = config.services.irohif.mesh.name;
   };
 in
 {
-  options.services.ray-cache = {
+  options.services.irohif-cache = {
     enable = lib.mkEnableOption "the mesh as a Nix binary cache: a local substituter that asks the binary caches of online mesh peers";
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = config.services.rayfish.package;
-      defaultText = lib.literalMD "`services.rayfish.package`";
+      default = config.services.irohif.package;
+      defaultText = lib.literalMD "`services.irohif.package`";
       description = ''
-        The package providing `ray-cache`.
+        The package providing `irohif-cache`.
 
         It is the same package as the daemon's by default, since the two are
-        built from one workspace: the `ray` binary next to the daemon is the CLI
-        an operator reads the mesh with, and `ray-cache` is the substituter this
+        built from one workspace: the `irohif` binary next to the daemon is the CLI
+        an operator reads the mesh with, and `irohif-cache` is the substituter this
         module runs.
       '';
     };
@@ -65,7 +65,7 @@ in
       type = lib.types.port;
       default = 5005;
       description = ''
-        The port `ray-cache` listens on, on `127.0.0.1` only.
+        The port `irohif-cache` listens on, on `127.0.0.1` only.
 
         Loopback, deliberately: the router is Nix's local substituter, and the
         peers are reached the other way round — through the mesh, by the router
@@ -102,8 +102,8 @@ in
         "beta"
       ];
       description = ''
-        The peer names to ask, by the name `ray status` shows them: the
-        attribute names of `services.rayfish.mesh.peers`, most likely.
+        The peer names to ask, by the name `irohif status` shows them: the
+        attribute names of `services.irohif.mesh.peers`, most likely.
 
         Empty, the default, asks every peer of the mesh that the daemon reports
         as connected — which is what a mesh of machines that trust each other
@@ -212,7 +212,7 @@ in
       default = false;
       description = ''
         Open `serve.port` on the mesh interface, and only there
-        (`services.rayfish.firewall.allowedTCPPorts`).
+        (`services.irohif.firewall.allowedTCPPorts`).
 
         Without it the port is closed to the peers and the mesh cache cannot be
         reached, so a node that serves normally wants this. The rule is the mesh
@@ -227,19 +227,19 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = config.services.rayfish.enable;
+        assertion = config.services.irohif.enable;
         message = ''
-          services.ray-cache.enable is set, but services.rayfish.enable is not.
+          services.irohif-cache.enable is set, but services.irohif.enable is not.
 
-          The router takes its peers from the rayfish daemon's status over its Unix socket: without the daemon there are no peers, and the substituter would sit there answering 404 for every path. Enable services.rayfish on this node, or drop services.ray-cache.
+          The router takes its peers from the irohif daemon's status over its Unix socket: without the daemon there are no peers, and the substituter would sit there answering 404 for every path. Enable services.irohif on this node, or drop services.irohif-cache.
         '';
       }
       {
         assertion = !cfg.serve.enable || cfg.serve.signKeyPaths != [ ];
         message = ''
-          services.ray-cache.serve.enable is set, but services.ray-cache.serve.signKeyPaths is empty.
+          services.irohif-cache.serve.enable is set, but services.irohif-cache.serve.signKeyPaths is empty.
 
-          A binary cache that does not sign its narinfos cannot be substituted from: Nix on the peers checks the signature of every path it accepts, refuses an unsigned one, and rebuilds it locally. Generate a key pair with `nix-store --generate-binary-cache-key cache.example.com-1 /run/secrets/cache-key.secret /run/secrets/cache-key.public`, point serve.signKeyPaths at the secret half and give the peers the public one in services.ray-cache.trustedPublicKeys.
+          A binary cache that does not sign its narinfos cannot be substituted from: Nix on the peers checks the signature of every path it accepts, refuses an unsigned one, and rebuilds it locally. Generate a key pair with `nix-store --generate-binary-cache-key cache.example.com-1 /run/secrets/cache-key.secret /run/secrets/cache-key.public`, point serve.signKeyPaths at the secret half and give the peers the public one in services.irohif-cache.trustedPublicKeys.
         '';
       }
     ];
@@ -265,21 +265,21 @@ in
     # dropping them.
     nix.settings.trusted-public-keys = lib.mkBefore cfg.trustedPublicKeys;
 
-    systemd.services.ray-cache = {
-      description = "rayfish mesh binary cache router";
+    systemd.services.irohif-cache = {
+      description = "irohif mesh binary cache router";
       wantedBy = [ "multi-user.target" ];
       # The daemon's socket is the peer list, so the unit waits for it — but it
       # does not depend on the mesh being up: with no peers the router answers
       # 404, which is a working substituter. `network.target` is there for the
       # listener's own bind.
       after = [
-        "rayfish.service"
+        "irohif.service"
         "network.target"
       ];
-      wants = [ "rayfish.service" ];
+      wants = [ "irohif.service" ];
 
       serviceConfig = {
-        ExecStart = "${cfg.package}/bin/ray-cache --config ${configFile}";
+        ExecStart = "${cfg.package}/bin/irohif-cache --config ${configFile}";
 
         # Unprivileged on purpose: the daemon's socket is readable by any local
         # user, so the router needs no uid of its own and no state to keep.
@@ -336,6 +336,6 @@ in
 
     # The cache's port on the mesh interface, and only there. The router's own
     # port is loopback and is not opened anywhere.
-    services.rayfish.firewall.allowedTCPPorts = lib.mkIf cfg.serve.openFirewall [ cfg.serve.port ];
+    services.irohif.firewall.allowedTCPPorts = lib.mkIf cfg.serve.openFirewall [ cfg.serve.port ];
   };
 }

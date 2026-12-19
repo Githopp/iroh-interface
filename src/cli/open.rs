@@ -1,15 +1,15 @@
-//! CLI handler for `ray open <uri>`: dispatches a `rayfish://` deep link to
-//! the same join/pair paths the plain `ray join`/`ray pair` subcommands use.
+//! CLI handler for `irohif open <uri>`: dispatches a `irohif://` deep link to
+//! the same join/pair paths the plain `irohif join`/`irohif pair` subcommands use.
 
 use crate::*;
-use rayfish::deeplink::{RayfishLink, parse_rayfish_uri};
+use iroh_interface::deeplink::{IrohifLink, parse_irohif_uri};
 
-/// A link carries no flags, so it joins the way a bare `ray join <code>` does.
+/// A link carries no flags, so it joins the way a bare `irohif join <code>` does.
 const JOIN_AUTO_ACCEPT_FIREWALL: bool = false;
 
 pub(crate) async fn cmd_open(uri: &str) -> Result<()> {
-    match parse_rayfish_uri(uri)? {
-        RayfishLink::Join(code) => {
+    match parse_irohif_uri(uri)? {
+        IrohifLink::Join(code) => {
             ipc_join(
                 &code,
                 None,
@@ -21,7 +21,7 @@ pub(crate) async fn cmd_open(uri: &str) -> Result<()> {
             )
             .await
         }
-        RayfishLink::Pair(ticket) => ipc_pair_accept(&ticket).await,
+        IrohifLink::Pair(ticket) => ipc_pair_accept(&ticket).await,
     }
 }
 
@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn join_links_use_the_plain_join_defaults() {
-        let cli = Cli::try_parse_from(["ray", "join", "code"]).unwrap();
+        let cli = Cli::try_parse_from(["irohif", "join", "code"]).unwrap();
         match cli.command {
             Command::Join {
                 auto_accept_firewall,

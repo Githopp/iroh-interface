@@ -85,20 +85,20 @@ use std::net::Ipv6Addr;
 
 use iroh::{EndpointAddr, TransportAddr};
 
-/// `ray-mobile` used to publish its config directory by writing
-/// `RAYFISH_CONFIG_DIR`, which mutates the process environment and so is
+/// `irohif-mobile` used to publish its config directory by writing
+/// `IROHIF_CONFIG_DIR`, which mutates the process environment and so is
 /// undefined behaviour once other threads run. The embedder override
 /// replaces that write, so it has to win over the variable the way the
-/// overwrite did. `ray-mobile`'s own tests cover the wiring end to end;
+/// overwrite did. `irohif-mobile`'s own tests cover the wiring end to end;
 /// this is the precedence on its own, with nothing global touched.
 #[test]
 fn the_embedder_override_beats_the_env_var() {
-    let from_env = OsString::from("/srv/rayfish-from-env");
-    let from_code = PathBuf::from("/srv/rayfish-from-code");
+    let from_env = OsString::from("/srv/irohif-from-env");
+    let from_code = PathBuf::from("/srv/irohif-from-code");
 
     assert_eq!(
         resolve_override(None, Some(from_env.clone())),
-        Some(PathBuf::from("/srv/rayfish-from-env"))
+        Some(PathBuf::from("/srv/irohif-from-env"))
     );
     assert_eq!(
         resolve_override(Some(from_code.clone()), Some(from_env)),
@@ -120,12 +120,12 @@ fn the_embedder_override_beats_the_env_var() {
 fn an_empty_embedder_override_is_no_override() {
     assert_eq!(resolve_override(Some(PathBuf::new()), None), None);
     assert_eq!(
-        resolve_override(Some(PathBuf::new()), Some(OsString::from("/srv/rayfish"))),
-        Some(PathBuf::from("/srv/rayfish"))
+        resolve_override(Some(PathBuf::new()), Some(OsString::from("/srv/irohif"))),
+        Some(PathBuf::from("/srv/irohif"))
     );
 }
 
-/// A bare `ray config get` used to print a hand-kept list of five keys, so a
+/// A bare `irohif config get` used to print a hand-kept list of five keys, so a
 /// new setting was reachable but invisible. It now lists the whole enum.
 #[test]
 fn the_bare_listing_covers_every_global_key() {
@@ -144,8 +144,8 @@ fn config_dir_override_ignores_unset_and_empty() {
     // `create_dir_all` would reject) or to the process's cwd.
     assert_eq!(config_dir_override(Some(OsString::new())), None);
     assert_eq!(
-        config_dir_override(Some(OsString::from("/srv/rayfish"))),
-        Some(PathBuf::from("/srv/rayfish"))
+        config_dir_override(Some(OsString::from("/srv/irohif"))),
+        Some(PathBuf::from("/srv/irohif"))
     );
 }
 
@@ -1091,7 +1091,7 @@ fn resolve_upstreams_augment_and_replace() {
     );
 
     // Tailscale remains the preferred upstream even when the user added a
-    // different resolver, while Rayfish itself still intercepts `.ray`.
+    // different resolver, while irohif itself still intercepts `.iroh`.
     let tailscale = IpAddr::V4(Ipv4Addr::new(100, 100, 100, 100));
     assert_eq!(
         resolve_upstreams(&aug, vec![captured[0], tailscale]),
@@ -1126,7 +1126,7 @@ fn captured_v6_upstreams_follow_the_override_rules() {
 }
 
 /// An IPv6 upstream can be a resolver on a mesh peer. `--replace` must leave
-/// that address intact so it receives every non-`.ray` lookup.
+/// that address intact so it receives every non-`.iroh` lookup.
 #[test]
 fn replace_with_only_ipv6_uses_the_configured_peer() {
     let captured = vec![IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))];
@@ -1156,7 +1156,7 @@ fn replace_with_only_ipv6_uses_the_configured_peer() {
 /// It waives the refusal to take over `/etc/resolv.conf` with no verified
 /// upstream of our own. Answering yes on a setting that then narrows to
 /// nothing would take the file, install the re-assert watcher, and leave the
-/// forwarder with an empty list: the host loses every name outside `.ray`,
+/// forwarder with an empty list: the host loses every name outside `.iroh`,
 /// and repairing the file by hand is undone by the watcher. That is worse
 /// than the refusal it bypassed, so the two must not disagree.
 #[test]

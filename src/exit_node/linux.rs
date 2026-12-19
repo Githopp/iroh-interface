@@ -7,8 +7,8 @@ use super::*;
 /// The nftables tables we own (one per role, so gateway and client are
 /// independent) and the sysctls and routing state the two roles need.
 mod names {
-    pub(in crate::exit_node) const SERVER_TABLE: &str = "rayfish_exit";
-    pub(in crate::exit_node) const CLIENT_TABLE: &str = "rayfish_exit_client";
+    pub(in crate::exit_node) const SERVER_TABLE: &str = "irohif_exit";
+    pub(in crate::exit_node) const CLIENT_TABLE: &str = "irohif_exit_client";
     /// Policy-routing table holding the client's full-tunnel default route
     /// (`default dev <tun>`), separate from `main` so marked traffic can bypass it.
     pub(in crate::exit_node) const EXIT_TABLE: &str = "29793";
@@ -125,7 +125,7 @@ pub(super) fn enable(tun_name: &str, v4_uplink: bool) -> Result<bool> {
         tracing::warn!(
             tun = tun_name,
             fix,
-            "the host firewall drops forwarded traffic and rayfish could not add an \
+            "the host firewall drops forwarded traffic and irohif could not add an \
              exception, so exit-node clients will get no replies until you run the fix"
         );
     }

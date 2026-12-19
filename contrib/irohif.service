@@ -1,27 +1,27 @@
 # Reference systemd unit for hosts that do not use the NixOS module.
 #
-# It is not installed by `ray`: nothing in this repository writes a unit file
-# any more. To use it, install the `ray` binary as /usr/local/bin/ray, then:
+# It is not installed by `irohif`: nothing in this repository writes a unit file
+# any more. To use it, install the `irohif` binary as /usr/local/bin/irohif, then:
 #
-#   sudo cp contrib/rayfish.service /etc/systemd/system/rayfish.service
+#   sudo cp contrib/irohif.service /etc/systemd/system/irohif.service
 #   sudo systemctl daemon-reload
-#   sudo systemctl enable --now rayfish
+#   sudo systemctl enable --now irohif
 #
 # The NixOS module ships its own unit and is the supported path there.
 #
 [Unit]
-Description=rayfish P2P mesh VPN
-# Ordered after the network managers so that at shutdown rayfish stops, and
+Description=irohif P2P mesh VPN
+# Ordered after the network managers so that at shutdown irohif stops, and
 # hands DNS back, while they are still running.
 After=network-pre.target network-online.target NetworkManager.service systemd-resolved.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/ray daemon
+ExecStart=/usr/local/bin/irohif daemon
 # Undo DNS and exit-node changes when the daemon died without its own teardown.
 # The leading "-" keeps a failed cleanup from failing the unit.
-ExecStopPost=-/usr/local/bin/ray daemon --cleanup
+ExecStopPost=-/usr/local/bin/irohif daemon --cleanup
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20

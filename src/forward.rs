@@ -282,7 +282,7 @@ fn delivered_info(info: firewall::PacketInfo) -> firewall::PacketInfo {
 }
 
 /// Application close code a peer sends when it deliberately leaves a network
-/// (`ray leave`). Distinguishes an intentional departure from a transient drop
+/// (`irohif leave`). Distinguishes an intentional departure from a transient drop
 /// (timeout/reset), so only deliberate leaves prune the canonical member list.
 pub const LEAVE_CODE: u32 = 0x1ea5e;
 
@@ -326,7 +326,7 @@ pub enum CloseReason {
     /// Idle timeout, reset, control-flood close, or any non-graceful drop. The
     /// peer may reconnect.
     Transient,
-    /// The peer closed with [`LEAVE_CODE`] (`ray leave`): it deliberately departed
+    /// The peer closed with [`LEAVE_CODE`] (`irohif leave`): it deliberately departed
     /// the last network we shared. A coordinator prunes it from the roster, and it
     /// is not reconnected.
     Left,
@@ -348,7 +348,7 @@ pub enum CloseReason {
 
 impl CloseReason {
     /// Whether a coordinator should prune the peer from the signed roster on this
-    /// close. Only a deliberate `ray leave` does; a kick never evicts the closer.
+    /// close. Only a deliberate `irohif leave` does; a kick never evicts the closer.
     pub fn prunes_member(self) -> bool {
         matches!(self, CloseReason::Left)
     }
@@ -359,7 +359,7 @@ impl CloseReason {
 ///
 /// Since a peer now has a single connection carrying every shared network, a
 /// drop tears down the peer across **all** its networks at once (there is no
-/// per-network connection). A graceful per-network departure (`ray leave` of one
+/// per-network connection). A graceful per-network departure (`irohif leave` of one
 /// of several shared networks) does not close the connection — it rides an
 /// in-band control message and is handled by the control dispatcher, not here.
 pub struct DisconnectEvent {
@@ -1277,7 +1277,7 @@ impl LogBudget {
 
 /// Spawns a task that consumes packets from `tun_rx` and writes them to the TUN
 /// device. Single instance per session, serializes writes without a Mutex.
-/// `active` is the data-plane gate: while it is false (standby, after `ray
+/// `active` is the data-plane gate: while it is false (standby, after `irohif
 /// down`) inbound datagrams are dropped instead of written, so a node that
 /// stays connected to peers still carries no traffic.
 pub fn spawn_tun_writer<W: crate::tun::TunWrite>(

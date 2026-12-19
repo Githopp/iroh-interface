@@ -175,7 +175,7 @@ pub(in crate::daemon::mesh) async fn create(daemon: &Daemon, name: &str) -> conf
     config::load_network(name).unwrap().unwrap()
 }
 
-/// `ray rename` brings a live network back under its new name, with its saved
+/// `irohif rename` brings a live network back under its new name, with its saved
 /// config and the firewall rules that name it (#36). Its links close with the
 /// idle code: on the leave code a coordinator would prune us.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -299,7 +299,7 @@ async fn rename_moves_live_state_filed_under_the_name() {
     })
     .unwrap()
     .unwrap();
-    // As `ray up` loads them, then a full tunnel through a peer on the network.
+    // As `irohif up` loads them, then a full tunnel through a peer on the network.
     assert!(
         daemon
             .registry

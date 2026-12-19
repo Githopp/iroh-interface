@@ -73,7 +73,7 @@ impl NetworkRegistry {
     /// Start a saved static network from its declarative peer list.
     ///
     /// Local and fast: no handshake, no DHT lookup, nothing to wait for. That is
-    /// why `connect_all_networks` awaits it inline, so `ray status` is correct
+    /// why `connect_all_networks` awaits it inline, so `irohif status` is correct
     /// the moment startup finishes.
     pub(crate) async fn restore_static_network(
         self: &Arc<Self>,

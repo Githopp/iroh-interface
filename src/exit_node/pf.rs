@@ -14,7 +14,7 @@ use super::*;
 /// macOS's stock `/etc/pf.conf` carries `nat-anchor "com.apple/*"`, so a sub-anchor
 /// beneath `com.apple` is evaluated with no change to any file we don't own.
 /// FreeBSD has no such convention: there, the operator adds `nat-anchor
-/// "rayfish_exit"` to `pf.conf` themselves. Either way [`ensure_anchor_referenced`]
+/// "irohif_exit"` to `pf.conf` themselves. Either way [`ensure_anchor_referenced`]
 /// checks the reference is really there, because a rule loaded into an unreferenced
 /// anchor is silently never matched, and a gateway that forwards without
 /// masquerading is worse than one that refuses to start.
@@ -23,9 +23,9 @@ use super::*;
 /// FreeBSD-only item would be code no compiler ever sees until it reaches a user.
 /// This way both arms are type-checked wherever this file builds at all.
 pub(super) const ANCHOR: &str = if cfg!(target_os = "macos") {
-    "com.apple/rayfish_exit"
+    "com.apple/irohif_exit"
 } else {
-    "rayfish_exit"
+    "irohif_exit"
 };
 
 /// What the main ruleset has to name for [`ANCHOR`] to be reached. On macOS that is
@@ -33,7 +33,7 @@ pub(super) const ANCHOR: &str = if cfg!(target_os = "macos") {
 pub(super) const ANCHOR_REF: &str = if cfg!(target_os = "macos") {
     "com.apple/*"
 } else {
-    "rayfish_exit"
+    "irohif_exit"
 };
 
 /// Turn this host into an exit node: enable IPv4/IPv6 forwarding and load a pf
@@ -191,7 +191,7 @@ pub(super) fn pf_release(token: &str) {
 
 /// The marker stored in the snapshot's token slot on FreeBSD when [`pf_enable`]
 /// was the one to turn pf on.
-pub(super) const PF_ENABLED_BY_US: &str = "pf-enabled-by-rayfish";
+pub(super) const PF_ENABLED_BY_US: &str = "pf-enabled-by-irohif";
 
 /// Whether pf is currently enabled (`pfctl -s info` reports `Status: Enabled`).
 /// Errs on the side of "running": claiming a running pf is down would make

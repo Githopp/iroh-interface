@@ -3,7 +3,7 @@
 //!
 //! It is the whole configuration of a static mesh: the node identity, the mesh
 //! name, how the mesh is carried, the peer list with each peer's SSH ed25519
-//! public key, and node settings by their `ray config` key names. The daemon
+//! public key, and node settings by their `irohif config` key names. The daemon
 //! only ever reads it;
 //! every write goes to the ordinary config tree. Unknown fields are errors on
 //! purpose: a typo in Nix must fail the daemon loudly at startup instead of
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use iroh::EndpointId;
-use ray_proto::settings::{FirewallKey, GlobalKey, NetworkKey};
+use irohif_proto::settings::{FirewallKey, GlobalKey, NetworkKey};
 use serde::Deserialize;
 
 use super::{NetworkConfig, StaticPeer, TransportMode};
@@ -28,7 +28,7 @@ pub struct DeclarativeConfig {
     #[serde(default)]
     pub identity_file: Option<PathBuf>,
     pub mesh: MeshSection,
-    /// Node settings by `ray config` key name (e.g. "mdns" = "off",
+    /// Node settings by `irohif config` key name (e.g. "mdns" = "off",
     /// "firewall.enabled" = "off").
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
@@ -90,7 +90,7 @@ pub struct ExitSection {
     /// peer list with `exit_node = true`, and cannot be this node.
     ///
     /// The choice is written into the network config on every daemon start, so
-    /// a runtime `ray exit-node use` lasts only until the next start: the file
+    /// a runtime `irohif exit-node use` lasts only until the next start: the file
     /// then wins again.
     #[serde(rename = "use", default)]
     pub use_peer: Option<String>,
@@ -167,14 +167,14 @@ pub fn validate(cfg: &DeclarativeConfig, my_id: EndpointId) -> Result<ValidatedM
 
     // Turning the mesh over to Tor is a build capability, not something to
     // degrade quietly: a node that runs without it cannot be reached over an
-    // onion service, so refuse at startup the way `ray join --tor` does.
+    // onion service, so refuse at startup the way `irohif join --tor` does.
     // `None` and `Some(Default)` are the same transport, so normalize them.
     let transport = cfg.mesh.transport.clone().filter(|mode| !mode.is_default());
     anyhow::ensure!(
         !transport.as_ref().is_some_and(|mode| mode.is_tor()) || cfg!(feature = "tor"),
         "mesh {name}: transport = \"tor\" needs a build with Tor support and this build has \
-         none; use a build with the `tor` feature (the Nix package `rayfish-tor`, which \
-         services.rayfish.tor.transport.enable selects)"
+         none; use a build with the `tor` feature (the Nix package `irohif-tor`, which \
+         services.irohif.tor.transport.enable selects)"
     );
 
     let mut peers = Vec::with_capacity(cfg.mesh.peers.len());
@@ -322,7 +322,7 @@ fn peer_names(peers: &[StaticPeer]) -> String {
 ///
 /// Fully declarative: what the file does not say is reset. A global or firewall
 /// setting the file omits is applied with an empty value, which is exactly what
-/// `ray config unset` does, and networks the file does not name are deleted.
+/// `irohif config unset` does, and networks the file does not name are deleted.
 /// Firewall *rules* are not settings and are left alone.
 ///
 /// Exit nodes are part of the same rule. A node whose own peer entry says
@@ -333,7 +333,7 @@ fn peer_names(peers: &[StaticPeer]) -> String {
 /// side: an entry with `exit_tor = true` sets this node's `exit_tor_offer`, the
 /// flag its daemon checks a client's request against. All of them are rewritten
 /// here on every daemon start, which is what makes a runtime
-/// `ray exit-node use` last only until the next start — the file wins again
+/// `irohif exit-node use` last only until the next start — the file wins again
 /// then.
 ///
 /// `[mesh] transport` follows the same rule: it is the saved network's
@@ -388,7 +388,7 @@ pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
         } else {
             Vec::new()
         },
-        // The same string form `ray exit-node use` stores, so the data plane
+        // The same string form `irohif exit-node use` stores, so the data plane
         // resolves it through the roster identically.
         exit_node_use: mesh.exit_use.map(|id| id.to_string()),
         exit_node_tor: mesh.exit_use.is_some() && cfg.exit.as_ref().is_some_and(|exit| exit.tor),
@@ -400,7 +400,7 @@ pub fn apply(cfg: &DeclarativeConfig, mesh: &ValidatedMesh) -> Result<()> {
 
 /// The node settings the declarative file may carry, comma-joined.
 ///
-/// [`ray_proto::settings::key_list`] deliberately omits nothing, but its
+/// [`irohif_proto::settings::key_list`] deliberately omits nothing, but its
 /// per-network names are exactly what this file must refuse, so it is not the
 /// list to quote in the error.
 fn valid_setting_names() -> String {
@@ -425,7 +425,7 @@ fn valid_setting_names() -> String {
 pub fn static_network_id(mesh_name: &str) -> EndpointId {
     for counter in 0u32.. {
         let bytes = blake3::derive_key(
-            "rayfish static mesh network id v1",
+            "irohif static mesh network id v1",
             &[mesh_name.as_bytes(), b"\0", &counter.to_be_bytes()].concat(),
         );
         if let Ok(id) = EndpointId::from_bytes(&bytes) {
@@ -458,7 +458,7 @@ mod tests {
     fn example() -> String {
         format!(
             r#"
-identity_file = "/etc/rayfish/node-key"
+identity_file = "/etc/irohif/node-key"
 
 [mesh]
 name = "home"
@@ -492,7 +492,7 @@ mdns = "off"
         let cfg = parse(&example()).expect("the example file parses");
         assert_eq!(
             cfg.identity_file.as_deref(),
-            Some(Path::new("/etc/rayfish/node-key"))
+            Some(Path::new("/etc/irohif/node-key"))
         );
         assert_eq!(cfg.mesh.name, "home");
         assert_eq!(cfg.mesh.peers.len(), 2);
@@ -705,9 +705,9 @@ mdns = "off"
         let err = validate_error(&example_with_transport("tor"), id_a());
         assert!(err.contains("needs a build with Tor support"), "{err}");
         assert!(err.contains("`tor` feature"), "{err}");
-        assert!(err.contains("rayfish-tor"), "{err}");
+        assert!(err.contains("irohif-tor"), "{err}");
         assert!(
-            err.contains("services.rayfish.tor.transport.enable"),
+            err.contains("services.irohif.tor.transport.enable"),
             "{err}"
         );
     }
@@ -1007,7 +1007,7 @@ key = "{KEY_B}"
         );
 
         // A file that says neither turns both off again, so a runtime `--tor`
-        // does not outlive the next `ray up` any more than the selection does.
+        // does not outlive the next `irohif up` any more than the selection does.
         let cfg = parse(&exit_mesh_using("vec2")).expect("the file parses");
         let mesh = validate(&cfg, id_a()).expect("the client's file validates");
         apply(&cfg, &mesh).expect("apply succeeds");
@@ -1017,7 +1017,7 @@ key = "{KEY_B}"
         assert!(!net.exit_tor_offer);
     }
 
-    /// A runtime `ray exit-node use` is overwritten on the next start: the file
+    /// A runtime `irohif exit-node use` is overwritten on the next start: the file
     /// is the source of truth, and a file with no `[exit]` says "direct".
     #[test]
     fn apply_clears_a_runtime_exit_selection_the_file_does_not_name() {

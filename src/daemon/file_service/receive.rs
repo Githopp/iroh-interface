@@ -1,7 +1,7 @@
 //! Running an accepted receive, and resuming it when the connection drops.
 //!
 //! An accepted file is fetched by a task the service owns, not by the request
-//! that accepted it. `ray files accept` waits for the outcome and the macOS app
+//! that accepted it. `irohif files accept` waits for the outcome and the macOS app
 //! does not, but the receive depends on neither: a CLI that is killed, or a
 //! laptop that sleeps through a download, leaves the task running.
 //!
@@ -17,7 +17,7 @@
 //! retries are bounded on this side instead: [`ResumePolicy::give_up_after`]
 //! without a single new byte ends the receive. Giving up, like any other
 //! failure, returns the offer to the queue with its downloaded ranges, so a
-//! later `ray files accept` still resumes it.
+//! later `irohif files accept` still resumes it.
 //!
 //! Errors that another attempt cannot fix end the receive at once: the sender
 //! no longer having the file, data that does not match the offered hash or
@@ -354,7 +354,7 @@ impl FileService {
             Err(error) => {
                 offer.file = Some(file);
                 finish.fail(error.clone());
-                return op_err(format!("{error}; retry with `ray files accept {id}`"));
+                return op_err(format!("{error}; retry with `irohif files accept {id}`"));
             }
         };
         let recorded = self.record_completed_offer(&file);

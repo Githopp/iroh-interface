@@ -105,8 +105,8 @@ impl NetworkRegistry {
         }
     }
 
-    /// Resolve a target peer for `ray admin` within `network`. Accepts a
-    /// hostname, qualified `.ray` name, local alias, mesh IPv6, full/short
+    /// Resolve a target peer for `irohif admin` within `network`. Accepts a
+    /// hostname, qualified `.iroh` name, local alias, mesh IPv6, full/short
     /// device id, or paired user id (when it uniquely identifies one device on
     /// this network).
     fn resolve_admin_target(
@@ -746,7 +746,7 @@ impl NetworkRegistry {
     }
 
     /// List this network's key-holders: the local node (if it holds the key),
-    /// every identity it has granted the key to (`ray admin add`), and any
+    /// every identity it has granted the key to (`irohif admin add`), and any
     /// queued grants awaiting delivery.
     pub(crate) fn admin_list(&self, network: &str) -> IpcMessage {
         let self_id = self.transport.endpoint.id();

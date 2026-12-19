@@ -1,4 +1,4 @@
-//! `ray exit-node ...`: offer this node as an internet gateway, or route this
+//! `irohif exit-node ...`: offer this node as an internet gateway, or route this
 //! node's non-mesh traffic through a peer that offers one.
 
 use crate::*;

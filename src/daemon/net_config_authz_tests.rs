@@ -6,7 +6,7 @@ use super::*;
 /// carries a `NetworkKey`, which has no variant for either, so the mistake
 /// is unrepresentable rather than rejected at runtime; the parse that
 /// rejects the name (and names the command that does serve it) is tested in
-/// `ray-proto`.
+/// `irohif-proto`.
 #[test]
 fn a_node_key_cannot_be_parsed_as_a_per_network_one() {
     for key in ["mdns", "download-dir", "firewall.enabled"] {

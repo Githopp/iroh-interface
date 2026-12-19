@@ -75,7 +75,7 @@ impl NetworkRegistry {
         tracing::info!(peer = %ev.endpoint_id.fmt_short(), ip = %ev.ipv6, reason = ?ev.reason, "peer connection dropped");
 
         if ev.reason.prunes_member() {
-            // Deliberate `ray leave` (graceful close with the leave code): prune
+            // Deliberate `irohif leave` (graceful close with the leave code): prune
             // the member from every network we coordinate. Nobody reconnects it.
             for net in &nets {
                 self.prune_member_on_leave(net, &ev).await;
@@ -225,10 +225,10 @@ impl NetworkRegistry {
     }
 
     /// Handle a member's deliberate in-band departure from one shared network
-    /// (`ControlMsg::LeaveNetwork`, `ray leave`). Drops it from this network's
+    /// (`ControlMsg::LeaveNetwork`, `irohif leave`). Drops it from this network's
     /// routing, closing the shared connection only if this was the last network the
     /// two peers had in common (so a multi-network link stays up on the rest). If we
-    /// coordinate the network, also prune it from the roster + `.ray` DNS, republish
+    /// coordinate the network, also prune it from the roster + `.iroh` DNS, republish
     /// the signed blob, and broadcast a `MemberSync` trigger; a plain member takes
     /// no roster action and learns of the departure from the coordinator's republish
     /// on its next reconverge. Mirrors [`prune_member_on_leave`], keyed by the
@@ -281,7 +281,7 @@ impl NetworkRegistry {
     }
 
     /// Nullify a paired secondary device (see [`Self::revoke_device_locked`])
-    /// once the rosters confirm it is one: for `ray unpair <device>`, and for the
+    /// once the rosters confirm it is one: for `irohif unpair <device>`, and for the
     /// legacy `ControlMsg::RequestUnpair` of a device too old to send
     /// `PairMsg::UnpairRequest`. Returns the device's display name, or an error
     /// string if `target` is not one of our paired devices, so a stranger's
@@ -308,7 +308,7 @@ impl NetworkRegistry {
         }
         if !is_paired {
             return Err(format!(
-                "'{}' is not one of your paired devices (see `ray pair list`)",
+                "'{}' is not one of your paired devices (see `irohif pair list`)",
                 target.fmt_short()
             ));
         }
@@ -465,7 +465,7 @@ impl NetworkRegistry {
         let (conn, _claim) = match self.connect_mesh_peer(peer_id).await {
             Ok(DialedPeer { conn, claim }) => (conn, claim),
             Err(e) => {
-                // Flag an incompatible-version peer (ALPN gate) so `ray status`
+                // Flag an incompatible-version peer (ALPN gate) so `irohif status`
                 // shows it instead of plain offline; a different failure can't be
                 // attributed to the version, so clear any prior flag. Success clears
                 // it in `PeerTable::add`.
@@ -751,7 +751,7 @@ pub(crate) async fn finalize_removal(
 /// Coordinator-only: periodically evict members that have been offline longer
 /// than the network's `ephemeral_ttl_secs` (off by default). Ticks every
 /// [`PRUNE_INTERVAL`] plus once shortly after spawn, reading the TTL fresh from
-/// config each tick so `ray ephemeral` takes effect without a restart. Reuses
+/// config each tick so `irohif ephemeral` takes effect without a restart. Reuses
 /// the exact kick teardown, batched into one publish per sweep.
 pub(crate) fn spawn_stale_member_pruner(
     registry: Arc<NetworkRegistry>,
@@ -963,7 +963,7 @@ mod sender_authority_tests {
         assert!(!sender_is_coordinator(&state, eid(1)));
     }
 
-    /// Several co-coordinators (`ray admin add`) each hold authority
+    /// Several co-coordinators (`irohif admin add`) each hold authority
     /// independently.
     #[test]
     fn every_co_coordinator_holds_authority() {

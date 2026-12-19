@@ -1,6 +1,6 @@
-# Rayfish end-to-end tests
+# irohif end-to-end tests
 
-Host scenarios provision a fleet, deploy `ray` over SSH, drive a flow end
+Host scenarios provision a fleet, deploy `irohif` over SSH, drive a flow end
 to end, and print a `PASS`/`FAIL` line per check (exit non-zero on any failure). The
 shared SSH/deploy/reset/assert plumbing lives in [`../lib/`](../lib) and is sourced by
 host scenarios.
@@ -13,20 +13,20 @@ DigitalOcean droplets (the default) and local Docker containers
 
 | Dir | Hosts | What it proves |
 |-----|-------|----------------|
-| [`device-cert/`](device-cert) | 3 | A third peer reaches a user identity backed by two paired devices (`ray pair` + DeviceCert), over a closed (invite-gated) network. |
-| [`connect/`](connect) | 2 | The `ray connect` direct 2-peer friend-request flow over the public pkarr DHT — request, approve, `[direct]` network, ping + `ray send`, per-network firewall, offline negative case. |
+| [`device-cert/`](device-cert) | 3 | A third peer reaches a user identity backed by two paired devices (`irohif pair` + DeviceCert), over a closed (invite-gated) network. |
+| [`connect/`](connect) | 2 | The `irohif connect` direct 2-peer friend-request flow over the public pkarr DHT — request, approve, `[direct]` network, ping + `irohif send`, per-network firewall, offline negative case. |
 | [`firewall/`](firewall) | 3 | The coordinator suggested-firewall pipeline (`suggest` → `pending`/`accept`, `auto-accept`, additive whitelist vs blacklist) and the per-packet rule matrix (UDP, port ranges, same-selector replace, `--network` scoping) over a real TUN. |
-| [`closed-net/`](closed-net) | 3 | Closed-net admission + lifecycle commands: live approval (`requests`/`accept`/`deny`), co-coordinator (`admin add`) gatekeeper resilience with a reusable key, `ray hostname` + magic-DNS, `ray leave`/`nuke`, and a data-plane smoke. |
-| [`invites/`](invites) | 3 | Private invites and the inbound gate between real hosts: `inbound none`/`known`, `ray block`, `ray connect deny`, offline delivery by the retry sweep, decline blocking the sender, an older release told to take the code by hand, and blocking a paired user's other device. |
-| [`dns/`](dns) | 2 | Magic DNS resolution over a real TUN: `<host>.<net>.ray` resolves via the system resolver, drives reachability, no host `:53` bind, non-`.ray` passthrough, and `ray down` revert. |
-| [`operator/`](operator) | 2 | Unprivileged-client authority (`ray set-operator`): reads open to any local user, mutations denied with the fix named, the grant root-only, one UID, non-transferable, and live on the packet path once given. |
-| [`v4bridge/`](v4bridge) | 2 | A service listening on `0.0.0.0` answers over the IPv6-only mesh: the payload path by IP and by `.ray` name, the firewall still upstream of the bridge, loopback-only services declined, no bind/unbind flap across rescans, the setting + data-plane lifetime, and a new listener picked up from a kernel event rather than a timer (droplets only, see the scenario README). |
-| [`reliability/`](reliability) | 4 | Full-mesh packet-loss test: every pair probed both ways with `ping -c 1000 -i 0.01`, ICMP flood, and iperf3 UDP, over the rayfish tunnel vs the direct public-IP baseline. Fails when rayfish adds loss over the raw link. |
+| [`closed-net/`](closed-net) | 3 | Closed-net admission + lifecycle commands: live approval (`requests`/`accept`/`deny`), co-coordinator (`admin add`) gatekeeper resilience with a reusable key, `irohif hostname` + magic-DNS, `irohif leave`/`nuke`, and a data-plane smoke. |
+| [`invites/`](invites) | 3 | Private invites and the inbound gate between real hosts: `inbound none`/`known`, `irohif block`, `irohif connect deny`, offline delivery by the retry sweep, decline blocking the sender, an older release told to take the code by hand, and blocking a paired user's other device. |
+| [`dns/`](dns) | 2 | Magic DNS resolution over a real TUN: `<host>.<net>.iroh` resolves via the system resolver, drives reachability, no host `:53` bind, non-`.iroh` passthrough, and `irohif down` revert. |
+| [`operator/`](operator) | 2 | Unprivileged-client authority (`irohif set-operator`): reads open to any local user, mutations denied with the fix named, the grant root-only, one UID, non-transferable, and live on the packet path once given. |
+| [`v4bridge/`](v4bridge) | 2 | A service listening on `0.0.0.0` answers over the IPv6-only mesh: the payload path by IP and by `.iroh` name, the firewall still upstream of the bridge, loopback-only services declined, no bind/unbind flap across rescans, the setting + data-plane lifetime, and a new listener picked up from a kernel event rather than a timer (droplets only, see the scenario README). |
+| [`reliability/`](reliability) | 4 | Full-mesh packet-loss test: every pair probed both ways with `ping -c 1000 -i 0.01`, ICMP flood, and iperf3 UDP, over the irohif tunnel vs the direct public-IP baseline. Fails when irohif adds loss over the raw link. |
 | [`restore-offline/`](restore-offline) | 3 | A member whose daemon restarts while its coordinator is offline keeps the network and re-meshes with the *other* member, rather than dropping the network until the coordinator returns. |
-| [`unpair/`](unpair) | 3 | `ray unpair` revokes a device cert: the nullifier rides the signed blob, a third peer drops the unpaired device, and the device cannot re-join. |
+| [`unpair/`](unpair) | 3 | `irohif unpair` revokes a device cert: the nullifier rides the signed blob, a third peer drops the unpaired device, and the device cannot re-join. |
 | [`coordinators/`](coordinators) | 5 | Three coordinators on one network: an admit, kick and rename made on each one in turn reaches every host in bounded time, a restarted creator picks up another coordinator's edit by polling, a member reconnecting to a lagging coordinator does not roll back, a restarted member keeps its network and record floor, and concurrent joins of one network under two names (or racing its restore) bring it up once. |
-| [`churn/`](churn) | 4 | Lifecycle events under churn: repeated hard flap, simultaneous flap, `ray down`/`up` cycles (including one on a host with no `ip` binary, since link state goes over netlink), and a `kick`/`nuke` delivered while a member is offline (which must still converge from the signed blob). Ends with a no-panic/no-crash-restart sweep. |
-| [`mixed-version/`](mixed-version) | 4 | This build and an older release (`OLD_RAY_BIN`) in one mesh: joins and Magic DNS across versions, mixed co-coordinators converging an edit and renewing records without refusing each other's, kicks and restarts in both directions, `ray send` both ways, and a log sweep for panics and repeated protocol errors. Not part of `all`. |
+| [`churn/`](churn) | 4 | Lifecycle events under churn: repeated hard flap, simultaneous flap, `irohif down`/`up` cycles (including one on a host with no `ip` binary, since link state goes over netlink), and a `kick`/`nuke` delivered while a member is offline (which must still converge from the signed blob). Ends with a no-panic/no-crash-restart sweep. |
+| [`mixed-version/`](mixed-version) | 4 | This build and an older release (`OLD_IROHIF_BIN`) in one mesh: joins and Magic DNS across versions, mixed co-coordinators converging an edit and renewing records without refusing each other's, kicks and restarts in both directions, `irohif send` both ways, and a log sweep for panics and repeated protocol errors. Not part of `all`. |
 | [`exit-node/`](exit-node) | 3 | The internet-gateway path for IPv4 and IPv6: `allow`/`use` forwarding + NAT, full-tunnel egress, `SO_MARK` loop prevention, inbound SSH and established flows surviving, the client guard (LAN, a Docker-style bridge and a co-resident VPN stay reachable, uplink-bound new flows and route loss do not leak), the deny path, and teardown. |
 
 Everything runs through one dispatcher, [`../e2e.sh`](../e2e.sh):
@@ -43,7 +43,7 @@ where `<scenario>` is `device-cert`, `connect`, `firewall`, `closed-net`,
 (still runnable directly once `.servers` exists); the fleet definitions and the
 provision/teardown/assert bodies are shared in [`../lib/`](../lib).
 
-The throughput/latency benchmark (`tests/e2e.sh bench`) lives in [rayfish/benchmarks](https://github.com/rayfish/benchmarks). Set `RAYFISH_BENCHMARKS` to its checkout, or clone it next to Rayfish as `benchmarks`.
+The throughput/latency benchmark (`tests/e2e.sh bench`) lives in [rayfish/benchmarks](https://github.com/rayfish/benchmarks). Set `IROHIF_BENCHMARKS` to its checkout, or clone it next to iroh-interface as `benchmarks`.
 
 Run `bash tests/test-e2e-harness.sh` to check daemon activation, listener readiness,
 probe errors, bounded diagnostics, cleanup retries, and unknown-peer failures
@@ -52,7 +52,7 @@ regression scripts. These checks also run in CI.
 
 ## Prerequisites (host backends)
 
-- `jq` (the assertions parse `ray status --json` on the runner), plus `just` and
+- `jq` (the assertions parse `irohif status --json` on the runner), plus `just` and
   `cross` with Docker running (the x86_64-linux build `just cross` produces,
   which `just scp` installs).
 - An SSH keypair at one of `~/.ssh/id_*`. Leave `SSH_KEY` at its default: `just scp`
@@ -112,7 +112,7 @@ share one bridge and reach the internet through the host's NAT, which the daemon
 for pkarr and the relays. Also needs `/dev/net/tun` on the host; the containers run
 `--privileged`, because systemd manages its own cgroups.
 
-The fleet is recreated on every `run`. `device-cert` and `unpair` never call `ray up`
+The fleet is recreated on every `run`. `device-cert` and `unpair` never call `irohif up`
 after deploying, so a redeployed-but-not-reactivated daemon comes back in standby and
 every data-plane check fails; containers are cheap enough to just rebuild.
 `E2E_DOCKER_REUSE=1` keeps a live fleet if you want to poke at it.
@@ -120,7 +120,7 @@ every data-plane check fails; containers are cheap enough to just rebuild.
 **Cloud-only scenarios.** `exit-node`, `reliability` and `bench` exit early under
 this backend. All the containers share the host's public IP, and `exit-node` asserts
 the opposite by design ("srv-a and srv-b already share a public IP: the egress
-assertion would be meaningless"); `reliability` and `bench` measure the rayfish path
+assertion would be meaningless"); `reliability` and `bench` measure the irohif path
 against a direct-public-IP baseline that on one host is the same bridge.
 
 **What a green docker run does not cover:**
@@ -156,8 +156,8 @@ against a direct-public-IP baseline that on one host is the same bridge.
 | `IMAGE` | `ubuntu-22-04-x64` | droplet image slug (provision) |
 | `DO_SSH_KEYS` | every key on the account | comma-separated key ids/fingerprints (provision) |
 | `SSH_KEY` | `~/.ssh/id_ed25519` | private key for `root@<ip>` |
-| `KEEP_STATE` | `0` | `1` skips the per-run rayfish state wipe |
-| `OLD_RAY_BIN` | none | local `ray` binary that `mixed-version` installs on its older hosts |
+| `KEEP_STATE` | `0` | `1` skips the per-run irohif state wipe |
+| `OLD_IROHIF_BIN` | none | local `irohif` binary that `mixed-version` installs on its older hosts |
 | `BOAT_TYPE` | `default` | Boat machine type (provision) |
 | `BOAT_HOURS` | `3` | how long each Boat VM stays on (provision) |
 | `E2E_DOCKER_REUSE` | `0` | `1` keeps a live container fleet instead of recreating it |

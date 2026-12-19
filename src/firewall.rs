@@ -6,11 +6,11 @@
 //! read from the TUN device on the outbound side, and QUIC datagrams from peers
 //! on the inbound side, see `forward::run_mesh` / `forward::evaluate_inbound`).
 //!
-//! The rayfish/iroh **control plane** (`Welcome`, `MemberSync`, `BlobUpdated`,
+//! The irohif/iroh **control plane** (`Welcome`, `MemberSync`, `BlobUpdated`,
 //! `MeshHello`, …) travels over QUIC *bidirectional streams*,
 //! not datagrams, and the iroh transport itself runs on the host's real network
 //! interfaces, neither ever enters the TUN device. **The firewall therefore
-//! cannot block rayfish/iroh connections**, regardless of rules. Blocking the VPN
+//! cannot block irohif/iroh connections**, regardless of rules. Blocking the VPN
 //! transport itself is deliberately impossible from the firewall policy.
 //!
 //! ## Default posture (no user rules)
@@ -27,15 +27,15 @@
 //! | Return traffic       | allow (conntrack, see below) |
 //!
 //! So joining a public/open network never exposes a local service port to peers.
-//! `ray firewall default allow` flips inbound TCP/UDP back to permissive (the old
-//! behaviour); `ray firewall default deny` restores the secure inbound default.
+//! `irohif firewall default allow` flips inbound TCP/UDP back to permissive (the old
+//! behaviour); `irohif firewall default deny` restores the secure inbound default.
 //! The outbound default starts at `allow` and is not affected by
-//! `ray firewall default`. Change it with `ray config set firewall.default-out`.
+//! `irohif firewall default`. Change it with `irohif config set firewall.default-out`.
 //!
 //! Inbound ICMP-allow is **not** a hard-coded special case: a fresh config ships
 //! a seeded, ordinary `allow in icmp` rule (`default_icmp_rule`) that the rule
-//! scan matches first. It shows up in `ray firewall show` like any other rule, so
-//! a user who wants to deny ICMP simply removes it (`ray firewall remove <i>`),
+//! scan matches first. It shows up in `irohif firewall show` like any other rule, so
+//! a user who wants to deny ICMP simply removes it (`irohif firewall remove <i>`),
 //! after which inbound ICMP falls through to the deny default. (An explicit
 //! `deny in icmp` rule ordered before it also blocks it: explicit rules always
 //! win, first-match.)
@@ -76,8 +76,8 @@ use anyhow::{Context, Result, bail};
 use arc_swap::ArcSwap;
 use dashmap::mapref::entry::Entry;
 use iroh::EndpointId;
-use ray_proto::SuggestedFirewall;
-use ray_proto::ipc::{FirewallRuleView, MachineHostname};
+use irohif_proto::SuggestedFirewall;
+use irohif_proto::ipc::{FirewallRuleView, MachineHostname};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::RuntimeFlavor;
 use tokio::time::Instant;
@@ -93,10 +93,10 @@ pub use packet::{
     parse_ipv6_fragment, parse_packet_info,
 };
 
-// Direction / Protocol / Action live in `ray-proto` so the IPC layer carries them
+// Direction / Protocol / Action live in `irohif-proto` so the IPC layer carries them
 // typed (not stringified); re-exported here so the daemon keeps its original
 // `firewall::Action` paths.
-pub use ray_proto::{Action, Direction, Protocol};
+pub use irohif_proto::{Action, Direction, Protocol};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -153,7 +153,7 @@ impl PortRange {
 }
 
 /// Where a [`FirewallRule`] came from. `Local` rules are hand-added by this
-/// device (`ray firewall add`) and are never touched by trusted-network
+/// device (`irohif firewall add`) and are never touched by trusted-network
 /// reconvergence. `Network(net)` rules were materialized from a coordinator's
 /// suggestions for that network; the node replaces the whole `Network(net)` set
 /// on each blob update, so the blob stays authoritative for what it manages.
@@ -173,7 +173,7 @@ impl RuleOrigin {
 
 /// Two rules have the same *selector* if they match the same traffic:
 /// direction, protocol, port, peer, and network, regardless of `action` or
-/// `origin`. Used by `ray firewall add` to merge a contradicting/duplicate rule
+/// `origin`. Used by `irohif firewall add` to merge a contradicting/duplicate rule
 /// (drop the old same-selector entry, keep only the new one) so the rule list
 /// stays bounded instead of accumulating shadowed rules on every toggle.
 pub fn same_selector(a: &FirewallRule, b: &FirewallRule) -> bool {
@@ -236,7 +236,7 @@ pub struct FirewallConfig {
     /// "Fail fast" REJECT mode. When `true`, a denied packet gets a synthetic
     /// reply (TCP RST or ICMP unreachable, see [`crate::reject`]) so the initiator
     /// fails immediately instead of hanging; when `false` (the default), denied
-    /// packets are silently dropped. Opt-in via `ray firewall reject on`;
+    /// packets are silently dropped. Opt-in via `irohif firewall reject on`;
     /// `#[serde(default)]` keeps existing `firewall.toml` files on the
     /// silent-drop posture.
     #[serde(default)]
@@ -244,7 +244,7 @@ pub struct FirewallConfig {
     /// Global kill switch. When `true`, the firewall stops enforcing: every packet
     /// is allowed regardless of rules or defaults (the ingress anti-spoof check in
     /// [`crate::forward::evaluate_inbound`] still runs, it is upstream of this).
-    /// Set via `ray firewall off`; `#[serde(default)]` keeps existing
+    /// Set via `irohif firewall off`; `#[serde(default)]` keeps existing
     /// `firewall.toml` files enforcing on upgrade.
     #[serde(default)]
     pub disabled: bool,
@@ -261,7 +261,7 @@ fn default_outbound_action() -> Action {
 
 /// The seeded "allow inbound ICMP from any peer" rule that ships in a fresh
 /// firewall config. It is an ordinary `Local`, first-match rule (not a magic
-/// default), so `ray firewall show` lists it and `ray firewall remove <i>`
+/// default), so `irohif firewall show` lists it and `irohif firewall remove <i>`
 /// deletes it: removing it makes the inbound default deny ICMP too.
 pub fn default_icmp_rule() -> FirewallRule {
     FirewallRule {
@@ -413,10 +413,10 @@ impl FlowState {
 /// What decided a [`Verdict`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedBy {
-    /// The firewall is off (`ray firewall off`), so nothing was checked.
+    /// The firewall is off (`irohif firewall off`), so nothing was checked.
     Disabled,
     /// The first matching rule, at `index` in [`FirewallConfig::rules`], which
-    /// is also its number in `ray firewall show`.
+    /// is also its number in `irohif firewall show`.
     Rule { index: usize, rule: FirewallRule },
     /// No rule matched, so the direction's default applied.
     Default,
@@ -601,7 +601,7 @@ impl SharedFirewall {
         // generations. This also keeps the forwarding hot path to one ArcSwap
         // load instead of up to three.
         let config = self.inner.load();
-        // Global kill switch (`ray firewall off`): allow everything, skip rules,
+        // Global kill switch (`irohif firewall off`): allow everything, skip rules,
         // defaults, and conntrack. The ingress anti-spoof check runs upstream in
         // `forward::evaluate_inbound`, so spoofed sources are still dropped.
         if config.disabled {
@@ -666,7 +666,7 @@ impl SharedFirewall {
 
     /// How [`Self::evaluate_packet`] would decide `info` as a new packet, and
     /// what decided it, without recording anything: an allowed outbound packet
-    /// opens no conntrack flow here. `ray firewall test` asks this, so its answer
+    /// opens no conntrack flow here. `irohif firewall test` asks this, so its answer
     /// comes from the matcher and defaults the data path enforces, not a copy of
     /// them. Conntrack is not consulted, since a new packet has no flow;
     /// [`Verdict::return_traffic`] says whether it would rescue a reply.
@@ -875,13 +875,13 @@ pub fn load_firewall() -> Result<FirewallConfig> {
 pub fn save_firewall(config: &FirewallConfig) -> Result<()> {
     let path = firewall_path()?;
     let content = toml::to_string_pretty(config).context("serialize firewall config")?;
-    // Not secret-bearing → 0640 root:rayfish, written atomically.
+    // Not secret-bearing → 0640 root:irohif, written atomically.
     crate::config::write_file(&path, content.as_bytes(), false)
 }
 
 pub fn parse_port_range(s: &str) -> Result<PortRange> {
     // `*` = wildcard = all ports. Accepted anywhere a port spec is expected
-    // (local `ray firewall add --port '*'` and suggested-firewall tokens).
+    // (local `irohif firewall add --port '*'` and suggested-firewall tokens).
     if s.trim() == "*" {
         return Ok(PortRange {
             start: 0,
@@ -908,7 +908,7 @@ pub fn parse_port_range(s: &str) -> Result<PortRange> {
 ///
 /// Each item is a single port, a `start-end` range, or `*` (see
 /// `parse_port_range`); empty items (e.g. a trailing comma) are skipped. Used by
-/// `ray firewall add --port 80,443`, which turns each range into its own rule.
+/// `irohif firewall add --port 80,443`, which turns each range into its own rule.
 /// Errors if no usable item remains.
 pub fn parse_port_list(s: &str) -> Result<Vec<PortRange>> {
     let ranges = s
@@ -971,7 +971,7 @@ pub fn parse_spec_token(tok: &str) -> Result<(Protocol, Option<PortRange>)> {
     }
 }
 
-/// Parse the packet `ray firewall test` asks about: `tcp:<port>`, `udp:<port>`,
+/// Parse the packet `irohif firewall test` asks about: `tcp:<port>`, `udp:<port>`,
 /// or `icmp`, in the [`parse_spec_token`] grammar. A spec there can cover many
 /// packets; this one names a single packet, so TCP and UDP need exactly one port
 /// and `any` is refused.
@@ -1120,7 +1120,7 @@ pub(crate) fn materialize_suggestions_with_exclusion_resolver(
     // (Deny by default) already drops everything an allow-list doesn't cover,
     // so we don't append a network-scoped catch-all deny, it would only be
     // redundant under the deny default and would surprise operators reviewing
-    // `ray firewall pending` with a rule they never suggested.
+    // `irohif firewall pending` with a rule they never suggested.
     rules
 }
 

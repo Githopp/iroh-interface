@@ -28,7 +28,7 @@ const GROUP_POLL_INTERVAL: Duration =
 /// Materialize this node's suggested firewall rules for `network` from the
 /// verified blob state, then either install them (replacing the prior
 /// `Network(net)` set, leaving `Local` rules untouched) when the node opted into
-/// `--auto-accept-firewall`, or queue them for manual `ray firewall accept`. A
+/// `--auto-accept-firewall`, or queue them for manual `irohif firewall accept`. A
 /// node with no assigned hostname is a no-op. Peer hostnames are resolved against
 /// the blob's member list, so a rule for a not-yet-joined peer appears once it
 /// joins and the roster updates.
@@ -70,7 +70,7 @@ pub(crate) fn apply_suggested_firewall(
     );
 
     // Auto-install only if this node opted into `--auto-accept-firewall` for the
-    // network; otherwise queue the materialized rules for `ray firewall accept`.
+    // network; otherwise queue the materialized rules for `irohif firewall accept`.
     let auto_accept = config::load()
         .ok()
         .and_then(|c| {
@@ -682,7 +682,7 @@ pub(crate) fn prune_departed_peers(
     network_name: &str,
     my_identity: EndpointId,
 ) {
-    // Device keys nullified on this network (`ray unpair`), read once.
+    // Device keys nullified on this network (`irohif unpair`), read once.
     let nullifiers = state.read().unwrap().group.nullifiers.clone();
     for (peer_id, _ip, _conn) in peers.peers_for_network_with_conn(network_name) {
         // Membership is by roster identity, which for a paired peer is its user
@@ -748,7 +748,7 @@ pub(crate) fn revoke_peer_network(
 /// that lands after the link) is dropped and never retried: the connection then
 /// carries a network the peer table does not list. That is not cosmetic, the set
 /// is the in-band reachability wall, so `resolve_inbound` drops the
-/// network's inbound datagrams and `ray status` shows the peer `Idle` on it while
+/// network's inbound datagrams and `irohif status` shows the peer `Idle` on it while
 /// it is plainly `Active` on another. Reconverge is the right place to repair it:
 /// it runs exactly when a verified roster arrives, which is the information that
 /// was missing when the hello landed.
@@ -831,8 +831,8 @@ pub(crate) async fn apply_roster_to_dns(
                     "rename still unconfirmed by signed blob; holding local name and keeping it queued for delivery"
                 );
                 if members.iter().any(|m| m.identity == my_identity) {
-                    // Override our own DNS entry so `.ray` resolution and
-                    // `ray status` reflect the pending name immediately.
+                    // Override our own DNS entry so `.iroh` resolution and
+                    // `irohif status` reflect the pending name immediately.
                     let v6 = derive_ipv6(&my_identity);
                     entries.retain(|(_, addr)| *addr != v6);
                     entries.push((pending.clone(), v6));
@@ -951,7 +951,7 @@ mod reconverge_tests {
     use super::*;
     use iroh::{Endpoint, SecretKey};
 
-    const TEST_ALPN: &[u8] = b"rayfish/revoke-test";
+    const TEST_ALPN: &[u8] = b"irohif/revoke-test";
 
     fn member(identity: EndpointId, is_coordinator: bool) -> Member {
         Member {

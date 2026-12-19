@@ -28,14 +28,14 @@ legacy_case(){ (
     case "$mode" in
       unreachable) echo 'peer is unreachable; invite queued and retried until it expires' ;;
       delivered) echo 'invite delivered; awaiting the recipient' ;;
-      command_error) echo 'older Rayfish that cannot receive invites; send them this code'; return 255 ;;
+      command_error) echo 'older irohif that cannot receive invites; send them this code'; return 255 ;;
       discovery_delay)
         if (( attempts == 1 )); then
           echo 'peer is unreachable; invite queued and retried until it expires'
         else
-          echo 'peer runs an older Rayfish that cannot receive invites; send them this code instead: example-code'
+          echo 'peer runs an older irohif that cannot receive invites; send them this code instead: example-code'
         fi ;;
-      ready) echo 'peer runs an older Rayfish that cannot receive invites; send them this code instead: example-code' ;;
+      ready) echo 'peer runs an older irohif that cannot receive invites; send them this code instead: example-code' ;;
     esac
   }
   check_older_recipient alias peer network || rc=$?

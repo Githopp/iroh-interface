@@ -2,7 +2,7 @@
 
 use super::*;
 
-const CLIENT_ANCHOR: &str = "com.apple/rayfish_exit_client";
+const CLIENT_ANCHOR: &str = "com.apple/irohif_exit_client";
 
 /// A resolver the endpoint's own DNS client may reach directly, as root.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,13 +101,13 @@ fn install_filter(tun: &str) -> Result<()> {
         ("-inet6", "inet6", V6_OVERLAY, format!("! {V6_OVERLAY}")),
     ] {
         if let Some(route) = pf::physical_default_route(family) {
-            rules.push_str(&format!("pass in quick on {tun} route-to ({} {}) {af} from {prefix} to {destination} tag RAYFISH_TRANSIT keep state\n", route.interface, route.gateway));
+            rules.push_str(&format!("pass in quick on {tun} route-to ({} {}) {af} from {prefix} to {destination} tag IROHIF_TRANSIT keep state\n", route.interface, route.gateway));
             if !uplinks.contains(&route.interface) {
                 uplinks.push(route.interface);
             }
         }
     }
-    rules.push_str("pass out quick tagged RAYFISH_TRANSIT no state\n");
+    rules.push_str("pass out quick tagged IROHIF_TRANSIT no state\n");
     rules.push_str(&guard_rules(&uplinks));
     pf::pf_load_anchor(CLIENT_ANCHOR, &rules)?;
     Ok(())

@@ -1,8 +1,8 @@
-//! `ray-cache`: the always-up substituter Nix points at on a rayfish mesh.
+//! `irohif-cache`: the always-up substituter Nix points at on an irohif mesh.
 //!
 //! One process, one listener, no state: it answers `/nix-cache-info` itself and
 //! forwards everything else to the caches of the peers that are online right
-//! now. Which peers those are comes from the rayfish daemon, or from a fixed
+//! now. Which peers those are comes from the irohif daemon, or from a fixed
 //! `[[static_peers]]` list when the configuration has one.
 
 use std::io::IsTerminal as _;
@@ -12,15 +12,15 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use clap::Parser;
 use http::Uri;
-use ray_cache::config::Config;
-use ray_cache::daemon::DaemonPeers;
-use ray_cache::router::{PeerSource, Router, StaticPeers, Upstream};
-use ray_proto::ipc;
+use irohif_cache::config::Config;
+use irohif_cache::daemon::DaemonPeers;
+use irohif_cache::router::{PeerSource, Router, StaticPeers, Upstream};
+use irohif_proto::ipc;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
-#[command(version, about = "One always-up Nix binary cache for a rayfish mesh")]
+#[command(version, about = "One always-up Nix binary cache for an irohif mesh")]
 struct Args {
     /// Path to the TOML configuration file.
     #[arg(long, value_name = "PATH")]
@@ -61,8 +61,8 @@ async fn main() -> anyhow::Result<()> {
     // running daemon, or a test, configures.
     if config.static_peers.is_empty() {
         let peers_from = match &config.mesh {
-            Some(mesh) => format!("the rayfish daemon on mesh `{mesh}`"),
-            None => "the rayfish daemon on every mesh".to_owned(),
+            Some(mesh) => format!("the irohif daemon on mesh `{mesh}`"),
+            None => "the irohif daemon on every mesh".to_owned(),
         };
         let source = DaemonPeers::new(config.mesh.clone(), config.upstream_port);
         serve(config, source, &peers_from).await
@@ -87,7 +87,7 @@ async fn serve<S: PeerSource>(config: Config, source: S, peers_from: &str) -> an
         listen = %config.listen,
         priority = config.priority,
         peers_from,
-        "ray-cache listening"
+        "irohif-cache listening"
     );
 
     let router = Router::new(config, source);

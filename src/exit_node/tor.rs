@@ -60,7 +60,7 @@ pub const TOR_TRANS_PORT: u16 = 9040;
 pub const TOR_DNS_PORT: u16 = 9053;
 
 /// The nftables table holding the per-client Tor rules, one of the tables we own.
-pub const TOR_TABLE: &str = "rayfish_exit_tor";
+pub const TOR_TABLE: &str = "irohif_exit_tor";
 
 /// The file name the Tor client set is persisted under, in the config dir.
 pub const TOR_CLIENTS_FILE: &str = "exit-tor-clients.json";
@@ -281,9 +281,9 @@ mod tests {
         assert_eq!(
             &lines[..4],
             [
-                "table inet rayfish_exit_tor",
-                "delete table inet rayfish_exit_tor",
-                "table inet rayfish_exit_tor {",
+                "table inet irohif_exit_tor",
+                "delete table inet irohif_exit_tor",
+                "table inet irohif_exit_tor {",
                 "\tset clients4 {",
             ],
             "the reset comes first, then the table"
@@ -336,9 +336,9 @@ mod tests {
         assert_eq!(ruleset, drop_table(TOR_TABLE));
         assert_eq!(
             ruleset,
-            "table inet rayfish_exit_tor\ndelete table inet rayfish_exit_tor\n"
+            "table inet irohif_exit_tor\ndelete table inet irohif_exit_tor\n"
         );
-        assert!(!ruleset.contains("table inet rayfish_exit_tor {"));
+        assert!(!ruleset.contains("table inet irohif_exit_tor {"));
     }
 
     /// An IPv6-only set still has a `clients4` set: the rules name it, and nft

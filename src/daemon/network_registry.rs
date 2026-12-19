@@ -29,13 +29,13 @@ use tokio::time::{Instant as TokioInstant, MissedTickBehavior, interval_at};
 /// the peer is marked unreachable until a later packet retries the dial.
 const LAZY_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Upper bound on delivering a `ray leave` before the network is torn down: a
+/// Upper bound on delivering a `irohif leave` before the network is torn down: a
 /// dial ([`LAZY_DIAL_TIMEOUT`]) plus its acknowledgement, with room to spare. A
 /// leave is attempted once, so this is how long an unreachable coordinator can
-/// hold up `ray leave`.
+/// hold up `irohif leave`.
 const LEAVE_DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long `ray rename` waits for a coordinator network to come back under its
+/// How long `irohif rename` waits for a coordinator network to come back under its
 /// new name before replying. Restoring one is local, so this is only a bound;
 /// past it the restore carries on in the background.
 const RENAME_RESTORE_WAIT: Duration = Duration::from_secs(10);
@@ -46,7 +46,7 @@ const RENAME_RESTORE_WAIT: Duration = Duration::from_secs(10);
 /// after five seconds, so this leaves room for a second attempt.
 const REAUTHORIZATION_PUBLISH_WAIT: Duration = Duration::from_secs(10);
 
-/// Finish a `ray rename` that a crash interrupted, from the intent it saved
+/// Finish a `irohif rename` that a crash interrupted, from the intent it saved
 /// before anything moved ([`config::rename_network`]): move the network's file
 /// and the name inside it if either is left, and point the firewall rules that
 /// name the network at its new name. Runs at startup before anything reads the
@@ -186,7 +186,7 @@ pub(crate) struct NetworkRegistry {
     /// `attach_tun` swaps in a new sender feeding a fresh writer. On desktop the
     /// daemon attaches exactly once, so the cell is never swapped.
     pub(crate) tun_tx: Arc<arc_swap::ArcSwap<mpsc::Sender<Bytes>>>,
-    /// Peers removed from a network's roster (via `ray kick` or a stale-entry
+    /// Peers removed from a network's roster (via `irohif kick` or a stale-entry
     /// prune during reconverge), keyed by `(network, transport id)`. A member
     /// closes such a peer's connection but can't see its own close code, so the
     /// connection supervisor would re-dial the removed peer (which still lists it)
@@ -198,7 +198,7 @@ pub(crate) struct NetworkRegistry {
     /// wherever the roster is applied; queried by the forwarding loop + dialer.
     pub(crate) route_map: peers::RosterRouteMap,
     /// Per-peer dial outcome history: drives the on-demand dialer cooldown and the
-    /// idle/offline distinction in `ray status`.
+    /// idle/offline distinction in `irohif status`.
     pub(crate) reachability: peers::Reachability,
     /// Daemon-wide disconnect channel drained by the connection supervisor.
     pub(crate) disconnect_tx: mpsc::Sender<forward::DisconnectEvent>,
@@ -226,14 +226,14 @@ pub(crate) struct NetworkRegistry {
     /// yet (boot before reconverge, or the peer temporarily absent). A reconverge
     /// that lands a roster then nudges [`Self::exit_reapply`] so the daemon
     /// re-runs the exit reconcile instead of leaking traffic until the next
-    /// `ray up`.
+    /// `irohif up`.
     pub(crate) exit_selection_pending: AtomicBool,
     /// The last failure from installing the client full tunnel, or `None` when
     /// the last attempt succeeded (or there was nothing to install).
     ///
     /// A failed install rolls its own rules back and leaves the *selection* in
     /// place, which is right (the next re-apply retries it) but makes the
-    /// selection a poor answer to "is traffic being tunnelled". `ray exit-node
+    /// selection a poor answer to "is traffic being tunnelled". `irohif exit-node
     /// status` reads this so the answer comes from what the kernel accepted
     /// rather than from what the config asked for.
     pub(crate) exit_install_error: ArcSwapOption<String>,
@@ -264,11 +264,11 @@ pub(crate) struct NetworkRegistry {
     /// before its handle exists. See [`NetworkRegistry::claim_network_key`].
     joining_keys: Arc<DashSet<EndpointId>>,
     /// Network keys with a pending-join retry loop running, so a join queued
-    /// twice (startup resume, a repeated `ray join`, a paired primary) retries
+    /// twice (startup resume, a repeated `irohif join`, a paired primary) retries
     /// once. See [`NetworkRegistry::spawn_pending_join_retry`].
     pub(crate) pending_join_retries: Arc<DashSet<EndpointId>>,
     /// Why each saved-but-unregistered network's last restore attempt failed,
-    /// keyed by network name. `ray status` reports it beside the network so a
+    /// keyed by network name. `irohif status` reports it beside the network so a
     /// failed restore says what went wrong instead of sending the reader to the
     /// daemon log. Cleared when the restore lands or gives up.
     pub(crate) restore_errors: Arc<DashMap<String, String>>,
@@ -297,7 +297,7 @@ pub(crate) struct NetworkRegistry {
     /// sent while a pairing with its primary completes would revoke that
     /// pairing, and a pairing must not start before an unpair's cleanup ends.
     pub(crate) unpair_lock: AsyncMutex<()>,
-    /// Wakes [`Self::run_unpair_notices`] when `ray unpair` saves a device to
+    /// Wakes [`Self::run_unpair_notices`] when `irohif unpair` saves a device to
     /// tell.
     pub(crate) notice_nudge: Arc<Notify>,
     /// Held across each revocation of a device and each re-authorization of a
@@ -313,7 +313,7 @@ pub(crate) struct NetworkRegistry {
     /// Signalled each time a network's record is confirmed published here, for
     /// a caller waiting until one is ([`Self::reauth_device_locked`]).
     pub(crate) records_published: tokio::sync::watch::Sender<()>,
-    /// Wakes [`Self::run_pending_admin_grants`] when `ray admin add` queues a
+    /// Wakes [`Self::run_pending_admin_grants`] when `irohif admin add` queues a
     /// grant, a coordinator network finishes restoring with queued grants, or a
     /// peer with a queued grant connects.
     pub(crate) admin_grant_nudge: Arc<Notify>,
@@ -820,7 +820,7 @@ impl NetworkRegistry {
     }
 
     /// What a person shares to reach this user: the paired user identity, or
-    /// this endpoint when unpaired. Also the target of `ray connect`.
+    /// this endpoint when unpaired. Also the target of `irohif connect`.
     pub(crate) fn own_identity(&self) -> EndpointId {
         self.current_device_cert()
             .map(|cert| cert.user_identity)
@@ -895,7 +895,7 @@ impl NetworkRegistry {
         )))
     }
 
-    /// Tear down a network's runtime: cancel its tasks, drop its peers + `.ray`
+    /// Tear down a network's runtime: cancel its tasks, drop its peers + `.iroh`
     /// entries, unregister its accept handler, and refresh DNS search domains.
     /// Returns whether the network was actually active. The mesh ALPN set is
     /// static, so (unlike the old `refresh_alpns`) only the search domains need
@@ -974,7 +974,7 @@ impl NetworkRegistry {
     ///
     /// Only a coordinator prunes the roster, and nothing ages out a member that
     /// left without being heard: the roster keeps it, holding its hostname, until
-    /// a `ray kick`. An on-demand node's link to its coordinator is usually
+    /// a `irohif kick`. An on-demand node's link to its coordinator is usually
     /// idle-closed by the time it leaves, so the live links alone are not enough.
     /// Ordinary members need no dial: the coordinator's republish and `MemberSync`
     /// reach them, dialing idle ones in turn.
@@ -1059,8 +1059,8 @@ impl NetworkRegistry {
         was_active || removed_from_config
     }
 
-    /// Rename a network on this node only (`ray rename`). The name is local: it
-    /// is the config's file name, the Magic DNS zone (`<host>.<name>.ray`) and
+    /// Rename a network on this node only (`irohif rename`). The name is local: it
+    /// is the config's file name, the Magic DNS zone (`<host>.<name>.iroh`) and
     /// the key every runtime structure files the network under. Peers know the
     /// network by its key, and the signed blob carries its own name
     /// (`group_name`), so neither notices.
@@ -1192,7 +1192,7 @@ impl NetworkRegistry {
                 }
             });
             if coordinator {
-                // Local and quick, so `ray status` right after shows the new name.
+                // Local and quick, so `irohif status` right after shows the new name.
                 let _ = tokio::time::timeout(RENAME_RESTORE_WAIT, restored).await;
             }
         }
@@ -1255,7 +1255,7 @@ impl NetworkRegistry {
     }
 
     /// The name of any network whose roster already holds `peer`, if any. Used
-    /// by `ray mdns scan` to mark which LAN neighbours are already reachable;
+    /// by `irohif mdns scan` to mark which LAN neighbours are already reachable;
     /// unlike `existing_direct_network_with` this looks at every network, not
     /// just the direct ones.
     pub(crate) fn network_shared_with(&self, peer: &EndpointId) -> Option<String> {
@@ -1265,7 +1265,7 @@ impl NetworkRegistry {
         })
     }
 
-    /// The name of an existing direct (`ray connect`) network already linking us
+    /// The name of an existing direct (`irohif connect`) network already linking us
     /// to `peer` (as a member or approved), if any. Used to keep `approve` /
     /// re-connect idempotent.
     pub(crate) fn existing_direct_network_with(&self, peer: &EndpointId) -> Option<String> {
@@ -1318,7 +1318,7 @@ impl NetworkRegistry {
     }
 
     /// A local name for a network this node names itself (a generated one, the
-    /// name a coordinator gave a joined network, a `ray connect` link): `base` if no
+    /// name a coordinator gave a joined network, a `irohif connect` link): `base` if no
     /// other network holds it, else the first free `base-1`, `base-2`, ..., the way
     /// hostname collisions resolve. A name that network `key` already holds counts
     /// as free, so rejoining a saved network keeps its name and its config.
@@ -1342,7 +1342,7 @@ impl NetworkRegistry {
 
     /// Mint a new network: generate its keypair, build the initial roster, seal +
     /// publish the blob, persist config, spawn coordinator tasks, and register the
-    /// coordinator accept handler. `direct`/`pre_approve` back the `ray connect`
+    /// coordinator accept handler. `direct`/`pre_approve` back the `irohif connect`
     /// 2-peer path.
     pub(crate) async fn create_network_inner(
         self: &Arc<Self>,
@@ -1365,7 +1365,7 @@ impl NetworkRegistry {
                 anyhow::ensure!(
                     self.name_owner(&n)? == NameOwner::Free,
                     "network name '{n}' belongs to a saved network that is not active \
-                     (see `ray status`); choose another name"
+                     (see `irohif status`); choose another name"
                 );
                 n
             }
@@ -1498,7 +1498,7 @@ impl NetworkRegistry {
 
     /// Build the initial [`NetworkState`] for a network we're minting: a member
     /// list holding just us (as coordinator), plus an optional pre-approved peer
-    /// (used by `ray connect` to admit the requester without a live prompt).
+    /// (used by `irohif connect` to admit the requester without a live prompt).
     pub(crate) fn build_initial_roster(
         &self,
         name: &str,
@@ -1699,7 +1699,7 @@ impl NetworkRegistry {
         })
     }
 
-    /// Resolve a peer name (hostname, `host.net.ray`, or mesh address) to its
+    /// Resolve a peer name (hostname, `host.net.iroh`, or mesh address) to its
     /// endpoint id: Magic DNS + connected-peer route first, then the member
     /// roster (offline peers / self), then a short-id / endpoint-id prefix scan.
     pub(crate) async fn resolve_peer_name(&self, name: &str) -> Option<EndpointId> {
@@ -1752,7 +1752,7 @@ impl NetworkRegistry {
 
     /// Resolve a peer selector against one network's roster. Network-scoped
     /// commands use this so a repeated hostname on another network cannot pick
-    /// the wrong member. Accepts a hostname, qualified `.ray` name, local
+    /// the wrong member. Accepts a hostname, qualified `.iroh` name, local
     /// alias, mesh address, short id, full device identity, or paired user
     /// identity.
     pub(crate) fn resolve_peer_in_network(
@@ -1856,7 +1856,7 @@ impl NetworkRegistry {
     /// Register (or replace) `network`'s accept handler with a
     /// [`CoordinatorAcceptState`], so any node holding the network key admits
     /// fresh joiners instead of dropping their `JoinRequest`s.
-    /// Also flips the stored role so `ray status` reports Coordinator at once.
+    /// Also flips the stored role so `irohif status` reports Coordinator at once.
     #[allow(clippy::too_many_arguments)] // the params are the handler's own fields
     pub(crate) fn register_coordinator_handler(
         self: &Arc<Self>,
@@ -2142,12 +2142,15 @@ mod tests {
     #[test]
     fn peer_selector_accepts_names_for_the_named_network_only() {
         assert_eq!(peer_selector_for_network("box", "alice"), Some("alice"));
-        assert_eq!(peer_selector_for_network("box", "alice.ray"), Some("alice"));
         assert_eq!(
-            peer_selector_for_network("box", "alice.box.ray"),
+            peer_selector_for_network("box", "alice.iroh"),
             Some("alice")
         );
-        assert_eq!(peer_selector_for_network("box", "alice.lab.ray"), None);
+        assert_eq!(
+            peer_selector_for_network("box", "alice.box.iroh"),
+            Some("alice")
+        );
+        assert_eq!(peer_selector_for_network("box", "alice.lab.iroh"), None);
     }
 
     fn net(name: &str) -> config::NetworkConfig {

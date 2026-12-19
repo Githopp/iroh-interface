@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use anyhow::{Result, bail};
 use iroh::EndpointId;
-use ray_proto::SuggestedFirewall;
+use irohif_proto::SuggestedFirewall;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -47,7 +47,7 @@ pub fn now_secs() -> u64 {
 /// not that member is a gateway: `Unknown` spelt out costs 8 bytes per member,
 /// which on the largest thing we put on the wire is most of what array-encoding
 /// the blob went and saved. The names never reach a user (this type is wire-only:
-/// `ray exit-node status` carries display strings), so the tag is free to be
+/// `irohif exit-node status` carries display strings), so the tag is free to be
 /// short.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ExitFamilies {
@@ -132,7 +132,7 @@ pub struct Member {
     #[serde(default)]
     pub last_seen: Option<u64>,
     /// This member offers itself as an exit node on the network (advertised so
-    /// peers can discover it via `ray status` and `ray exit-node use`). Set by a
+    /// peers can discover it via `irohif status` and `irohif exit-node use`). Set by a
     /// coordinator when the node signals intent (`ControlMsg::ExitNodeOffer`); a
     /// self-claim that only advertises availability. The exit node still gates
     /// actual forwarding with its local `exit_allow` list, so a false claim just
@@ -203,9 +203,9 @@ impl Member {
 
 /// Controls who can approve new members joining the network.
 ///
-/// Defined in `ray-proto` (shared with GUI frontends); re-exported here so
+/// Defined in `irohif-proto` (shared with GUI frontends); re-exported here so
 /// existing `crate::membership::GroupMode` paths keep working.
-pub use ray_proto::GroupMode;
+pub use irohif_proto::GroupMode;
 
 /// Active members of a network, keyed by [`EndpointId`]. Ordered by identity,
 /// which is the canonical order the group blob encodes them in.
@@ -490,7 +490,7 @@ pub fn mark_coordinator(members: &mut MemberList, identity: &EndpointId) {
 /// Derives a stable IPv6 address from an [`EndpointId`] in the `200::/7` range.
 ///
 /// The address is `0x02` followed by the first 15 bytes of
-/// `SHA-256(b"rayfish-mesh-v1:" ++ <base64 of the OpenSSH public key blob>)`.
+/// `SHA-256(b"irohif-mesh-v1:" ++ <base64 of the OpenSSH public key blob>)`.
 /// The 120-bit space makes collisions practically impossible, and the `0x02`
 /// prefix puts every address in `200::/7`.
 ///
@@ -503,7 +503,7 @@ pub fn mark_coordinator(members: &mut MemberList, identity: &EndpointId) {
 /// ```nix
 /// let
 ///   base64 = (builtins.elemAt (builtins.split " " keyLine) 2);
-///   digest = builtins.hashString "sha256" ("rayfish-mesh-v1:" + base64);
+///   digest = builtins.hashString "sha256" ("irohif-mesh-v1:" + base64);
 ///   address = "02" + (builtins.substring 0 30 digest);
 /// in address
 /// ```
@@ -512,7 +512,7 @@ pub fn mark_coordinator(members: &mut MemberList, identity: &EndpointId) {
 pub fn derive_ipv6(identity: &EndpointId) -> Ipv6Addr {
     let base64 = crate::ssh_key::public_key_base64(identity);
     let digest = Sha256::new()
-        .chain_update(b"rayfish-mesh-v1:")
+        .chain_update(b"irohif-mesh-v1:")
         .chain_update(base64)
         .finalize();
     let mut octets = [0u8; 16];
@@ -561,7 +561,7 @@ pub struct ReusableKey {
     pub created: u64,
     /// Unix seconds after which the key is no longer redeemable.
     pub expires: u64,
-    /// Set by `ray invite revoke`; a revoked key admits no one.
+    /// Set by `irohif invite revoke`; a revoked key admits no one.
     pub revoked: bool,
 }
 
@@ -575,7 +575,7 @@ pub struct GroupBlob {
     pub approved: ApprovedList,
     /// Coordinator-suggested firewall rules, keyed by subject hostname (the `*`
     /// subject targets every node). Advisory: each node queues them for
-    /// `ray firewall accept`, or auto-installs them if it opted into
+    /// `irohif firewall accept`, or auto-installs them if it opted into
     /// `--auto-accept-firewall`. `BTreeMap` keys keep the encoding canonical.
     #[serde(default)]
     pub suggested_firewall: SuggestedFirewall,
@@ -586,7 +586,7 @@ pub struct GroupBlob {
     /// or revoking a key changes the blob hash and triggers reconvergence.
     #[serde(default)]
     pub reusable_keys: BTreeMap<String, ReusableKey>,
-    /// Device keys nullified on this network (`ray unpair`). A cert whose
+    /// Device keys nullified on this network (`irohif unpair`). A cert whose
     /// `device_key` is listed is no longer honored: admission rejects it, the
     /// coordinator drops it from `members`, and every node severs a live link to
     /// it on reconverge. `BTreeSet` keeps the encoding canonical, so adding or
@@ -674,7 +674,7 @@ pub fn group_blob_hash(blob: &GroupBlob) -> blake3::Hash {
     blake3::hash(&canonical_group_bytes(blob))
 }
 
-/// Whether `ip` is a rayfish overlay address: the IPv6 `200::/7` range mesh
+/// Whether `ip` is an irohif overlay address: the IPv6 `200::/7` range mesh
 /// addresses are derived into (see [`derive_ipv6`]). Used to keep the overlay's
 /// own addresses out of iroh's advertised transport candidates, so the tunnel is
 /// never asked to route over itself (a self-looping path that flaps open/closed
@@ -775,12 +775,12 @@ mod tests {
             (
                 "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILmw63EjM2taPV+HrbSxDZRWeF2K1nsSRdtNWYQ7Gf6C vec1",
                 "b9b0eb7123336b5a3d5f87adb4b10d9456785d8ad67b1245db4d59843b19fe82",
-                "2d4:5111:8b9b:5e30:3557:2cd0:7825:67b",
+                "2ac:7ac7:48c0:c095:656b:f3ae:3aa:52b3",
             ),
             (
                 "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEsv+J9Sz0JY7rPvOSJsepnSW8eT147To1llBu95lha4 vec2",
                 "4b2ff89f52cf4258eeb3ef39226c7a99d25bc793d78ed3a3596506ef799616b8",
-                "227:bcb7:9657:d7d6:8c0c:4550:8d9:74e3",
+                "204:68c:6655:e9ff:c458:2945:805b:bbad",
             ),
         ];
         for (line, key_hex, expected) in pinned {
@@ -1017,13 +1017,13 @@ mod tests {
         let a = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         let b = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         assert_eq!(a, b);
@@ -1038,13 +1038,13 @@ mod tests {
             canonical_group_bytes(&GroupBlob {
                 members: m1.clone(),
                 approved: approved.clone(),
-                suggested_firewall: ray_proto::SuggestedFirewall::default(),
+                suggested_firewall: irohif_proto::SuggestedFirewall::default(),
                 ..Default::default()
             }),
             canonical_group_bytes(&GroupBlob {
                 members: m2.clone(),
                 approved: approved.clone(),
-                suggested_firewall: ray_proto::SuggestedFirewall::default(),
+                suggested_firewall: irohif_proto::SuggestedFirewall::default(),
                 ..Default::default()
             }),
         );
@@ -1057,14 +1057,14 @@ mod tests {
         let h1 = group_blob_hash(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         let members2 = make_member_list(&[1, 2, 3]);
         let h2 = group_blob_hash(&GroupBlob {
             members: members2.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         assert_ne!(h1, h2);
@@ -1080,7 +1080,7 @@ mod tests {
         let bytes = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         let data = decode_group_blob(&bytes).unwrap();
@@ -1095,13 +1095,13 @@ mod tests {
         let bytes = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         let hash = group_blob_hash(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         let data = verify_group_blob(&bytes, &hash).unwrap();
@@ -1136,7 +1136,7 @@ mod tests {
         let bytes = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
-            suggested_firewall: ray_proto::SuggestedFirewall::default(),
+            suggested_firewall: irohif_proto::SuggestedFirewall::default(),
             ..Default::default()
         });
         let bad_hash = blake3::hash(b"wrong data");
@@ -1154,7 +1154,7 @@ mod tests {
             ..Member::for_test(id)
         });
         let approved = ApprovedList::new();
-        let sf = ray_proto::SuggestedFirewall::default();
+        let sf = irohif_proto::SuggestedFirewall::default();
         let bytes = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
@@ -1180,7 +1180,7 @@ mod tests {
         let mut members = MemberList::new();
         members.add(Member::for_test(id));
         let approved = ApprovedList::new();
-        let sf = ray_proto::SuggestedFirewall::default();
+        let sf = irohif_proto::SuggestedFirewall::default();
         let bytes = canonical_group_bytes(&GroupBlob {
             members: members.clone(),
             approved: approved.clone(),
@@ -1200,7 +1200,7 @@ mod tests {
 
     #[test]
     fn test_suggested_firewall_canonical_and_hashed() {
-        use ray_proto::{HostSuggestions, SuggestedFirewall};
+        use irohif_proto::{HostSuggestions, SuggestedFirewall};
         let members = make_member_list(&[1, 2]);
         let approved = ApprovedList::new();
         let mut sf = SuggestedFirewall::new();
@@ -1251,7 +1251,7 @@ mod tests {
     /// to the encoding convention.
     #[test]
     fn a_deny_only_suggestion_does_not_decode_as_an_allow() {
-        use ray_proto::{HostSuggestions, SuggestedFirewall};
+        use irohif_proto::{HostSuggestions, SuggestedFirewall};
         let members = make_member_list(&[1, 2]);
         let mut hs = HostSuggestions::default();
         hs.denies.insert("eve".to_string(), "tcp:22".to_string());

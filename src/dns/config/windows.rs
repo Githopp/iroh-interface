@@ -148,13 +148,13 @@ pub(super) fn ps_array(values: &[String]) -> String {
 /// than `200::53`. See `deserialize_name_servers`, which tolerates both.
 #[cfg(windows)]
 pub(super) fn windows_dns_snapshot_script() -> &'static str {
-    "$ErrorActionPreference='Stop'; $statePath='HKLM:\\SOFTWARE\\Rayfish'; $marker=$null; if (Test-Path $statePath) { $marker=Get-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }; [pscustomobject]@{ nrpt_rules=@(Get-DnsClientNrptRule | Where-Object { $_.DisplayName -like 'rayfish:*' } | ForEach-Object { [pscustomobject]@{ name=$_.Name; display_name=$_.DisplayName; namespace=@($_.Namespace); name_servers=@($_.NameServers | ForEach-Object { \"$_\" }); comment=$_.Comment } }); suffix_search_list=@((Get-DnsClientGlobalSetting).SuffixSearchList); managed_suffixes=if ($null -eq $marker) { $null } else { @($marker.ManagedDnsSuffixes) } } | ConvertTo-Json -Compress -Depth 5"
+    "$ErrorActionPreference='Stop'; $statePath='HKLM:\\SOFTWARE\\irohif'; $marker=$null; if (Test-Path $statePath) { $marker=Get-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }; [pscustomobject]@{ nrpt_rules=@(Get-DnsClientNrptRule | Where-Object { $_.DisplayName -like 'irohif:*' } | ForEach-Object { [pscustomobject]@{ name=$_.Name; display_name=$_.DisplayName; namespace=@($_.Namespace); name_servers=@($_.NameServers | ForEach-Object { \"$_\" }); comment=$_.Comment } }); suffix_search_list=@((Get-DnsClientGlobalSetting).SuffixSearchList); managed_suffixes=if ($null -eq $marker) { $null } else { @($marker.ManagedDnsSuffixes) } } | ConvertTo-Json -Compress -Depth 5"
 }
 
 #[cfg(windows)]
 pub(super) fn next_windows_dns_transaction_id() -> String {
     let sequence = WINDOWS_DNS_TXN_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("rayfish-txn-{}-{sequence}", std::process::id())
+    format!("irohif-txn-{}-{sequence}", std::process::id())
 }
 
 #[cfg(windows)]
@@ -170,17 +170,17 @@ pub(super) fn next_managed_suffixes(
         .collect()
 }
 
-/// The NRPT namespaces routed to our resolver: always `ray`, then the search
+/// The NRPT namespaces routed to our resolver: always `iroh`, then the search
 /// domains and bare network names, which only [`crate::config::DnsMode::On`]
-/// hands in. Like Linux's `~ray`, routing `.ray` does not depend on there being
+/// hands in. Like Linux's `~iroh`, routing `.iroh` does not depend on there being
 /// search domains, or `partial` mode would get no rule at all.
 #[cfg(windows)]
 pub(super) fn windows_nrpt_domains(
-    rayfish_domains: &[String],
+    irohif_domains: &[String],
     network_names: &[String],
 ) -> Vec<String> {
     let mut domains = vec![DNS_DOMAIN.to_string()];
-    for name in rayfish_domains.iter().chain(network_names) {
+    for name in irohif_domains.iter().chain(network_names) {
         if !domains.contains(name) {
             domains.push(name.clone());
         }
@@ -235,12 +235,12 @@ pub(super) fn touched_rule_displays(
         .nrpt_rules
         .iter()
         .filter_map(|rule| {
-            let domain = rule.display_name.strip_prefix("rayfish:")?;
+            let domain = rule.display_name.strip_prefix("irohif:")?;
             (!desired_set.contains(domain)).then(|| rule.display_name.clone())
         })
         .collect::<std::collections::BTreeSet<_>>();
     for domain in desired {
-        let display = format!("rayfish:{domain}");
+        let display = format!("irohif:{domain}");
         let rules = snapshot
             .nrpt_rules
             .iter()
@@ -270,11 +270,11 @@ pub(super) fn windows_dns_reconcile_script(
     let suffix_desired = ps_array(suffix_domains);
     let next_managed = ps_array(managed_suffixes);
     let transaction_id = ps_quote(transaction_id);
-    // The `.ray` nameserver every NRPT rule points at. Rendered once so the two
+    // The `.iroh` nameserver every NRPT rule points at. Rendered once so the two
     // places the script names it cannot drift apart.
     let resolver = resolver_addr();
     format!(
-        "$statePath='HKLM:\\SOFTWARE\\Rayfish'; $desired={desired}; $suffixDesired={suffix_desired}; $nextManaged={next_managed}; $txnMarker='{transaction_id}'; $current=@((Get-DnsClientGlobalSetting).SuffixSearchList); $marker=$null; if (Test-Path $statePath) {{ $marker=Get-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }}; $previousManaged=if ($null -eq $marker) {{ @() }} else {{ @($marker.ManagedDnsSuffixes) }}; $foreign=@($current | Where-Object {{ $previousManaged -notcontains $_ }}); $next=@($foreign + $suffixDesired | Select-Object -Unique); $owned=@(Get-DnsClientNrptRule | Where-Object {{ $_.DisplayName -like 'rayfish:*' }}); foreach ($rule in $owned) {{ $domain=$rule.DisplayName.Substring(8); if ($desired -notcontains $domain) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -ErrorAction Stop }} }}; foreach ($domain in $desired) {{ $display='rayfish:'+$domain; $namespace='.'+$domain; $matches=@(Get-DnsClientNrptRule | Where-Object {{ $_.DisplayName -eq $display }}); $valid=@($matches | Where-Object {{ @($_.Namespace).Count -eq 1 -and @($_.Namespace)[0] -eq $namespace -and @($_.NameServers).Count -eq 1 -and @($_.NameServers)[0] -eq '{resolver}' }}); if ($matches.Count -ne 1 -or $valid.Count -ne 1) {{ foreach ($rule in $matches) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -ErrorAction Stop }}; Add-DnsClientNrptRule -Namespace $namespace -NameServers '{resolver}' -DisplayName $display -Comment $txnMarker -ErrorAction Stop }} }}; New-Item -Path $statePath -Force -ErrorAction Stop | Out-Null; Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixTransaction -Value $txnMarker -ErrorAction Stop; Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixExpected -Value ([string[]]$next) -ErrorAction Stop; if ($nextManaged.Count -eq 0) {{ Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }} else {{ Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -Value ([string[]]$nextManaged) -ErrorAction Stop }}; Set-DnsClientGlobalSetting -SuffixSearchList $next -ErrorAction Stop; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixTransaction -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixExpected -ErrorAction SilentlyContinue"
+        "$statePath='HKLM:\\SOFTWARE\\irohif'; $desired={desired}; $suffixDesired={suffix_desired}; $nextManaged={next_managed}; $txnMarker='{transaction_id}'; $current=@((Get-DnsClientGlobalSetting).SuffixSearchList); $marker=$null; if (Test-Path $statePath) {{ $marker=Get-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }}; $previousManaged=if ($null -eq $marker) {{ @() }} else {{ @($marker.ManagedDnsSuffixes) }}; $foreign=@($current | Where-Object {{ $previousManaged -notcontains $_ }}); $next=@($foreign + $suffixDesired | Select-Object -Unique); $owned=@(Get-DnsClientNrptRule | Where-Object {{ $_.DisplayName -like 'irohif:*' }}); foreach ($rule in $owned) {{ $domain=$rule.DisplayName.Substring(8); if ($desired -notcontains $domain) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -ErrorAction Stop }} }}; foreach ($domain in $desired) {{ $display='irohif:'+$domain; $namespace='.'+$domain; $matches=@(Get-DnsClientNrptRule | Where-Object {{ $_.DisplayName -eq $display }}); $valid=@($matches | Where-Object {{ @($_.Namespace).Count -eq 1 -and @($_.Namespace)[0] -eq $namespace -and @($_.NameServers).Count -eq 1 -and @($_.NameServers)[0] -eq '{resolver}' }}); if ($matches.Count -ne 1 -or $valid.Count -ne 1) {{ foreach ($rule in $matches) {{ Remove-DnsClientNrptRule -Name $rule.Name -Force -ErrorAction Stop }}; Add-DnsClientNrptRule -Namespace $namespace -NameServers '{resolver}' -DisplayName $display -Comment $txnMarker -ErrorAction Stop }} }}; New-Item -Path $statePath -Force -ErrorAction Stop | Out-Null; Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixTransaction -Value $txnMarker -ErrorAction Stop; Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixExpected -Value ([string[]]$next) -ErrorAction Stop; if ($nextManaged.Count -eq 0) {{ Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }} else {{ Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -Value ([string[]]$nextManaged) -ErrorAction Stop }}; Set-DnsClientGlobalSetting -SuffixSearchList $next -ErrorAction Stop; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixTransaction -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixExpected -ErrorAction SilentlyContinue"
     )
 }
 
@@ -328,7 +328,7 @@ pub(super) fn windows_dns_rollback_script(
     let expected_suffixes = ps_array(expected_suffixes);
     let transaction_id = ps_quote(transaction_id);
     format!(
-        "$ErrorActionPreference='Stop'; $statePath='HKLM:\\SOFTWARE\\Rayfish'; $txnMarker='{transaction_id}'; Get-DnsClientNrptRule | Where-Object {{ $_.Comment -eq $txnMarker }} | Remove-DnsClientNrptRule -Force -ErrorAction Stop; {restore_rules}; $priorManaged={prior_managed}; $priorSuffix={prior_suffixes}; $expectedSuffix={expected_suffixes}; $currentSuffix=@((Get-DnsClientGlobalSetting).SuffixSearchList); $state=if (Test-Path $statePath) {{ Get-ItemProperty -Path $statePath -ErrorAction SilentlyContinue }} else {{ $null }}; $recordedExpected=if ($null -eq $state) {{ @() }} else {{ @($state.ManagedDnsSuffixExpected) }}; $markerMatches=$null -ne $state -and $state.ManagedDnsSuffixTransaction -eq $txnMarker; $recordMatches=$recordedExpected.Count -eq $expectedSuffix.Count -and @($recordedExpected | Where-Object {{ $expectedSuffix -notcontains $_ }}).Count -eq 0; $suffixMatches=$currentSuffix.Count -eq $expectedSuffix.Count -and @($currentSuffix | Where-Object {{ $expectedSuffix -notcontains $_ }}).Count -eq 0; if ($markerMatches -and $recordMatches -and $suffixMatches) {{ Set-DnsClientGlobalSetting -SuffixSearchList $priorSuffix -ErrorAction Stop; if ($priorManaged.Count -eq 0) {{ Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }} else {{ Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -Value ([string[]]$priorManaged) -ErrorAction Stop }}; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixTransaction -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixExpected -ErrorAction SilentlyContinue }}"
+        "$ErrorActionPreference='Stop'; $statePath='HKLM:\\SOFTWARE\\irohif'; $txnMarker='{transaction_id}'; Get-DnsClientNrptRule | Where-Object {{ $_.Comment -eq $txnMarker }} | Remove-DnsClientNrptRule -Force -ErrorAction Stop; {restore_rules}; $priorManaged={prior_managed}; $priorSuffix={prior_suffixes}; $expectedSuffix={expected_suffixes}; $currentSuffix=@((Get-DnsClientGlobalSetting).SuffixSearchList); $state=if (Test-Path $statePath) {{ Get-ItemProperty -Path $statePath -ErrorAction SilentlyContinue }} else {{ $null }}; $recordedExpected=if ($null -eq $state) {{ @() }} else {{ @($state.ManagedDnsSuffixExpected) }}; $markerMatches=$null -ne $state -and $state.ManagedDnsSuffixTransaction -eq $txnMarker; $recordMatches=$recordedExpected.Count -eq $expectedSuffix.Count -and @($recordedExpected | Where-Object {{ $expectedSuffix -notcontains $_ }}).Count -eq 0; $suffixMatches=$currentSuffix.Count -eq $expectedSuffix.Count -and @($currentSuffix | Where-Object {{ $expectedSuffix -notcontains $_ }}).Count -eq 0; if ($markerMatches -and $recordMatches -and $suffixMatches) {{ Set-DnsClientGlobalSetting -SuffixSearchList $priorSuffix -ErrorAction Stop; if ($priorManaged.Count -eq 0) {{ Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -ErrorAction SilentlyContinue }} else {{ Set-ItemProperty -Path $statePath -Name ManagedDnsSuffixes -Value ([string[]]$priorManaged) -ErrorAction Stop }}; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixTransaction -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $statePath -Name ManagedDnsSuffixExpected -ErrorAction SilentlyContinue }}"
     )
 }
 
@@ -401,9 +401,9 @@ pub(super) async fn reset_wintun_dns(interface_alias: &str) -> Result<()> {
 /// Reconcile the machine's NRPT rules and DNS suffix search list.
 ///
 /// The two lists are deliberately different. NRPT namespaces route a query to
-/// our resolver, and get the bare network names as well as the `.ray` domains,
-/// so `box.homelab` resolves and not only `box.homelab.ray`. The suffix search
-/// list is machine-wide and only gets the `.ray` domains: a bare `homelab` in
+/// our resolver, and get the bare network names as well as the `.iroh` domains,
+/// so `box.homelab` resolves and not only `box.homelab.iroh`. The suffix search
+/// list is machine-wide and only gets the `.iroh` domains: a bare `homelab` in
 /// there would be appended to every unqualified lookup on the host, and it is
 /// not a suffix anyone else's names live under.
 #[cfg(windows)]
@@ -411,35 +411,35 @@ pub(super) async fn set_search_domains_windows(
     domains: &[SearchDomain],
     _tun_name: &str,
 ) -> Result<()> {
-    let rayfish_domains: Vec<String> = domains.iter().map(|d| d.as_str().to_owned()).collect();
+    let irohif_domains: Vec<String> = domains.iter().map(|d| d.as_str().to_owned()).collect();
     let network_names: Vec<String> = domains
         .iter()
         .filter_map(|d| d.network_name().map(str::to_owned))
         .collect();
-    let nrpt_domains = windows_nrpt_domains(&rayfish_domains, &network_names);
-    reconcile_windows_dns(&rayfish_domains, &nrpt_domains).await
+    let nrpt_domains = windows_nrpt_domains(&irohif_domains, &network_names);
+    reconcile_windows_dns(&irohif_domains, &nrpt_domains).await
 }
 
 /// Remove every NRPT rule and search suffix of ours. Not
-/// `set_search_domains_windows(&[])`, which still routes `.ray`.
+/// `set_search_domains_windows(&[])`, which still routes `.iroh`.
 #[cfg(windows)]
 pub(super) async fn clear_search_domains_windows() -> Result<()> {
     reconcile_windows_dns(&[], &[]).await
 }
 
 #[cfg(windows)]
-async fn reconcile_windows_dns(rayfish_domains: &[String], nrpt_domains: &[String]) -> Result<()> {
+async fn reconcile_windows_dns(irohif_domains: &[String], nrpt_domains: &[String]) -> Result<()> {
     let _transaction = WINDOWS_DNS_TRANSACTION.lock().await;
     let snapshot_text = powershell_text(windows_dns_snapshot_script()).await?;
     let snapshot: WindowsDnsSnapshot =
         serde_json::from_str(&snapshot_text).context("parse Windows DNS snapshot")?;
     let transaction_id = next_windows_dns_transaction_id();
-    let managed_suffixes = next_managed_suffixes(&snapshot, rayfish_domains);
-    let expected_suffixes = expected_suffixes_after(&snapshot, rayfish_domains);
+    let managed_suffixes = next_managed_suffixes(&snapshot, irohif_domains);
+    let expected_suffixes = expected_suffixes_after(&snapshot, irohif_domains);
     let touched_displays = touched_rule_displays(&snapshot, nrpt_domains);
     let mutation = powershell_status(&windows_dns_reconcile_script(
         nrpt_domains,
-        rayfish_domains,
+        irohif_domains,
         &managed_suffixes,
         &transaction_id,
     ))

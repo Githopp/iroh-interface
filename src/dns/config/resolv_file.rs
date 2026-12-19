@@ -162,7 +162,7 @@ fn temp_path(path: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!(".{name}.rayfish-tmp"))
+    path.with_file_name(format!(".{name}.irohif-tmp"))
 }
 
 fn sync_parent(path: &Path) {
@@ -185,7 +185,7 @@ fn warn_once_if_read_only(path: &Path, e: &io::Error) {
     if read_only && !WARNED_READ_ONLY.swap(true, Ordering::Relaxed) {
         tracing::warn!(
             path = %path.display(), error = %e,
-            "cannot write this file, so .ray names will not resolve through it; \
+            "cannot write this file, so .iroh names will not resolve through it; \
              it may be immutable (`lsattr`, `chattr -i`) or on a read-only filesystem"
         );
     }
@@ -221,7 +221,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("managed.conf");
         let path = dir.path().join("resolv.conf");
-        let backup = dir.path().join("resolv.conf.before-rayfish");
+        let backup = dir.path().join("resolv.conf.before-irohif");
         fs::write(&target, "nameserver 192.0.2.1\n").unwrap();
         symlink(&target, &path).unwrap();
 
@@ -255,7 +255,7 @@ mod tests {
     fn a_regular_backup_restores_contents_and_mode() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("resolv.conf");
-        let backup = dir.path().join("resolv.conf.before-rayfish");
+        let backup = dir.path().join("resolv.conf.before-irohif");
         fs::write(&path, "nameserver 192.0.2.1\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 

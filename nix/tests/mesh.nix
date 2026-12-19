@@ -1,7 +1,7 @@
 # A three-node VM test of the declarative mesh.
 #
 # alpha and beta are one mesh: each lists itself and the other, so each reaches
-# the other's mesh address over the TUN, by `<peer>.home.ray`, and through a port
+# the other's mesh address over the TUN, by `<peer>.home.iroh`, and through a port
 # the module opened. mallory is an intruder: it runs the same module in a mesh of
 # the same name and lists itself, alpha and beta, but their peer lists do not
 # contain mallory, so a static mesh — which has no coordinator to admit anyone —
@@ -9,13 +9,13 @@
 #
 # What the test also pins is the module's shape rather than the daemon's
 # behaviour: the interface is the one the `interface` option names, the address
-# `ray addr` prints for a key is the address Nix computed for that key, a port in
+# `irohif addr` prints for a key is the address Nix computed for that key, a port in
 # `firewall.allowedTCPPorts` is reachable over the mesh and closed on the LAN.
 #
 # The keys under `keys/` are throwaway test vectors, committed on purpose: they
 # identify three VMs that exist only inside this test.
 #
-# Both peers are passed in: the module under test (`rayfishModule`, i.e.
+# Both peers are passed in: the module under test (`irohifModule`, i.e.
 # `nixosModules.default` of the flake) and the pure-Nix address helpers
 # (`meshLib`, i.e. `lib`), so the expected addresses come from the same code the
 # module's `mesh.peers.<name>.address` does.
@@ -23,7 +23,7 @@
   pkgs,
   lib,
   meshLib,
-  rayfishModule,
+  irohifModule,
 }:
 let
   # Every node of the test, and every node's public key installed on every node.
@@ -34,7 +34,7 @@ let
   ];
 
   # A node's public key line without the newline the file ends with: this string
-  # goes into the TOML peer list and is what `ray addr` is handed.
+  # goes into the TOML peer list and is what `irohif addr` is handed.
   keyOf = node: lib.removeSuffix "\n" (builtins.readFile (./keys + "/${node}.pub"));
 
   # The address the daemon will use for `node`, derived at evaluation time in
@@ -49,11 +49,11 @@ let
   meshNode =
     { key, peers }:
     {
-      imports = [ rayfishModule ];
+      imports = [ irohifModule ];
 
-      services.rayfish = {
+      services.irohif = {
         enable = true;
-        identityFile = "/etc/rayfish-test/key";
+        identityFile = "/etc/irohif-test/key";
         mesh = {
           name = "home";
           peers = lib.genAttrs peers (peer: {
@@ -89,24 +89,24 @@ let
       ];
 
       # The node identity, readable by root and nothing else; the public keys of
-      # every node, so the script can ask `ray addr` about a key it also knows
+      # every node, so the script can ask `irohif addr` about a key it also knows
       # the Nix-computed address of.
       environment.etc = {
-        "rayfish-test/key" = {
+        "irohif-test/key" = {
           source = key;
           mode = "0400";
         };
       }
       // lib.listToAttrs (
         map (node: {
-          name = "rayfish-test/${node}.pub";
+          name = "irohif-test/${node}.pub";
           value.source = ./keys + "/${node}.pub";
         }) nodeNames
       );
     };
 in
 pkgs.testers.runNixOSTest {
-  name = "rayfish-mesh";
+  name = "irohif-mesh";
 
   nodes = {
     alpha = meshNode {
@@ -129,7 +129,7 @@ pkgs.testers.runNixOSTest {
       {
         # A service only the mesh may reach: the module opens 8080 on the mesh
         # interface, and the NixOS firewall keeps it closed everywhere else.
-        services.rayfish.firewall.allowedTCPPorts = [ 8080 ];
+        services.irohif.firewall.allowedTCPPorts = [ 8080 ];
 
         systemd.services.mesh-http = {
           description = "the file the mesh test fetches";
@@ -158,7 +158,7 @@ pkgs.testers.runNixOSTest {
     { nodes, ... }:
     let
       # The file the daemon on alpha is started with, from the module.
-      alphaConfigFile = nodes.alpha.services.rayfish.configFile;
+      alphaConfigFile = nodes.alpha.services.irohif.configFile;
     in
     ''
       import datetime as dt
@@ -172,15 +172,15 @@ pkgs.testers.runNixOSTest {
       start_all()
 
       for machine in (alpha, beta, mallory):
-          machine.wait_for_unit("rayfish.service", timeout=timeout)
+          machine.wait_for_unit("irohif.service", timeout=timeout)
           # The daemon creates the TUN interface at startup: this checks the data
           # plane, not just that the unit is active.
-          machine.wait_until_succeeds("ip link show rayfish0", timeout=timeout)
+          machine.wait_until_succeeds("ip link show iroh0", timeout=timeout)
 
-      # `ray addr` on a public key file prints the address derived from that key,
+      # `irohif addr` on a public key file prints the address derived from that key,
       # which has to be the address Nix computed from the same key: this is what
       # keeps `mesh.peers.<name>.address` honest.
-      printed = alpha.succeed("ray addr /etc/rayfish-test/alpha.pub")
+      printed = alpha.succeed("irohif addr /etc/irohif-test/alpha.pub")
       assert "${alphaAddress}" in printed, f"alpha's own address is not in {printed!r}"
 
       # The mesh itself, in both directions, over the TUN.
@@ -197,18 +197,18 @@ pkgs.testers.runNixOSTest {
       # narrows the rule, it does not open the port to the network.
       alpha.fail("curl -sf --max-time 5 http://beta:8080/hello")
 
-      # Magic DNS: `<peer>.<mesh>.ray`, answered by systemd-resolved.
-      alpha.wait_until_succeeds("ping -6 -c1 -W2 beta.home.ray", timeout=timeout)
+      # Magic DNS: `<peer>.<mesh>.iroh`, answered by systemd-resolved.
+      alpha.wait_until_succeeds("ping -6 -c1 -W2 beta.home.iroh", timeout=timeout)
 
       # The intruder: mallory lists alpha and beta, they do not list mallory, and
       # a static mesh has nobody to admit it, so its packets go nowhere.
       mallory.fail("ping -6 -c1 -W3 ${alphaAddress}")
 
       # And mallory never got a connection either: alpha's roster is alpha and
-      # beta, so the only peer `ray status` can list on the mesh is beta — a peer
+      # beta, so the only peer `irohif status` can list on the mesh is beta — a peer
       # it had admitted. Asking for the JSON keeps this independent of the
       # table's columns.
-      status = json.loads(alpha.succeed("ray status --json"))
+      status = json.loads(alpha.succeed("irohif status --json"))
       home = [net for net in status["networks"] if net["name"] == "home"]
       assert len(home) == 1, f"alpha has no single home network: {status['networks']!r}"
       peers = [peer["ipv6"] for peer in home[0]["peers"]]
@@ -219,7 +219,7 @@ pkgs.testers.runNixOSTest {
       # The interface is the one the `interface` option names, in the file the
       # daemon is actually started with.
       generated = alpha.succeed("cat ${alphaConfigFile}")
-      assert 'interface = "rayfish0"' in generated, (
+      assert 'interface = "iroh0"' in generated, (
           f"no interface line in the generated mesh file:\n{generated}"
       )
     '';

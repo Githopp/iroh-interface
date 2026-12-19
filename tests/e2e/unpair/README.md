@@ -1,6 +1,6 @@
 # Unpair (device-cert revocation) 3-peer e2e test
 
-End-to-end test that `ray unpair` revokes a paired device mesh-wide. Revocation
+End-to-end test that `irohif unpair` revokes a paired device mesh-wide. Revocation
 is per device: the primary saves the device key in its `revoked_devices` and
 adds it to the **nullifier set** of every network it coordinates, which rides
 the network-key-signed blob, so every verifier rejects that device's cert.
@@ -12,18 +12,18 @@ devices, then the primary unpairs the second.
 | Host  | Identity | Role |
 |-------|----------|------|
 | srv-a | U        | primary device, coordinator of the closed network |
-| srv-b | U (DeviceCert) | paired into A's identity via `ray pair` |
+| srv-b | U (DeviceCert) | paired into A's identity via `irohif pair` |
 | srv-c | V        | independent third peer, also a member |
 
 ## What it proves
 
-1. `ray pair list` on the primary shows the paired secondary.
-2. `ray unpair srv-b` saves srv-b's key as revoked, nullifies it in the
+1. `irohif pair list` on the primary shows the paired secondary.
+2. `irohif unpair srv-b` saves srv-b's key as revoked, nullifies it in the
    network's signed blob, removes srv-b from the roster, and severs it.
 3. The nullifier propagates: srv-c (a different user) can no longer reach srv-b
    once its poller/reconverge applies the republished blob and prunes it.
 4. srv-b cannot re-join: the coordinator rejects its nullified cert at admission.
-5. A secondary is refused (`ray unpair` is primary-only).
+5. A secondary is refused (`irohif unpair` is primary-only).
 6. srv-b's on-disk `device_cert` is wiped. srv-a tells srv-b, dialing it, and
    repeats until srv-b confirms its cleanup; this run checks once, so a notice
    still in flight is reported as a note, not a failure. The authoritative

@@ -462,7 +462,7 @@ fn dedup_by_selector_keeps_newest_and_collapses_duplicates() {
 
 #[test]
 fn default_allow_override_permits_inbound_tcp() {
-    // `ray firewall default allow` flips the inbound default back to
+    // `irohif firewall default allow` flips the inbound default back to
     // permissive.
     let fw = SharedFirewall::new(FirewallConfig {
         default_inbound: Action::Allow,
@@ -534,7 +534,7 @@ fn default_config_denies_unsolicited_inbound_but_allows_return() {
 
 #[test]
 fn disabled_allows_everything_both_directions() {
-    // `ray firewall off`: the kill switch allows every packet regardless of
+    // `irohif firewall off`: the kill switch allows every packet regardless of
     // the deny-inbound default, bypassing rules entirely.
     let fw = SharedFirewall::new(FirewallConfig {
         disabled: true,
@@ -1211,7 +1211,7 @@ fn icmpv6_echo_request_not_masked_by_prior_outbound_ping() {
 
 // -- Suggested firewall materialization -----------------------------------
 
-use ray_proto::{HostSuggestions, SuggestedFirewall};
+use irohif_proto::{HostSuggestions, SuggestedFirewall};
 
 /// Build a one-entry suggestion map for `subject` with the given allows.
 fn suggest(subject: &str, allows: &[(&str, &str)]) -> SuggestedFirewall {
@@ -1690,7 +1690,7 @@ fn edit_hands_off_the_async_worker_while_it_saves() {
     assert!(saw_queued_task);
 }
 
-// -- `ray firewall test` -------------------------------------------------
+// -- `irohif firewall test` -------------------------------------------------
 
 const LOCAL_V6: Ipv6Addr = Ipv6Addr::new(0x200, 0, 0, 0, 0, 0, 0, 1);
 const PEER_V6: Ipv6Addr = Ipv6Addr::new(0x200, 0, 0, 0, 0, 0, 0, 2);
@@ -1708,7 +1708,7 @@ fn explain_names_the_rule_or_default_that_decides() {
     let fw = SharedFirewall::new(FirewallConfig::default());
     let peer = test_id(1);
 
-    // The seeded rule, #0 in `ray firewall show`, admits pings.
+    // The seeded rule, #0 in `irohif firewall show`, admits pings.
     let ping = probe(Direction::In, Protocol::Icmp, None);
     let verdict = fw.explain(Direction::In, &ping, &peer, |_| false);
     assert_eq!(verdict.action, Action::Allow);

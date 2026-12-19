@@ -77,6 +77,6 @@ mod tests {
     fn run_returns_stdout_only_from_a_successful_command() {
         assert_eq!(run(&["printf", "ok"]), Some("ok".to_owned()));
         assert_eq!(run(&["sh", "-c", "exit 1"]), None);
-        assert_eq!(run(&["rayfish-no-such-firewall-tool"]), None);
+        assert_eq!(run(&["irohif-no-such-firewall-tool"]), None);
     }
 }

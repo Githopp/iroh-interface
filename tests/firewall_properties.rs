@@ -16,11 +16,11 @@ mod common;
 use std::net::{IpAddr, Ipv4Addr};
 
 use common::{assert_info_eq, packet_spec};
-use proptest::prelude::*;
-use rayfish::firewall::{
+use iroh_interface::firewall::{
     Action, DecidedBy, Direction, FirewallConfig, FirewallRule, PacketInfo, PeerFilter, PortRange,
     Protocol, RuleOrigin, SharedFirewall, parse_packet_info,
 };
+use proptest::prelude::*;
 
 use iroh::EndpointId;
 
@@ -107,7 +107,7 @@ proptest! {
     /// which has no extension headers at all, so nothing there may be walked.
     #[test]
     fn ipv4_does_not_walk_ipv6_extension_headers(
-        nh in prop::sample::select(&rayfish::firewall::IPV6_EXTENSION_HEADERS[..]),
+        nh in prop::sample::select(&iroh_interface::firewall::IPV6_EXTENSION_HEADERS[..]),
         spec in packet_spec(),
     ) {
         prop_assume!(!spec.v6);
@@ -322,7 +322,7 @@ proptest! {
         );
     }
 
-    /// `ray firewall off` is unconditional: no rule set, default, or direction
+    /// `irohif firewall off` is unconditional: no rule set, default, or direction
     /// can produce a deny while it is set.
     #[test]
     fn disabled_allows_everything(
@@ -396,7 +396,7 @@ proptest! {
         }
     }
 
-    /// `ray firewall test` cannot drift from enforcement: `explain` reaches the
+    /// `irohif firewall test` cannot drift from enforcement: `explain` reaches the
     /// verdict `evaluate_packet` does for a new packet (a fresh instance, so no
     /// flow to return on), and the rule it names is the first that selects the
     /// packet, at its index in the config.

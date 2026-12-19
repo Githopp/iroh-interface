@@ -234,7 +234,7 @@ impl TransferRegistry {
     }
 
     /// A receive was interrupted and will be retried. It stays
-    /// `Transferring`, with the reason in `error`, so `ray files` shows it as
+    /// `Transferring`, with the reason in `error`, so `irohif files` shows it as
     /// still under way rather than failed.
     pub(crate) fn note_retrying(&self, id: u64, reason: &str) {
         self.with_entry(id, |e| {

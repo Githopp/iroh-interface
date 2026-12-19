@@ -2231,6 +2231,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "iroh-interface"
+version = "0.5.21"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "base64 0.22.1",
+ "blake3",
+ "bs58",
+ "bytes",
+ "bytesize",
+ "clap",
+ "clap_complete",
+ "crossterm 0.29.0",
+ "dashmap",
+ "dirs",
+ "futures",
+ "hex",
+ "hickory-resolver",
+ "humansize",
+ "indicatif",
+ "inotify",
+ "iroh",
+ "iroh-blobs",
+ "iroh-dns",
+ "iroh-mdns-address-lookup",
+ "iroh-metrics",
+ "iroh-tor-transport",
+ "irohif-proto",
+ "libc",
+ "mime_guess",
+ "n0-error",
+ "n0-mainline",
+ "proptest",
+ "qr2term",
+ "rand 0.10.4",
+ "ratelimit",
+ "rmp-serde",
+ "rtnetlink",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "simple-dns",
+ "smol_str 0.3.7",
+ "socket2",
+ "strum",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "tun-rs",
+ "unicode-width",
+ "url",
+ "uzers",
+ "zbus",
+]
+
+[[package]]
 name = "iroh-io"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2391,6 +2453,51 @@ dependencies = [
  "n0-future",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "irohif-cache"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clap",
+ "futures",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iroh",
+ "irohif-proto",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "irohif-proto"
+version = "0.1.22"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "bs58",
+ "bytes",
+ "derive_more 2.1.1",
+ "futures",
+ "iroh",
+ "iroh-tickets",
+ "nix 0.32.0",
+ "postcard",
+ "rmp-serde",
+ "serde",
+ "strum",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3706,113 +3813,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e78b08065c51c82ff8c4a0d88e3dce3edfce39c375e946c3464210fff3433fb8"
 dependencies = [
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ray-cache"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "clap",
- "futures",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "iroh",
- "ray-proto",
- "serde",
- "tempfile",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "ray-proto"
-version = "0.1.22"
-dependencies = [
- "anyhow",
- "blake3",
- "bs58",
- "bytes",
- "derive_more 2.1.1",
- "futures",
- "iroh",
- "iroh-tickets",
- "nix 0.32.0",
- "postcard",
- "rmp-serde",
- "serde",
- "strum",
- "tempfile",
- "tokio",
- "tokio-util",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rayfish"
-version = "0.5.21"
-dependencies = [
- "ahash",
- "anyhow",
- "arc-swap",
- "async-trait",
- "base64 0.22.1",
- "blake3",
- "bs58",
- "bytes",
- "bytesize",
- "clap",
- "clap_complete",
- "crossterm 0.29.0",
- "dashmap",
- "dirs",
- "futures",
- "hex",
- "hickory-resolver",
- "humansize",
- "indicatif",
- "inotify",
- "iroh",
- "iroh-blobs",
- "iroh-dns",
- "iroh-mdns-address-lookup",
- "iroh-metrics",
- "iroh-tor-transport",
- "libc",
- "mime_guess",
- "n0-error",
- "n0-mainline",
- "proptest",
- "qr2term",
- "rand 0.10.4",
- "ratelimit",
- "ray-proto",
- "rmp-serde",
- "rtnetlink",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "simple-dns",
- "smol_str 0.3.7",
- "socket2",
- "strum",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
- "tracing-subscriber",
- "tun-rs",
- "unicode-width",
- "url",
- "uzers",
- "zbus",
 ]
 
 [[package]]

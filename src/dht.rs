@@ -13,7 +13,7 @@ use iroh_dns::pkarr::SignedPacket;
 use n0_mainline::errors::{ConcurrencyError, PutMutableError};
 use url::Url;
 
-const RECORD_NAME: &str = "_rayfish";
+const RECORD_NAME: &str = "_irohif";
 const RECORD_VERSION: &str = "v1";
 pub(crate) const RECORD_TTL: u32 = 300;
 const PKARR_RELAY_URL: &str = "https://dns.iroh.link/pkarr";
@@ -155,7 +155,7 @@ async fn resolve_relay(relay: &PkarrRelayClient, key: EndpointId) -> Result<Opti
 /// publishing coordinator's oldest supported mesh protocol (`m,<v>` =
 /// [`transport::MESH_RECORD_VERSION`]). The version lets a joiner detect an
 /// incompatible mesh protocol *before* dialing (where the versioned ALPN would
-/// otherwise reject it opaquely), so it can surface a precise "update rayfish"
+/// otherwise reject it opaquely), so it can surface a precise "update irohif"
 /// error. The record is network-key-signed, so the version can't be spoofed.
 pub fn encode_network_record(
     key: &SecretKey,
@@ -576,7 +576,7 @@ mod tests {
         let key = SecretKey::generate();
         let hash = blake3::hash(b"test");
         let packet = encode_network_record(&key, &hash, &[]).unwrap();
-        let records = packet.txt_records("_rayfish");
+        let records = packet.txt_records("_irohif");
         assert_eq!(records[0], "v1");
     }
 
@@ -584,7 +584,7 @@ mod tests {
     fn decode_rejects_unknown_version() {
         let key = SecretKey::generate();
         let values = vec!["v99".to_string()];
-        let packet = SignedPacket::from_txt_strings(&key, "_rayfish", values, 300).unwrap();
+        let packet = SignedPacket::from_txt_strings(&key, "_irohif", values, 300).unwrap();
         let result = decode_network_record(&packet);
         assert!(result.is_err());
         assert!(
@@ -609,7 +609,7 @@ mod tests {
         let key = SecretKey::generate();
         let peer = SecretKey::generate().public();
         let values = vec!["v1".to_string(), format!("p,{peer}")];
-        let packet = SignedPacket::from_txt_strings(&key, "_rayfish", values, 300).unwrap();
+        let packet = SignedPacket::from_txt_strings(&key, "_irohif", values, 300).unwrap();
         let result = decode_network_record(&packet);
         assert!(result.is_err());
         assert!(

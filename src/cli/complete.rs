@@ -1,7 +1,7 @@
 //! Tab completion that knows which networks and peers you actually have.
 //!
 //! A generated script can only offer what was true when it was written, which
-//! for `ray leave` or `ray ping` is nothing at all: those arguments are free-form
+//! for `irohif leave` or `irohif ping` is nothing at all: those arguments are free-form
 //! strings whose values live in the daemon. So the installed file is a stub that
 //! asks this binary on every tab, and the answers come from the same
 //! `IpcMessage::Status` the rest of the CLI uses.
@@ -14,13 +14,13 @@
 //!   every round trip runs under [`BUDGET`]; a wedged daemon costs a pause, not
 //!   a hung terminal.
 //!
-//! The install side lives here too. `sudo ray completions --install` writes these
+//! The install side lives here too. `sudo irohif completions --install` writes these
 //! stubs into the directories the shells already search, with nothing to source
 //! and no rc file to edit.
 //!
 //! One upstream behaviour worth knowing: a command's visible aliases share its
 //! completion id, and clap_complete shows only the first of a shared id after
-//! sorting by value. So `ray <TAB>` lists `status` as `ls` and `kick` as
+//! sorting by value. So `irohif <TAB>` lists `status` as `ls` and `kick` as
 //! `boot`. Every name it shows is a real command and typing the canonical one
 //! still completes it (`tests/completions.rs` pins both), so this is cosmetic;
 //! it is not something this module chooses.
@@ -52,7 +52,7 @@ const BUDGET: Duration = Duration::from_millis(300);
 
 /// DESTDIR-style prefix for the system-wide install paths. Set by the tests;
 /// also what a packager would reach for.
-const DESTDIR_VAR: &str = "RAYFISH_COMPLETION_DIR";
+const DESTDIR_VAR: &str = "IROHIF_COMPLETION_DIR";
 
 /// Answer a completion request and exit, or return and let the CLI run.
 ///
@@ -70,7 +70,7 @@ pub(crate) fn intercept() {
 /// Network names, for the ~25 arguments that name one.
 ///
 /// Includes networks joined but not yet admitted (`pending_networks`): they are
-/// exactly what you would name in a `ray leave` to give up waiting.
+/// exactly what you would name in a `irohif leave` to give up waiting.
 pub(crate) fn networks() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| candidates(prefixed(current, network_names())))
 }
@@ -94,7 +94,7 @@ pub(crate) fn exit_peers() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| peer_candidates(current, PeerFilter::ExitNodes))
 }
 
-/// This user's other paired devices, for `ray unpair`.
+/// This user's other paired devices, for `irohif unpair`.
 pub(crate) fn paired_devices() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| {
         let devices = ask(IpcMessage::ListPairedDevices, |reply| match reply {
@@ -111,7 +111,7 @@ pub(crate) fn paired_devices() -> ArgValueCompleter {
     })
 }
 
-/// Peers waiting for admission, for `ray requests <net> accept|deny <name>`.
+/// Peers waiting for admission, for `irohif requests <net> accept|deny <name>`.
 pub(crate) fn join_requests() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| {
         let Some(network) = scoped_network() else {
@@ -121,7 +121,7 @@ pub(crate) fn join_requests() -> ArgValueCompleter {
     })
 }
 
-/// Peers waiting for a direct link, for `ray connect approve <name>`.
+/// Peers waiting for a direct link, for `irohif connect approve <name>`.
 pub(crate) fn connect_requests() -> ArgValueCompleter {
     ArgValueCompleter::new(|current: &OsStr| waiting_peers(current, IpcMessage::Connections))
 }
@@ -147,7 +147,7 @@ fn waiting_peers(current: &OsStr, request: IpcMessage) -> Vec<CompletionCandidat
     )
 }
 
-/// Invites still worth revoking, for `ray invite <net> revoke <id>`.
+/// Invites still worth revoking, for `irohif invite <net> revoke <id>`.
 ///
 /// Pending only: a redeemed, expired or already-revoked code is not something
 /// `revoke` has anything left to do with.
@@ -185,7 +185,7 @@ pub(crate) fn invite_ids() -> ArgValueCompleter {
     })
 }
 
-/// Rule positions, for `ray firewall remove <index>`.
+/// Rule positions, for `irohif firewall remove <index>`.
 ///
 /// An index means nothing without the rule it points at, and the list is
 /// renumbered by every removal, so each candidate carries the rule it would
@@ -226,7 +226,7 @@ pub(crate) fn aliases() -> ArgValueCompleter {
     })
 }
 
-/// `ray ephemeral <net> <arg>`: a duration, or the two words that aren't one.
+/// `irohif ephemeral <net> <arg>`: a duration, or the two words that aren't one.
 ///
 /// Suggestions only. The argument takes any `Nh`/`Nd`/`Nw` duration, so this
 /// must not restrict what is accepted the way a `PossibleValuesParser` would.
@@ -257,7 +257,7 @@ pub(crate) fn words(values: &'static [&'static str]) -> ArgValueCandidates {
 
 /// Every node-scoped settings key, described by the registry that defines it.
 ///
-/// `NodeKey::all()` is the same iterator `ray config get` lists and
+/// `NodeKey::all()` is the same iterator `irohif config get` lists and
 /// `settings::node_key_help` documents, so a key added to the registry appears
 /// on tab with its description and needs no edit here. No IPC either: the key
 /// namespace is compiled in, so this answers with the daemon stopped.
@@ -269,7 +269,7 @@ pub(crate) fn node_settings_keys() -> ArgValueCandidates {
     })
 }
 
-/// The values a settings key accepts, for `ray config set <key> <TAB>`.
+/// The values a settings key accepts, for `irohif config set <key> <TAB>`.
 ///
 /// Read off the key's own help text, whose convention is to end with the domain
 /// in parentheses: `(on|off)`, `(allow|deny)`. Anything that isn't a list of
@@ -363,7 +363,7 @@ fn peer_candidates(current: &OsStr, filter: PeerFilter) -> Vec<CompletionCandida
 /// theirs:
 ///
 /// ```text
-/// ray -- ray kick homelab lap
+/// irohif -- irohif kick homelab lap
 /// ```
 ///
 /// Rather than counting positionals across the 25 commands that take a network,
@@ -400,9 +400,9 @@ fn line_words() -> Vec<String> {
 
 /// Network names from the daemon, or from the config it would have loaded.
 ///
-/// The offline fallback is what makes `sudo ray leave <TAB>` work with the
-/// service stopped. It is only ever a fallback: on Linux `/etc/rayfish` is
-/// `0750 root:rayfish`, so an unprivileged shell cannot read it and the daemon
+/// The offline fallback is what makes `sudo irohif leave <TAB>` work with the
+/// service stopped. It is only ever a fallback: on Linux `/etc/irohif` is
+/// `0750 root:irohif`, so an unprivileged shell cannot read it and the daemon
 /// is the only source there.
 fn network_names() -> Vec<String> {
     if let Some((networks, pending)) = status() {
@@ -506,7 +506,7 @@ fn starts_with(candidate: &CompletionCandidate, current: &OsStr) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The shells we can install for. Elvish and PowerShell can still be printed
-/// with `ray completions <shell>`; neither has a directory to drop a file in
+/// with `irohif completions <shell>`; neither has a directory to drop a file in
 /// that its shell reads without being told to.
 const INSTALLABLE: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
 
@@ -530,10 +530,10 @@ pub(crate) fn registration(shell: Shell, out: &mut dyn Write) -> Result<()> {
     let Some(completer) = shells.completer(&name) else {
         anyhow::bail!("no completion support for {name}");
     };
-    // The completer is plain `ray` on the PATH, not the path of the binary
+    // The completer is plain `irohif` on the PATH, not the path of the binary
     // writing this: a package upgrade replaces that binary, and an installed script
     // naming a path it moved away from is a script that stops working.
-    completer.write_registration(VAR, "ray", "ray", "ray", out)?;
+    completer.write_registration(VAR, "irohif", "irohif", "irohif", out)?;
     if shell == Shell::Zsh {
         out.write_all(ZSH_AUTOLOAD_SHIM.as_bytes())?;
     }
@@ -555,9 +555,9 @@ const ZSH_AUTOLOAD_SHIM: &str = r#"
 # empty. Sourced from .zshrc instead, there is no completion to answer and
 # `CURRENT` is unset, so this stays out of the way.
 if (( ${+CURRENT} )); then
-  local _ray_completer=${_comps[ray]}
-  if [[ -n $_ray_completer && $_ray_completer != $0 ]]; then
-    $_ray_completer "$@"
+  local _irohif_completer=${_comps[irohif]}
+  if [[ -n $_irohif_completer && $_irohif_completer != $0 ]]; then
+    $_irohif_completer "$@"
   fi
 fi
 "#;
@@ -577,18 +577,18 @@ fn system_path_under(root: &Path, shell: Shell) -> Option<PathBuf> {
         return None;
     }
     if shell == Shell::Zsh {
-        return Some(under(root, &zsh_system_dir().join("_ray")));
+        return Some(under(root, &zsh_system_dir().join("_irohif")));
     }
     let absolute = if cfg!(target_os = "macos") {
         match shell {
-            Shell::Bash => "/usr/local/etc/bash_completion.d/ray",
-            Shell::Fish => "/usr/local/share/fish/vendor_completions.d/ray.fish",
+            Shell::Bash => "/usr/local/etc/bash_completion.d/irohif",
+            Shell::Fish => "/usr/local/share/fish/vendor_completions.d/irohif.fish",
             _ => return None,
         }
     } else {
         match shell {
-            Shell::Bash => "/usr/share/bash-completion/completions/ray",
-            Shell::Fish => "/usr/share/fish/vendor_completions.d/ray.fish",
+            Shell::Bash => "/usr/share/bash-completion/completions/irohif",
+            Shell::Fish => "/usr/share/fish/vendor_completions.d/irohif.fish",
             _ => return None,
         }
     };
@@ -608,7 +608,7 @@ fn under(root: &Path, absolute: &Path) -> PathBuf {
 /// installation, where a package upgrade owns it.
 const ZSH_SITE_DIR_NAMES: [&str; 2] = ["site-functions", "vendor-completions"];
 
-/// Where to write `_ray` when zsh cannot be asked, which is what the previous
+/// Where to write `_irohif` when zsh cannot be asked, which is what the previous
 /// hardcoded path was.
 const ZSH_FALLBACK_DIR: &str = match cfg!(target_os = "macos") {
     true => "/usr/local/share/zsh/site-functions",
@@ -685,11 +685,11 @@ fn zsh_searches(dir: &Path) -> Option<bool> {
     }
 }
 
-/// `_ray` files left in the site directories this install is not using.
+/// `_irohif` files left in the site directories this install is not using.
 ///
 /// An install that predates [`zsh_system_dir`] put the file somewhere zsh never
 /// reads, and on Ubuntu that is exactly the box where completion has been
-/// quietly dead. `ray completions --install` and a re-install both come through
+/// quietly dead. `irohif completions --install` and a re-install both come through
 /// the install, so that is the moment to take the dead copy away.
 fn stale_zsh_paths(root: &Path) -> Vec<PathBuf> {
     let chosen = zsh_system_dir();
@@ -701,7 +701,7 @@ fn stale_zsh_paths(root: &Path) -> Vec<PathBuf> {
     .iter()
     .map(Path::new)
     .filter(|dir| *dir != chosen)
-    .map(|dir| under(root, &dir.join("_ray")))
+    .map(|dir| under(root, &dir.join("_irohif")))
     .collect()
 }
 
@@ -727,10 +727,10 @@ fn user_path(shell: Shell) -> Option<PathBuf> {
     let data = base("XDG_DATA_HOME", ".local/share");
     let config = base("XDG_CONFIG_HOME", ".config");
     Some(match shell {
-        Shell::Bash => data.join("bash-completion/completions/ray"),
-        Shell::Zsh => data.join("zsh/site-functions/_ray"),
-        Shell::Fish => config.join("fish/completions/ray.fish"),
-        Shell::Elvish => config.join("elvish/lib/ray.elv"),
+        Shell::Bash => data.join("bash-completion/completions/irohif"),
+        Shell::Zsh => data.join("zsh/site-functions/_irohif"),
+        Shell::Fish => config.join("fish/completions/irohif.fish"),
+        Shell::Elvish => config.join("elvish/lib/irohif.elv"),
         // PowerShell loads completions from a profile script, not a directory.
         _ => return None,
     })
@@ -749,13 +749,13 @@ fn is_root() -> bool {
     }
     #[cfg(windows)]
     {
-        rayfish::windows_identity::is_current_process_elevated_admin()
+        iroh_interface::windows_identity::is_current_process_elevated_admin()
     }
 }
 
 /// Write one stub, or leave the file alone when it already says this.
 ///
-/// Idempotent on purpose: every `ray completions --install` and every re-install
+/// Idempotent on purpose: every `irohif completions --install` and every re-install
 /// comes through here, and rewriting three identical files on each one would
 /// churn mtimes for nothing. Returns whether anything changed.
 fn write_stub(shell: Shell, path: &Path) -> Result<bool> {
@@ -802,7 +802,7 @@ fn install_system_under(root: &Path) -> Vec<PathBuf> {
 /// Unlink the given paths, but only where the file is one we wrote.
 ///
 /// Content-checked rather than unlinked on sight: these are shared directories,
-/// and a `_ray` somebody else put there is not ours to delete.
+/// and a `_irohif` somebody else put there is not ours to delete.
 fn remove_our_stubs(shell: Shell, paths: &[PathBuf]) {
     let mut ours = Vec::new();
     if registration(shell, &mut ours).is_err() {
@@ -815,11 +815,11 @@ fn remove_our_stubs(shell: Shell, paths: &[PathBuf]) {
     }
 }
 
-/// `ray completions`: print the stub, or write it where the shell will find it.
+/// `irohif completions`: print the stub, or write it where the shell will find it.
 pub(crate) fn cmd_completions(shell: Option<Shell>, install: bool) -> Result<()> {
     if !install {
         let Some(shell) = shell.or_else(Shell::from_env) else {
-            anyhow::bail!("could not tell which shell you use; name it: ray completions zsh");
+            anyhow::bail!("could not tell which shell you use; name it: irohif completions zsh");
         };
         return registration(shell, &mut std::io::stdout());
     }
@@ -840,7 +840,9 @@ pub(crate) fn cmd_completions(shell: Option<Shell>, install: bool) -> Result<()>
     }
 
     let Some(shell) = shell.or_else(Shell::from_env) else {
-        anyhow::bail!("could not tell which shell you use; name it: ray completions zsh --install");
+        anyhow::bail!(
+            "could not tell which shell you use; name it: irohif completions zsh --install"
+        );
     };
 
     // A named shell under root still means system-wide: that is where root can
@@ -852,7 +854,7 @@ pub(crate) fn cmd_completions(shell: Option<Shell>, install: bool) -> Result<()>
     let Some(path) = path else {
         anyhow::bail!(
             "no install path known for {shell}; print it and place it yourself: \
-             ray completions {shell}"
+             irohif completions {shell}"
         );
     };
     write_stub(shell, &path)?;
@@ -873,10 +875,10 @@ pub(crate) fn cmd_completions(shell: Option<Shell>, install: bool) -> Result<()>
         }
     }
     if HAS_SYSTEM_DIRS && !is_root() {
-        println!("`sudo ray completions --install` installs for every shell and every user.");
+        println!("`sudo irohif completions --install` installs for every shell and every user.");
     }
     println!(
-        "the script asks `ray` for network and peer names as you type, so it needs ray on your PATH"
+        "the script asks `irohif` for network and peer names as you type, so it needs irohif on your PATH"
     );
     Ok(())
 }
@@ -890,10 +892,10 @@ mod tests {
         let mut written = Vec::new();
         registration(Shell::Zsh, &mut written).unwrap();
         let script = String::from_utf8(written).unwrap();
-        assert!(script.starts_with("#compdef ray"));
+        assert!(script.starts_with("#compdef irohif"));
         assert!(script.contains(VAR));
         // The shim, without which the first tab after a shell starts is eaten.
-        assert!(script.contains("_comps[ray]"));
+        assert!(script.contains("_comps[irohif]"));
         // Guarded, so sourcing the file from .zshrc does not run it as though a
         // completion were in progress.
         assert!(script.contains("${+CURRENT}"));
@@ -906,7 +908,7 @@ mod tests {
             registration(shell, &mut written).unwrap();
             let script = String::from_utf8(written).unwrap();
             assert!(script.contains(VAR), "{shell}: {script}");
-            assert!(script.contains("ray"), "{shell}: {script}");
+            assert!(script.contains("irohif"), "{shell}: {script}");
         }
     }
 
@@ -944,7 +946,7 @@ mod tests {
         assert!(domain("download-dir").is_empty());
         assert!(domain("download-user").is_empty());
         assert!(domain("blocked").is_empty());
-        // `(default rayfish0)` names the fallback, so no value is suggested.
+        // `(default iroh0)` names the fallback, so no value is suggested.
         assert!(domain("interface").is_empty());
 
         // Nothing to read at all.
@@ -955,7 +957,7 @@ mod tests {
     /// Every argument whose value is copied out of a listing the command just
     /// above it printed carries a completer.
     ///
-    /// These are the ids nobody should be retyping (`ray requests <net> accept
+    /// These are the ids nobody should be retyping (`irohif requests <net> accept
     /// a1b2c3d4e5`), and an argument that is a bare `String` in the clap model
     /// looks no different from one that is free-form, so the gap is invisible
     /// until someone presses tab. Named per page rather than derived, because
@@ -980,15 +982,15 @@ mod tests {
                 at = at
                     .get_subcommands()
                     .find(|sub| sub.get_name() == *step)
-                    .unwrap_or_else(|| panic!("no such command: ray {}", path.join(" ")));
+                    .unwrap_or_else(|| panic!("no such command: irohif {}", path.join(" ")));
             }
             let arg = at
                 .get_arguments()
                 .find(|arg| arg.get_id() == name)
-                .unwrap_or_else(|| panic!("ray {} has no <{name}>", path.join(" ")));
+                .unwrap_or_else(|| panic!("irohif {} has no <{name}>", path.join(" ")));
             assert!(
                 arg.get::<ArgValueCompleter>().is_some(),
-                "ray {} <{name}> completes nothing",
+                "irohif {} <{name}> completes nothing",
                 path.join(" ")
             );
         }
@@ -999,7 +1001,7 @@ mod tests {
     /// nothing at all. Windows is the second, and gets the whole assertion
     /// rather than a skip, because the bug being kept out is silent. The POSIX
     /// paths re-rooted cleanly there, so the install reported success while
-    /// leaving `\usr\share\bash-completion\completions\ray` on the system drive
+    /// leaving `\usr\share\bash-completion\completions\irohif` on the system drive
     /// for a shell that would never look.
     #[test]
     fn a_system_install_writes_only_where_a_shell_would_read_it() {
@@ -1081,7 +1083,7 @@ mod system_install_tests {
         );
     }
 
-    /// Shared directories: a `_ray` this install did not write is not ours.
+    /// Shared directories: a `_irohif` this install did not write is not ours.
     #[test]
     fn a_foreign_file_in_a_stale_directory_is_left_alone() {
         let root = tempfile::tempdir().expect("tempdir");

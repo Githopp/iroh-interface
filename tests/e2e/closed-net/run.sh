@@ -11,12 +11,12 @@
 #   - co-coordinator grant (`admin add` / `admin list`) + gatekeeper resilience:
 #     a fresh join is admitted by the co-coordinator while the original
 #     coordinator is offline, using a reusable key (`invite --reusable`)
-#   - hostname change propagation (`ray hostname`) + magic-DNS `*.ray` update
-#   - graceful leave + nuke (`ray leave` / `ray nuke`)
-#   - `ray apply` smoke (`--example` / `--dry-run`, no mutation)
+#   - hostname change propagation (`irohif hostname`) + magic-DNS `*.iroh` update
+#   - graceful leave + nuke (`irohif leave` / `irohif nuke`)
+#   - `irohif apply` smoke (`--example` / `--dry-run`, no mutation)
 #
 # Reads tests/e2e/closed-net/.servers (written by provision.sh). Does NOT modify
-# infra. Re-runnable (resets rayfish state each run unless KEEP_STATE=1).
+# infra. Re-runnable (resets irohif state each run unless KEEP_STATE=1).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -44,35 +44,35 @@ activate_daemons "$A" "$B" "$C" || summary
 
 # ---------------------------------------------------------------------------
 step "1. srv-a creates the closed network"
-CREATE="$(on "$A" "ray create --name $NET --hostname srv-a" | strip)"
+CREATE="$(on "$A" "irohif create --name $NET --hostname srv-a" | strip)"
 echo "$CREATE" | sed 's/^/   a| /'
-ROOM="$(echo "$CREATE" | sed -n 's/.*ray join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1)"
+ROOM="$(echo "$CREATE" | sed -n 's/.*irohif join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1)"
 [[ -n "$ROOM" ]] && pass "network '$NET' created (room ${ROOM:0:12}…)" || { fail "create failed"; summary; }
 
 # ---------------------------------------------------------------------------
 step "2. live approval — srv-b joins with NO invite, srv-a approves"
 # A bare room id on a closed net does not admit; the join queues for approval.
-on "$B" "ray join $ROOM --hostname srv-b" 2>&1 | strip | sed 's/^/   b| /'
+on "$B" "irohif join $ROOM --hostname srv-b" 2>&1 | strip | sed 's/^/   b| /'
 RID=""
 if retry_until 60 "RID=\"\$(request_id '$A' '$NET' srv-b)\"; [[ -n \"\$RID\" ]]"; then
   RID="$(request_id "$A" "$NET" srv-b)"
-  pass "srv-b shows up in 'ray requests' (id ${RID})"
+  pass "srv-b shows up in 'irohif requests' (id ${RID})"
 else
-  fail "srv-b never appeared in 'ray requests'"; summary
+  fail "srv-b never appeared in 'irohif requests'"; summary
 fi
-on "$A" "ray requests $NET accept $RID" 2>&1 | strip | sed 's/^/   a| /'
+on "$A" "irohif requests $NET accept $RID" 2>&1 | strip | sed 's/^/   a| /'
 wait_roster "$A" srv-b
 
 # ---------------------------------------------------------------------------
 step "3. live denial — srv-c joins with NO invite, srv-a denies"
-on "$C" "ray join $ROOM --hostname srv-c" 2>&1 | strip | sed 's/^/   c| /'
+on "$C" "irohif join $ROOM --hostname srv-c" 2>&1 | strip | sed 's/^/   c| /'
 CID=""
 if retry_until 60 "CID=\"\$(request_id '$A' '$NET' srv-c)\"; [[ -n \"\$CID\" ]]"; then
   CID="$(request_id "$A" "$NET" srv-c)"; pass "srv-c queued (id ${CID})"
 else
   fail "srv-c never queued"; CID=""
 fi
-[[ -n "$CID" ]] && on "$A" "ray requests $NET deny $CID" 2>&1 | strip | sed 's/^/   a| /'
+[[ -n "$CID" ]] && on "$A" "irohif requests $NET deny $CID" 2>&1 | strip | sed 's/^/   a| /'
 # Wait until the deny request has been processed (request cleared).
 if retry_until 15 "request_cleared '$A' '$NET' srv-c"; then
   pass "deny request processed (request cleared)"
@@ -106,17 +106,17 @@ if [[ $denied_stayed_out -eq 1 ]]; then
     fail "could not reliably observe denied peer state ($successful_observations successful, $query_failures failed)"
   fi
 fi
-on "$C" "ray leave $NET" >/dev/null 2>&1 || true   # stop srv-c's background retries
+on "$C" "irohif leave $NET" >/dev/null 2>&1 || true   # stop srv-c's background retries
 
 # ---------------------------------------------------------------------------
 step "4. co-coordinator grant — srv-a promotes srv-b (admin add / list)"
 B_ID="$(peer_endpoint "$A" srv-b "$NET")"
 echo "   srv-b id (as seen by srv-a): ${B_ID:0:16}…"
 [[ -n "$B_ID" ]] || { fail "could not resolve srv-b's id"; summary; }
-on "$A" "ray admin $NET add $B_ID" 2>&1 | strip | sed 's/^/   a| /' \
+on "$A" "irohif admin $NET add $B_ID" 2>&1 | strip | sed 's/^/   a| /' \
   || { fail "admin grant failed"; summary; }
 # admin list should now show two key-holders (the local node + srv-b).
-if retry_until 30 "[[ \"\$(on '$A' 'ray admin $NET list --json' | jq -r 'length')\" -ge 2 ]]"; then
+if retry_until 30 "[[ \"\$(on '$A' 'irohif admin $NET list --json' | jq -r 'length')\" -ge 2 ]]"; then
   pass "srv-a's 'admin list' shows two key-holders"
 else
   fail "srv-b not reflected as a key-holder"
@@ -137,8 +137,8 @@ step "5. gatekeeper resilience — co-coordinator admits while srv-a is offline"
 REUSABLE="$(mint_reusable "$B" "$NET")"   # srv-b (now a co-coordinator) mints a reusable key
 [[ -n "$REUSABLE" ]] && pass "co-coordinator minted a reusable key (${REUSABLE:0:12}…)" || fail "co-coordinator could not mint a key"
 # A. Prove the daemon on srv-a was actually stopped.
-if on "$A" 'systemctl stop rayfish' >/dev/null 2>&1 \
-   && on "$A" '! systemctl is-active --quiet rayfish' >/dev/null 2>&1; then
+if on "$A" 'systemctl stop irohif' >/dev/null 2>&1 \
+   && on "$A" '! systemctl is-active --quiet irohif' >/dev/null 2>&1; then
   pass "srv-a daemon stopped"
 else
   fail "srv-a daemon could not be stopped"; summary
@@ -150,14 +150,14 @@ else
   fail "srv-b still has a live connection to srv-a after coordinator stop"; summary
 fi
 # srv-c joins unattended; only srv-b is online to admit it.
-on "$C" "ray join $REUSABLE --hostname srv-c --auto-accept-firewall" 2>&1 | strip | sed 's/^/   c| /'
+on "$C" "irohif join $REUSABLE --hostname srv-c --auto-accept-firewall" 2>&1 | strip | sed 's/^/   c| /'
 wait_roster "$B" srv-c
-on "$A" 'systemctl start rayfish' || { fail "srv-a daemon could not be started"; summary; }
+on "$A" 'systemctl start irohif' || { fail "srv-a daemon could not be started"; summary; }
 activate_daemons "$A" || summary
 
 # ---------------------------------------------------------------------------
 step "6. hostname change propagates to roster + magic DNS"
-on "$B" "ray hostname $NET srv-bb" 2>&1 | strip | sed 's/^/   b| /'
+on "$B" "irohif hostname $NET srv-bb" 2>&1 | strip | sed 's/^/   b| /'
 # srv-a learns the new name on reconverge (MemberSync trigger or 60s poller).
 if retry_until 90 "[[ -n \"\$(peer_ip '$A' srv-bb '$NET')\" ]]"; then
   pass "rename propagated — srv-a's roster shows srv-bb"
@@ -166,22 +166,22 @@ else
 fi
 # And the magic-DNS name must resolve + be reachable from srv-c (ICMP is allowed
 # by default, so a successful ping proves both DNS resolution and reachability).
-if retry_until 60 "[[ \"\$(on '$C' 'ping -c1 -W2 srv-bb.$NET.ray >/dev/null 2>&1 && echo ok || echo no')\" == ok ]]"; then
-  pass "srv-bb.$NET.ray resolves + answers from srv-c"
+if retry_until 60 "[[ \"\$(on '$C' 'ping -c1 -W2 srv-bb.$NET.iroh >/dev/null 2>&1 && echo ok || echo no')\" == ok ]]"; then
+  pass "srv-bb.$NET.iroh resolves + answers from srv-c"
 else
-  fail "srv-bb.$NET.ray did not resolve/answer from srv-c (ip=$(peer_ip "$C" srv-bb "$NET" 2>/dev/null))"
+  fail "srv-bb.$NET.iroh did not resolve/answer from srv-c (ip=$(peer_ip "$C" srv-bb "$NET" 2>/dev/null))"
 fi
 
 # ---------------------------------------------------------------------------
 step "7. graceful leave + nuke"
-on "$C" "ray leave $NET" 2>&1 | strip | sed 's/^/   c| /'
+on "$C" "irohif leave $NET" 2>&1 | strip | sed 's/^/   c| /'
 # A graceful leave (LEAVE_CODE) prunes the member promptly, not on a timeout.
 if retry_until 45 "peer_absent '$B' srv-c '$NET'"; then
   pass "graceful leave pruned srv-c from the roster"
 else
   fail "srv-c still present after leave"
 fi
-on "$A" "ray nuke $NET --force" 2>&1 | strip | sed 's/^/   a| /'
+on "$A" "irohif nuke $NET --force" 2>&1 | strip | sed 's/^/   a| /'
 # Another coordinator remains, so only the caller leaves.
 if retry_until 30 "net_absent '$A' '$NET'"; then
   pass "nuke removed the network from the coordinator"
@@ -195,15 +195,15 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-step "8. ray apply smoke (no mutation)"
-on "$A" 'ray apply --example' | strip | grep -qi 'networks' \
-  && pass "ray apply --example prints a spec template" || fail "ray apply --example missing 'networks'"
+step "8. irohif apply smoke (no mutation)"
+on "$A" 'irohif apply --example' | strip | grep -qi 'networks' \
+  && pass "irohif apply --example prints a spec template" || fail "irohif apply --example missing 'networks'"
 # Write a tiny spec and dry-run it (echoes the normalized spec, creates nothing).
 # Keys are lowercase (the config crate lowercases them); fields are allows/denies.
 on "$A" "printf 'networks:\n  demo:\n    srv-a:\n      allows:\n        \"*\": icmp\n' > /tmp/spec.yaml"
-on "$A" 'ray apply /tmp/spec.yaml --dry-run' 2>&1 | strip | sed 's/^/   a| /'
-on "$A" 'ray apply /tmp/spec.yaml --dry-run' 2>&1 | strip | grep -qi 'demo' \
-  && pass "ray apply --dry-run normalizes the spec" || fail "ray apply --dry-run did not echo the spec"
+on "$A" 'irohif apply /tmp/spec.yaml --dry-run' 2>&1 | strip | sed 's/^/   a| /'
+on "$A" 'irohif apply /tmp/spec.yaml --dry-run' 2>&1 | strip | grep -qi 'demo' \
+  && pass "irohif apply --dry-run normalizes the spec" || fail "irohif apply --dry-run did not echo the spec"
 net_absent "$A" demo && pass "dry-run created no network" || fail "could not verify dry-run left 'demo' absent"
 
 # ---------------------------------------------------------------------------

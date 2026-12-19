@@ -3,8 +3,8 @@
 #
 # Topology, one closed network `coord`:
 #   srv-a  creates it, coordinator
-#   srv-b  member promoted with `ray admin add`, coordinator
-#   srv-c  member promoted with `ray admin add`, coordinator (renamed srv-cc in 1d)
+#   srv-b  member promoted with `irohif admin add`, coordinator
+#   srv-c  member promoted with `irohif admin add`, coordinator (renamed srv-cc in 1d)
 #   srv-d  member: the observer for rollbacks and the restart target of check 4
 #   srv-e  member admitted and kicked by different coordinators, then the racing
 #          joiner of checks 5 and 6
@@ -18,10 +18,10 @@
 #   3. lagging coordinator: B is cut off, A renames itself, D restarts with only
 #      B reachable. D must not roll back to the old roster from B, and holds the
 #      newer one after B catches up. D's saved record floor never goes down
-#   4. D restarts three ways (systemctl restart, kill -9, ray down/up) and keeps
+#   4. D restarts three ways (systemctl restart, kill -9, irohif down/up) and keeps
 #      the network in config and status, with its record floor present and not
 #      going down
-#   5. E runs `ray join <key> --name ra` and `--name rb` at once: one wins, the
+#   5. E runs `irohif join <key> --name ra` and `--name rb` at once: one wins, the
 #      other is refused, the network shows once, and leaving it leaves nothing.
 #      Then a join under a third name races the restore of the first
 #   6. E leaves and rejoins under the same name right away (new hostname): after
@@ -104,7 +104,7 @@ converge(){
 
 # floor <ip> : the record floor saved in <ip>'s network config, or empty.
 floor(){
-  on "$1" "sed -n 's/^last_record_timestamp = \([0-9]\+\).*/\1/p' /etc/rayfish/networks/$NET.toml 2>/dev/null" | tr -d '[:space:]'
+  on "$1" "sed -n 's/^last_record_timestamp = \([0-9]\+\).*/\1/p' /etc/irohif/networks/$NET.toml 2>/dev/null" | tr -d '[:space:]'
 }
 
 # check_floor <ip> <when> : the saved floor is present and not below the
@@ -129,7 +129,7 @@ check_floor(){
 join_with_invite(){
   local code; code="$(mint_invite "$1" "$NET" "$3")"
   [[ -n "$code" ]] || { fail "no invite minted on ${NAME[$1]} for $3"; return 1; }
-  on "$2" "timeout 120 ray join $code --hostname $3" 2>&1 | strip | sed "s/^/   $3| /"
+  on "$2" "timeout 120 irohif join $code --hostname $3" 2>&1 | strip | sed "s/^/   $3| /"
 }
 
 # restart_daemon <ip> : systemctl restart, wait for IPC, re-activate.
@@ -138,7 +138,7 @@ join_with_invite(){
 net_live(){ has_net "$1" "$NET"; }
 
 # config_saved <ip> [name] : the network's config file exists.
-config_saved(){ on "$1" "test -f /etc/rayfish/networks/${2:-$NET}.toml"; }
+config_saved(){ on "$1" "test -f /etc/irohif/networks/${2:-$NET}.toml"; }
 
 # key_count <ip> <key> : how many registered or saved-but-inactive networks on
 # <ip> carry the network key <key>.
@@ -207,12 +207,12 @@ journal_outside(){
   for w in "${ws[@]}"; do
     [[ -n "$w" ]] || continue
     a="${w%%|*}"; b="${w##*|}"
-    on "$ip" "journalctl -u rayfish --utc --since '$from' --until '$a' --no-pager -o cat 2>/dev/null"
+    on "$ip" "journalctl -u irohif --utc --since '$from' --until '$a' --no-pager -o cat 2>/dev/null"
     from="$b"
   done
-  on "$ip" "journalctl -u rayfish --utc --since '$from' --no-pager -o cat 2>/dev/null"
+  on "$ip" "journalctl -u irohif --utc --since '$from' --no-pager -o cat 2>/dev/null"
 }
-restart_lines(){ on "$1" "journalctl -u rayfish --utc --since '${SINCE[$1]}' --no-pager 2>/dev/null | grep -c 'Scheduled restart job'" | tr -d '[:space:]'; }
+restart_lines(){ on "$1" "journalctl -u irohif --utc --since '${SINCE[$1]}' --no-pager 2>/dev/null | grep -c 'Scheduled restart job'" | tr -d '[:space:]'; }
 
 # ---------------------------------------------------------------------------
 step "0. deploy, srv-a creates $NET, srv-b/c/d join, srv-b and srv-c become coordinators"
@@ -226,9 +226,9 @@ for h in "${ALL[@]}"; do
   [[ -n "${SINCE[$h]}" ]] || { echo "could not read the clock on $h"; exit 1; }
 done
 
-CREATE="$(on "$A" "ray create --name $NET --hostname srv-a" | strip)"
+CREATE="$(on "$A" "irohif create --name $NET --hostname srv-a" | strip)"
 echo "$CREATE" | sed 's/^/   srv-a| /'
-echo "$CREATE" | grep -q 'ray join' && pass "srv-a created $NET" || { fail "create $NET failed"; summary; }
+echo "$CREATE" | grep -q 'irohif join' && pass "srv-a created $NET" || { fail "create $NET failed"; summary; }
 NET_KEY="$(status_json "$A" | jq -r --arg n "$NET" '.networks[] | select(.name == $n) | .network_key // empty')"
 [[ -n "$NET_KEY" ]] || { fail "srv-a reports no network key for $NET"; summary; }
 join_with_invite "$A" "$B" srv-b
@@ -241,14 +241,14 @@ converge 150 "roster is srv-a,srv-b,srv-c,srv-d" c_has srv-c "$D"
 for p in "$B" "$C"; do
   id="$(peer_endpoint "$A" "${NAME[$p]}" "$NET")"
   [[ -n "$id" ]] || { fail "could not resolve ${NAME[$p]}'s id on srv-a"; summary; }
-  on "$A" "ray admin $NET add $id" 2>&1 | strip | sed 's/^/   srv-a| /'
+  on "$A" "irohif admin $NET add $id" 2>&1 | strip | sed 's/^/   srv-a| /'
   if retry_until 90 "[[ \"\$(net_role '$p' '$NET')\" == coordinator ]] && holds_key '$p' '$NET'"; then
     pass "${NAME[$p]} is a coordinator of $NET"
   else
     fail "promotion of ${NAME[$p]} did not land"; summary
   fi
 done
-n="$(on "$A" "ray admin $NET list --json" | jq 'length' 2>/dev/null)"
+n="$(on "$A" "irohif admin $NET list --json" | jq 'length' 2>/dev/null)"
 [[ "$n" == 3 ]] && pass "srv-a lists three key holders" || fail "srv-a lists '$n' key holders, want 3"
 for h in "$A" "$B" "$C" "$D"; do check_floor "$h" "after setup"; done
 
@@ -262,7 +262,7 @@ converge "$EDIT_WAIT" "srv-e sees the whole roster" c_has srv-d "$E"
 
 echo "   1b. srv-b kicks srv-e"
 T0=$SECONDS
-on "$B" "ray kick $NET srv-e --yes" 2>&1 | strip | sed 's/^/   srv-b| /'
+on "$B" "irohif kick $NET srv-e --yes" 2>&1 | strip | sed 's/^/   srv-b| /'
 converge "$EDIT_WAIT" "dropped srv-e" c_lacks srv-e "$A" "$B" "$C" "$D"
 converge "$EDIT_WAIT" "left $NET after the kick" c_gone _ "$E"
 
@@ -273,7 +273,7 @@ converge "$EDIT_WAIT" "has srv-e" c_has srv-e "$A" "$B" "$C" "$D"
 
 echo "   1d. srv-c renames itself to srv-cc"
 T0=$SECONDS
-on "$C" "ray hostname $NET srv-cc" 2>&1 | strip | sed 's/^/   srv-c| /'
+on "$C" "irohif hostname $NET srv-cc" 2>&1 | strip | sed 's/^/   srv-c| /'
 converge "$EDIT_WAIT" "has srv-cc" c_has srv-cc "$A" "$B" "$C" "$D" "$E"
 converge "$EDIT_WAIT" "no longer has srv-c" c_lacks srv-c "$A" "$B" "$D" "$E"
 NAME[$C]=srv-cc
@@ -294,7 +294,7 @@ retry_until 60 "[[ \"\$(net_role '$A' '$NET')\" == coordinator ]] && c_has '$A' 
   && pass "srv-a restored $NET as coordinator ($((SECONDS - T_RESTART))s after the restart)" \
   || fail "srv-a did not restore $NET as coordinator with its full roster"
 T0=$SECONDS
-on "$B" "ray kick $NET srv-e --yes" 2>&1 | strip | sed 's/^/   srv-b| /'
+on "$B" "irohif kick $NET srv-e --yes" 2>&1 | strip | sed 's/^/   srv-b| /'
 bound=$((T_RESTART + RENEWAL - 5 - T0))
 echo "   srv-b kicked srv-e $((T0 - T_RESTART))s after srv-a's restart; srv-a's first renewal is at least ${bound}s away"
 converge "$bound" "dropped srv-e (before srv-a's first renewal)" c_lacks srv-e "$A"
@@ -309,7 +309,7 @@ step "3. lagging coordinator: srv-b is cut off, srv-a renames itself, srv-d reco
 window_open "$B" "$D"
 isolate "$B" "$D" || { fail "could not cut srv-b off"; summary; }
 T0=$SECONDS
-on "$A" "ray hostname $NET srv-aa" 2>&1 | strip | sed 's/^/   srv-a| /'
+on "$A" "irohif hostname $NET srv-aa" 2>&1 | strip | sed 's/^/   srv-a| /'
 converge "$EDIT_WAIT" "has srv-aa" c_has srv-aa "$A" "$C" "$D"
 NAME[$A]=srv-aa
 if c_has "$B" srv-a && c_lacks "$B" srv-aa; then
@@ -346,7 +346,7 @@ if [[ -z "$bad" ]]; then
 else
   fail "srv-d rolled back to srv-b's older roster or floor: $bad"
 fi
-handed="$(on "$D" "journalctl -u rayfish --utc --since '$D_RESTART' --no-pager -o cat" | grep -c 'rejecting a signed record older than the last one applied')"
+handed="$(on "$D" "journalctl -u irohif --utc --since '$D_RESTART' --no-pager -o cat" | grep -c 'rejecting a signed record older than the last one applied')"
 if [[ "$handed" =~ ^[1-9] ]]; then
   pass "srv-b handed srv-d its older record and srv-d refused it as a replay ($handed time(s))"
 else
@@ -387,36 +387,36 @@ restart_daemon "$D" || fail "srv-d did not come back from systemctl restart"
 d_member_back "systemctl restart"
 
 before="$(restart_lines "$D")"
-on "$D" 'systemctl kill -s KILL rayfish' >/dev/null 2>&1
+on "$D" 'systemctl kill -s KILL irohif' >/dev/null 2>&1
 if retry_until 60 "daemon_ready '$D'"; then
   pass "srv-d came back after kill -9 (systemd restarted it)"
 else
-  on "$D" 'systemctl start rayfish' >/dev/null 2>&1
+  on "$D" 'systemctl start irohif' >/dev/null 2>&1
   retry_until 60 "daemon_ready '$D'" && pass "srv-d started after kill -9" || fail "srv-d did not come back after kill -9"
 fi
-on "$D" 'ray up' >/dev/null 2>&1
+on "$D" 'irohif up' >/dev/null 2>&1
 after="$(restart_lines "$D")"
 EXPECTED_RESTARTS[$D]=$(( ${EXPECTED_RESTARTS[$D]:-0} + ${after:-0} - ${before:-0} ))
 d_member_back "kill -9"
 
-on "$D" 'ray down' 2>&1 | strip | sed 's/^/   srv-d| /'
+on "$D" 'irohif down' 2>&1 | strip | sed 's/^/   srv-d| /'
 if retry_until 20 "status_json '$D' | jq -e '.active == false' >/dev/null 2>&1"; then
   pass "srv-d is in standby"
 else
   fail "srv-d did not go to standby"
 fi
-config_saved "$D" && pass "srv-d keeps $NET in config while down" || fail "srv-d dropped $NET's config on ray down"
-on "$D" 'ray up' 2>&1 | strip | sed 's/^/   srv-d| /'
+config_saved "$D" && pass "srv-d keeps $NET in config while down" || fail "srv-d dropped $NET's config on irohif down"
+on "$D" 'irohif up' 2>&1 | strip | sed 's/^/   srv-d| /'
 retry_until 30 "status_json '$D' | jq -e '.active == true' >/dev/null 2>&1" || fail "srv-d did not come back up"
-d_member_back "ray down / ray up"
+d_member_back "irohif down / irohif up"
 
 # ---------------------------------------------------------------------------
 step "5. racing joins on srv-e (out of $NET since check 3)"
 REUSE="$(mint_reusable "$A" "$NET")"
 [[ -n "$REUSE" ]] || { fail "no reusable key minted on srv-aa"; summary; }
 on "$E" "rm -f /root/j-ra.log /root/j-rb.log
-  (timeout 120 ray join $REUSE --name ra --hostname srv-e; echo rc=\$?) > /root/j-ra.log 2>&1 &
-  (timeout 120 ray join $REUSE --name rb --hostname srv-e; echo rc=\$?) > /root/j-rb.log 2>&1 &
+  (timeout 120 irohif join $REUSE --name ra --hostname srv-e; echo rc=\$?) > /root/j-ra.log 2>&1 &
+  (timeout 120 irohif join $REUSE --name rb --hostname srv-e; echo rc=\$?) > /root/j-rb.log 2>&1 &
   wait"
 OUT_A="$(on "$E" 'cat /root/j-ra.log' | strip)"
 OUT_B="$(on "$E" 'cat /root/j-rb.log' | strip)"
@@ -442,7 +442,7 @@ if retry_until 60 "has_net '$E' '$WIN'"; then pass "srv-e is on the network as $
 sleep 10
 kc="$(key_count "$E" "$NET_KEY")"
 [[ "$kc" == 1 ]] && pass "srv-e's status shows the network once" || fail "srv-e's status shows the network $kc times"
-on "$E" "test ! -e /etc/rayfish/networks/$LOSER.toml" && pass "no config was saved for the losing name $LOSER" \
+on "$E" "test ! -e /etc/irohif/networks/$LOSER.toml" && pass "no config was saved for the losing name $LOSER" \
   || fail "a config for the losing name $LOSER was saved"
 T0=$SECONDS
 converge "$EDIT_WAIT" "has srv-e" c_has srv-e "$A" "$B" "$C" "$D"
@@ -462,13 +462,13 @@ echo "   5b. a join under a third name races the restore of $WIN"
 # off: the restore then takes the cold path and holds the network for the
 # pkarr resolve timeout. The join is retried from the moment the daemon starts.
 window_open "$E"
-on "$E" "systemctl stop rayfish && sed -i 's/^last_group_hash_published = true/last_group_hash_published = false/' /etc/rayfish/networks/$WIN.toml"
-on "$E" "grep -q '^last_group_hash_published = false' /etc/rayfish/networks/$WIN.toml" \
+on "$E" "systemctl stop irohif && sed -i 's/^last_group_hash_published = true/last_group_hash_published = false/' /etc/irohif/networks/$WIN.toml"
+on "$E" "grep -q '^last_group_hash_published = false' /etc/irohif/networks/$WIN.toml" \
   || echo "   (no cached-roster flag to clear: the restore may take the warm path)"
 isolate "$E" || fail "could not cut srv-e off"
-on "$E" "rm -f /root/j-rc.log; systemctl start rayfish --no-block
+on "$E" "rm -f /root/j-rc.log; systemctl start irohif --no-block
   for i in \$(seq 1 400); do
-    out=\$(timeout 60 ray join $REUSE --name rc --hostname srv-e 2>&1); rc=\$?
+    out=\$(timeout 60 irohif join $REUSE --name rc --hostname srv-e 2>&1); rc=\$?
     case \"\$out\" in *daemon*not*running*|*onnection*refused*|*No*such*file*|*not*running*) sleep 0.05; continue ;; esac
     printf '%s\nrc=%s\n' \"\$out\" \"\$rc\" > /root/j-rc.log; break
   done"
@@ -476,7 +476,7 @@ OUT_C="$(on "$E" 'cat /root/j-rc.log 2>/dev/null' | strip)"
 echo "$OUT_C" | sed 's/^/   join rc| /'
 RC_C="$(echo "$OUT_C" | sed -n 's/^rc=//p')"
 unisolate "$E"
-retry_until 60 "daemon_ready '$E'" && on "$E" 'ray up' >/dev/null 2>&1
+retry_until 60 "daemon_ready '$E'" && on "$E" 'irohif up' >/dev/null 2>&1
 if [[ -z "$RC_C" ]]; then
   fail "the racing join never got an answer from the daemon"
 elif [[ "$RC_C" == 0 ]]; then
@@ -493,18 +493,18 @@ if retry_until 150 "has_net '$E' '$WIN'"; then pass "srv-e restored $WIN"; else 
 sleep 5
 kc="$(key_count "$E" "$NET_KEY")"
 [[ "$kc" == 1 ]] && pass "srv-e's status shows the network once after the race" || fail "srv-e's status shows the network $kc times after the race"
-on "$E" "test ! -e /etc/rayfish/networks/rc.toml" && pass "no config was saved for rc" || fail "a config for rc was saved"
+on "$E" "test ! -e /etc/irohif/networks/rc.toml" && pass "no config was saved for rc" || fail "a config for rc was saved"
 window_close "$E"
 
 echo "   5c. leaving $WIN leaves no live copy"
 IP_E="$(my_ip "$E" "$WIN")"
-on "$E" "ray leave $WIN" 2>&1 | strip | sed 's/^/   srv-e| /'
+on "$E" "irohif leave $WIN" 2>&1 | strip | sed 's/^/   srv-e| /'
 if retry_until 30 "[[ \"\$(key_count '$E' '$NET_KEY')\" == 0 ]]"; then
   pass "srv-e's status no longer shows the network"
 else
   fail "srv-e still shows the network after leaving $WIN"
 fi
-left="$(on "$E" "ls /etc/rayfish/networks/ 2>/dev/null | grep -E '^(ra|rb|rc)\.toml$'")"
+left="$(on "$E" "ls /etc/irohif/networks/ 2>/dev/null | grep -E '^(ra|rb|rc)\.toml$'")"
 [[ -z "$left" ]] && pass "no config is left for ra, rb or rc" || fail "configs left behind: $left"
 T0=$SECONDS
 converge "$EDIT_WAIT" "dropped srv-e after it left" c_lacks srv-e "$A" "$B" "$C" "$D"
@@ -526,12 +526,12 @@ fi
 
 # ---------------------------------------------------------------------------
 step "6. leave and rejoin under the same name right away"
-on "$E" "timeout 120 ray join $REUSE --name $NET --hostname srv-e" 2>&1 | strip | sed 's/^/   srv-e| /'
+on "$E" "timeout 120 irohif join $REUSE --name $NET --hostname srv-e" 2>&1 | strip | sed 's/^/   srv-e| /'
 retry_until 60 "has_net '$E' '$NET'" && pass "srv-e joined as $NET" || fail "srv-e did not join $NET"
 T0=$SECONDS
 converge "$EDIT_WAIT" "has srv-e" c_has srv-e "$A" "$B" "$C" "$D"
 REJOIN_AT="$(host_now "$E")"
-on "$E" "ray leave $NET && timeout 120 ray join $REUSE --name $NET --hostname srv-ee" 2>&1 | strip | sed 's/^/   srv-e| /'
+on "$E" "irohif leave $NET && timeout 120 irohif join $REUSE --name $NET --hostname srv-ee" 2>&1 | strip | sed 's/^/   srv-e| /'
 retry_until 60 "has_net '$E' '$NET'" && pass "srv-e is back on $NET" || fail "srv-e is not back on $NET"
 T0=$SECONDS
 converge "$EDIT_WAIT" "has srv-ee" c_has srv-ee "$A" "$B" "$C" "$D" "$E"
@@ -553,24 +553,24 @@ kc="$(key_count "$E" "$NET_KEY")"
 [[ "$(status_json "$E" | jq -r --arg n "$NET" '.networks[] | select(.name == $n) | .my_hostname')" == srv-ee ]] \
   && pass "srv-e's own hostname is srv-ee" || fail "srv-e's own hostname is not srv-ee"
 IP_EE="$(my_ip "$E" "$NET")"
-if [[ -n "$IP_EE" ]] && retry_until 60 "on '$D' 'ping -c 2 -W 3 srv-ee.$NET.ray' >/dev/null 2>&1"; then
-  pass "srv-d reaches srv-ee.$NET.ray"
+if [[ -n "$IP_EE" ]] && retry_until 60 "on '$D' 'ping -c 2 -W 3 srv-ee.$NET.iroh' >/dev/null 2>&1"; then
+  pass "srv-d reaches srv-ee.$NET.iroh"
 else
-  fail "srv-d cannot reach srv-ee.$NET.ray"
+  fail "srv-d cannot reach srv-ee.$NET.iroh"
 fi
 # A name left from the old instance must go by the next group poll at the
 # latest. If it is still there, give that poll its chance before failing.
-old_name_resolves(){ on "$1" "getent ahosts srv-e.$NET.ray" 2>/dev/null | grep -qE '^2[0-9a-f]{2}:'; }
+old_name_resolves(){ on "$1" "getent ahosts srv-e.$NET.iroh" 2>/dev/null | grep -qE '^2[0-9a-f]{2}:'; }
 for h in "$A" "$B" "$C" "$D"; do
   if ! old_name_resolves "$h"; then
-    pass "srv-e.$NET.ray no longer resolves on ${NAME[$h]}"
+    pass "srv-e.$NET.iroh no longer resolves on ${NAME[$h]}"
   elif retry_until 75 "! old_name_resolves '$h'"; then
-    pass "srv-e.$NET.ray stopped resolving on ${NAME[$h]} after a group poll"
+    pass "srv-e.$NET.iroh stopped resolving on ${NAME[$h]} after a group poll"
   else
-    fail "${NAME[$h]} still answers srv-e.$NET.ray (and srv-ee) for srv-e's address 75s after a poll: a member that seats the rejoiner itself on its hello adds the new name without dropping the old one, and the next signed record matches its roster, so Magic DNS is never resynced"
+    fail "${NAME[$h]} still answers srv-e.$NET.iroh (and srv-ee) for srv-e's address 75s after a poll: a member that seats the rejoiner itself on its hello adds the new name without dropping the old one, and the next signed record matches its roster, so Magic DNS is never resynced"
   fi
 done
-stale="$(on "$E" "journalctl -u rayfish --utc --since '$REJOIN_AT' --no-pager -o cat" | grep -ciE 'already active|already in network|already being joined')"
+stale="$(on "$E" "journalctl -u irohif --utc --since '$REJOIN_AT' --no-pager -o cat" | grep -ciE 'already active|already in network|already being joined')"
 [[ "$stale" == 0 ]] && pass "srv-e logged no clash with the old instance" || fail "srv-e logged $stale clash line(s) with the old instance"
 
 # ---------------------------------------------------------------------------

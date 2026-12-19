@@ -1,6 +1,6 @@
 //! Build script: stamp the git short SHA into the binary so nightly builds are
-//! identifiable. `ray version`/`--version` and `ray report` surface it, and
-//! `ray update --nightly` uses the running binary's checksum (not its version)
+//! identifiable. `irohif version`/`--version` and `irohif report` surface it, and
+//! `irohif update --nightly` uses the running binary's checksum (not its version)
 //! to decide whether a swap is needed — but the SHA is what a tester quotes.
 //!
 //! Falls back to `unknown` when git is unavailable (e.g. a source tarball build
@@ -11,11 +11,11 @@
 use std::env;
 use std::process::Command;
 
-/// Stack reserved for the main thread of `ray.exe`, matching the 8 MiB Linux
+/// Stack reserved for the main thread of `irohif.exe`, matching the 8 MiB Linux
 /// gives a process by default.
 ///
 /// Windows takes this from the PE header and defaults to 1 MiB, which is not
-/// enough to build the clap command tree in a debug build: every `ray` command,
+/// enough to build the clap command tree in a debug build: every `irohif` command,
 /// `--version` included, overflowed the stack and died with `0xC00000FD` before
 /// it could parse an argument. A release build fits in a quarter of that, so
 /// only a locally built binary and CI ever hit it, which is the worst way to
@@ -34,7 +34,7 @@ fn main() {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
 
-    println!("cargo:rustc-env=RAY_GIT_SHA={sha}");
+    println!("cargo:rustc-env=IROHIF_GIT_SHA={sha}");
 
     // Rebuild when HEAD moves so the stamp stays current. `.git/HEAD` covers
     // commits/checkouts; the packed-refs/refs paths cover branch updates.
@@ -54,7 +54,7 @@ fn main() {
     }
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        // `-bins` so this lands on `ray.exe` and not on the test harnesses,
+        // `-bins` so this lands on `irohif.exe` and not on the test harnesses,
         // which get their stacks from the threads libtest spawns them on.
         let arg = match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
             // link.exe spells it itself; the gnu targets go through gcc to ld.

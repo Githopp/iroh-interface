@@ -285,11 +285,11 @@ mod tests {
         assert_eq!(WINDOWS_CREATION_FLAGS & CREATE_SUSPENDED, CREATE_SUSPENDED);
         let runner = WindowsProcessRunner::with_timeout(Duration::from_secs(2));
         let ok = runner
-            .output("cmd.exe", ["/C", "echo", "rayfish"])
+            .output("cmd.exe", ["/C", "echo", "irohif"])
             .await
             .unwrap();
         assert!(ok.status.success());
-        assert!(String::from_utf8_lossy(&ok.stdout).contains("rayfish"));
+        assert!(String::from_utf8_lossy(&ok.stdout).contains("irohif"));
 
         let failed = runner.output("cmd.exe", ["/C", "exit", "7"]).await.unwrap();
         assert_eq!(failed.status.code(), Some(7));

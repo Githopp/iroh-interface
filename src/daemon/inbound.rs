@@ -1,4 +1,4 @@
-//! Who may use the connect channel (`ray connect` requests and invitations).
+//! Who may use the connect channel (`irohif connect` requests and invitations).
 //!
 //! Every decision uses the dialer's authenticated endpoint id, never a claim
 //! inside a message: a request's `from_identity` is display only. A refused

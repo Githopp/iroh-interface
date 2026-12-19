@@ -21,14 +21,14 @@ check(){
 
 activation(){ (
   # The CLI's config fallback exits zero before IPC appears. It must not count
-  # as readiness, and an inactive IPC response must permit `ray up`.
+  # as readiness, and an inactive IPC response must permit `irohif up`.
   local attempts_file="$TEST_TMP/activation-attempts" activated=0
   echo 0 > "$attempts_file"
   sleep(){ :; }
   on(){
     case "$2" in
-      'ray up') [[ $(cat "$attempts_file") == 3 ]] || return 1; activated=1 ;;
-      'timeout --kill-after=2s 10s ray status --json')
+      'irohif up') [[ $(cat "$attempts_file") == 3 ]] || return 1; activated=1 ;;
+      'timeout --kill-after=2s 10s irohif status --json')
         if [[ $activated == 1 ]]; then echo '{"active":true}'; return 0; fi
         local attempts
         attempts=$(( $(cat "$attempts_file") + 1 ))
@@ -44,7 +44,7 @@ activation(){ (
 
 activation_failure(){ (
   on(){
-    [[ "$2" == 'timeout --kill-after=2s 10s ray status --json' ]] || return 1
+    [[ "$2" == 'timeout --kill-after=2s 10s irohif status --json' ]] || return 1
     echo '{"active":false}'
   }
   if activate_daemons host; then return 1; fi
@@ -69,7 +69,7 @@ wait_daemons_readiness(){ (
   echo 0 > "$attempts_file"
   sleep(){ :; }
   on(){
-    [[ "$2" == 'timeout --kill-after=2s 10s ray status --json' ]] || return 1
+    [[ "$2" == 'timeout --kill-after=2s 10s irohif status --json' ]] || return 1
     local attempts
     attempts=$(( $(cat "$attempts_file") + 1 ))
     echo "$attempts" > "$attempts_file"
@@ -86,11 +86,11 @@ wait_daemons_readiness(){ (
 status_query_timeout(){ (
   local test_bin="$TEST_TMP/stuck-status" rc=0 start=$SECONDS
   mkdir -p "$test_bin"
-  cat > "$test_bin/ray" <<'EOF'
+  cat > "$test_bin/irohif" <<'EOF'
 #!/usr/bin/env bash
 exec sleep 30
 EOF
-  chmod +x "$test_bin/ray"
+  chmod +x "$test_bin/irohif"
   on(){ PATH="$test_bin:$PATH" bash -c "$2"; }
   status_json host || rc=$?
   [[ $rc == 124 && $((SECONDS - start)) -le 13 ]]
@@ -292,12 +292,12 @@ old_binary_deploy(){ (
   : > "$calls"
   rsync(){ echo "rsync $*" >> "$calls"; }
   on(){ echo "on $1 $2" >> "$calls"; }
-  if ( deploy_old "$TEST_TMP/missing-ray" host-a ) >/dev/null 2>&1; then return 1; fi
+  if ( deploy_old "$TEST_TMP/missing-irohif" host-a ) >/dev/null 2>&1; then return 1; fi
   [[ ! -s "$calls" ]] || return 1
-  : > "$TEST_TMP/old-ray"
-  deploy_old "$TEST_TMP/old-ray" host-a host-b >/dev/null || return 1
-  [[ $(grep -c "^rsync .*$TEST_TMP/old-ray root@host-[ab]:/tmp/ray-old$" "$calls") == 2 ]] || return 1
-  [[ $(grep -c '^on host-[ab] .*install -m 755 /tmp/ray-old /usr/local/bin/ray' "$calls") == 2 && $FAILS == 0 ]]
+  : > "$TEST_TMP/old-irohif"
+  deploy_old "$TEST_TMP/old-irohif" host-a host-b >/dev/null || return 1
+  [[ $(grep -c "^rsync .*$TEST_TMP/old-irohif root@host-[ab]:/tmp/irohif-old$" "$calls") == 2 ]] || return 1
+  [[ $(grep -c '^on host-[ab] .*install -m 755 /tmp/irohif-old /usr/local/bin/irohif' "$calls") == 2 && $FAILS == 0 ]]
 ) ; }
 
 linux_offload_policy(){ (
@@ -306,15 +306,15 @@ linux_offload_policy(){ (
   on(){ printf '%s\n' "$fixture"; }
   local phase
   phase="$(sed -n '/^step "2c\. verify Linux/,/^# ---------------------------------------------------------------------------/p' "$ROOT/tests/e2e/reliability/run.sh")"
-  fixture=$'rayfish_tun_tcp_offload_enabled 0\nrayfish_tun_udp_offload_enabled 0\nrayfish_mesh_quic_segmentation_offload_enabled 0'
+  fixture=$'irohif_tun_tcp_offload_enabled 0\nirohif_tun_udp_offload_enabled 0\nirohif_mesh_quic_segmentation_offload_enabled 0'
   FAILS=0
   eval "$phase"
   [[ $FAILS == 0 ]] || return 1
-  fixture=$'rayfish_tun_tcp_offload_enabled 1\nrayfish_tun_udp_offload_enabled 1\nrayfish_mesh_quic_segmentation_offload_enabled 0'
+  fixture=$'irohif_tun_tcp_offload_enabled 1\nirohif_tun_udp_offload_enabled 1\nirohif_mesh_quic_segmentation_offload_enabled 0'
   FAILS=0
   eval "$phase"
   [[ $FAILS == 1 ]] || return 1
-  fixture='rayfish_mesh_quic_segmentation_offload_enabled 0'
+  fixture='irohif_mesh_quic_segmentation_offload_enabled 0'
   FAILS=0
   eval "$phase"
   [[ $FAILS == 1 ]] || return 1

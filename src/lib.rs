@@ -1,13 +1,13 @@
-//! Internal library crate for the `ray` binary. **Not a stable public API**,
+//! Internal library crate for the `irohif` binary. **Not a stable public API**,
 //! exposed only so Criterion benchmarks and integration tests
 //! can exercise the internal data path (the hot forwarding loop, firewall
 //! evaluation, packet parsing) without going through the binary. No semver
-//! guarantees on any of these modules; depend on the `ray` binary, not this
+//! guarantees on any of these modules; depend on the `irohif` binary, not this
 //! crate. `src/main.rs` is a thin clap CLI + IPC client built on top, importing
-//! these modules via `use rayfish::…`.
+//! these modules via `use iroh_interface::…`.
 #![doc(hidden)]
 
-pub const DNS_DOMAIN: &str = "ray";
+pub const DNS_DOMAIN: &str = "iroh";
 
 use futures::StreamExt;
 use iroh::endpoint::{Connection as IrohConnection, PathEvent};
@@ -70,9 +70,9 @@ macro_rules! quiet_hot_path_logs {
 /// `warn` loses no lines; its relay and IP submodules keep `info`.
 pub const QUIET_HOT_PATH_LOGS: &str = quiet_hot_path_logs!();
 
-/// The default log filter: dependencies at info, Rayfish at debug, minus the
+/// The default log filter: dependencies at info, this crate at debug, minus the
 /// per-send span above.
-pub const DEFAULT_LOG_FILTER: &str = concat!("info,rayfish=debug,", quiet_hot_path_logs!());
+pub const DEFAULT_LOG_FILTER: &str = concat!("info,iroh_interface=debug,", quiet_hot_path_logs!());
 
 pub mod audit;
 #[cfg(any(target_os = "linux", all(feature = "desktop", unix)))]
@@ -90,7 +90,7 @@ pub mod forward;
 pub mod hostname;
 pub mod identity;
 // Linux init-system abstraction (systemd / OpenRC / SysV) behind the service
-// management commands. Desktop-only: Android has no `ray` service to install.
+// management commands. Desktop-only: Android has no `irohif` service to install.
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 pub mod invite;
 pub mod ipc;

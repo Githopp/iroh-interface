@@ -95,7 +95,7 @@ pub struct MetricsSnapshot {
 }
 
 #[derive(Debug, MetricsGroup)]
-#[metrics(name = "rayfish", default)]
+#[metrics(name = "irohif", default)]
 pub struct ForwardMetrics {
     /// Total packets received from peers
     pub packets_rx: Counter,
@@ -272,7 +272,7 @@ pub struct PeerLabels {
 }
 
 #[derive(Debug, MetricsGroup)]
-#[metrics(name = "rayfish_peer", default)]
+#[metrics(name = "irohif_peer", default)]
 pub struct PeerMetrics {
     /// RTT to peer in microseconds
     pub rtt_us: Family<PeerLabels, Gauge>,
@@ -407,15 +407,15 @@ mod tests {
         registry.register(metrics.clone());
         let mut output = String::new();
         registry.encode_openmetrics_to_writer(&mut output).unwrap();
-        assert!(output.contains("rayfish_peer_spurious_congestion_events{peer=\"200::1\"} 3\n"));
-        assert!(output.contains("rayfish_peer_congestion_events{peer=\"200::1\"} 11\n"));
+        assert!(output.contains("irohif_peer_spurious_congestion_events{peer=\"200::1\"} 3\n"));
+        assert!(output.contains("irohif_peer_congestion_events{peer=\"200::1\"} 11\n"));
 
         // A newly selected path has its own event count.
         path.spurious_congestion_events = 0;
         metrics.record_path_stats(&label, &path, false);
         output.clear();
         registry.encode_openmetrics_to_writer(&mut output).unwrap();
-        assert!(output.contains("rayfish_peer_spurious_congestion_events{peer=\"200::1\"} 0\n"));
+        assert!(output.contains("irohif_peer_spurious_congestion_events{peer=\"200::1\"} 0\n"));
 
         metrics.prune(&HashSet::from([label]), &HashSet::new());
         output.clear();
@@ -423,7 +423,7 @@ mod tests {
         assert!(
             !output
                 .lines()
-                .any(|line| { line.starts_with("rayfish_peer_spurious_congestion_events{") })
+                .any(|line| { line.starts_with("irohif_peer_spurious_congestion_events{") })
         );
     }
 
@@ -537,9 +537,9 @@ mod tests {
         registry.register(stats);
         let mut output = String::new();
         registry.encode_openmetrics_to_writer(&mut output).unwrap();
-        assert!(output.contains("rayfish_tun_tcp_offload_enabled 1\n"));
-        assert!(output.contains("rayfish_tun_udp_offload_enabled 1\n"));
-        assert!(output.contains("rayfish_mesh_quic_segmentation_offload_enabled 0\n"));
+        assert!(output.contains("irohif_tun_tcp_offload_enabled 1\n"));
+        assert!(output.contains("irohif_tun_udp_offload_enabled 1\n"));
+        assert!(output.contains("irohif_mesh_quic_segmentation_offload_enabled 0\n"));
         assert!(!output.contains("tun_tcp_gso_enabled"));
         assert!(!output.contains("tun_udp_gso_enabled"));
     }

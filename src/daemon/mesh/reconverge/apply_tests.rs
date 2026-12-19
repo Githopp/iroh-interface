@@ -231,7 +231,7 @@ fn laptop(identity: EndpointId) -> Member {
     }
 }
 
-/// A member learned from a record gets its `.ray` name and its lazy-dial route
+/// A member learned from a record gets its `.iroh` name and its lazy-dial route
 /// whichever path delivered the record. The poller and the fast path skipped
 /// both, and a later trigger saw "already converged" and never repaired it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

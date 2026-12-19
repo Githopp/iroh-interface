@@ -4,7 +4,7 @@
 use super::*;
 
 const DESTROYED: &str = "destroyed";
-const KEY_CONTEXT: &str = "rayfish network destruction discovery v1";
+const KEY_CONTEXT: &str = "irohif network destruction discovery v1";
 
 pub(crate) fn discovery_key(key: &SecretKey) -> SecretKey {
     SecretKey::from(blake3::derive_key(KEY_CONTEXT, &key.to_bytes()))

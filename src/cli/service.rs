@@ -2,12 +2,12 @@
 
 use crate::*;
 use ipc::NodeKey;
-use rayfish::config::AppConfig;
-use rayfish::config::settings::{apply_firewall, apply_global};
-use rayfish::firewall::FirewallConfig;
+use iroh_interface::config::AppConfig;
+use iroh_interface::config::settings::{apply_firewall, apply_global};
+use iroh_interface::firewall::FirewallConfig;
 use std::str::FromStr;
 
-/// A validated assignment using the same keys and values as `ray config set`.
+/// A validated assignment using the same keys and values as `irohif config set`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UpSetting {
     key: NodeKey,
@@ -34,14 +34,14 @@ impl FromStr for UpSetting {
     }
 }
 
-/// `ray up`: activate the VPN.
+/// `irohif up`: activate the VPN.
 ///
 /// With the daemon running (its service is started by whatever runs this host's
 /// service manager), this is an unprivileged IPC call asking the daemon to bring
 /// the TUN up, configure DNS, and reconnect networks.
 ///
 /// Installing the service is not this command's business: the unit belongs to
-/// the NixOS module, or to whoever copied `contrib/rayfish.service` in. So when
+/// the NixOS module, or to whoever copied `contrib/irohif.service` in. So when
 /// no daemon answers, say so and point at the service manager rather than
 /// writing a unit behind its back.
 pub(crate) async fn cmd_up(hostname: Option<String>, settings: Vec<UpSetting>) -> Result<()> {
@@ -57,8 +57,8 @@ pub(crate) async fn cmd_up(hostname: Option<String>, settings: Vec<UpSetting>) -
     }
 
     eprintln!(
-        "rayfish daemon is not running. Start the rayfish service with your service manager \
-         (for example: systemctl start rayfish)."
+        "irohif daemon is not running. Start the irohif service with your service manager \
+         (for example: systemctl start irohif)."
     );
     std::process::exit(1)
 }

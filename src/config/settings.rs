@@ -1,9 +1,9 @@
 //! What each settings key means: the parse, the field it writes, and how it
-//! renders back. The key *names* live in `ray-proto` ([`GlobalKey`],
+//! renders back. The key *names* live in `irohif-proto` ([`GlobalKey`],
 //! [`FirewallKey`], [`NetworkKey`]) because they travel on the wire; this
 //! module is where they meet the config types they write into.
 //!
-//! Every `ray` command that sets a single value routes here instead of
+//! Every `irohif` command that sets a single value routes here instead of
 //! carrying its own IPC variant and daemon handler. Each `apply_*`/`render_*`
 //! pair matches its scope's key enum exhaustively, so a new key cannot be
 //! added without teaching every handler that serves it.
@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use iroh::EndpointId;
 
-pub use ray_proto::settings::{FirewallKey, GlobalKey, NetworkKey, NodeKey};
+pub use irohif_proto::settings::{FirewallKey, GlobalKey, NetworkKey, NodeKey};
 
 use super::{AppConfig, NetworkConfig, ServerOverride};
 use crate::firewall::{Action, FirewallConfig};
@@ -252,7 +252,7 @@ pub fn render_global(cfg: &AppConfig, key: GlobalKey) -> String {
         GlobalKey::QuicWindowMib => cfg.quic_window_mib.to_string(),
         GlobalKey::OnDemand => on_off(cfg.on_demand),
         GlobalKey::V4Bridge => on_off(cfg.v4_bridge),
-        // The effective name, so `ray config get` shows what the daemon
+        // The effective name, so `irohif config get` shows what the daemon
         // actually creates rather than an empty row.
         GlobalKey::Interface => cfg.interface_name().to_string(),
         // Empty renders as unset, matching the `net.ephemeral-ttl` convention.
@@ -557,7 +557,7 @@ mod tests {
         let mut cfg = AppConfig::default();
         assert_eq!(cfg.interface, None, "unset means the default");
         assert_eq!(cfg.interface_name(), DEFAULT_INTERFACE);
-        assert_eq!(render_global(&cfg, GlobalKey::Interface), "rayfish0");
+        assert_eq!(render_global(&cfg, GlobalKey::Interface), "iroh0");
 
         apply_global(&mut cfg, GlobalKey::Interface, "mesh-0", false).unwrap();
         assert_eq!(cfg.interface.as_deref(), Some("mesh-0"));
@@ -581,7 +581,7 @@ mod tests {
         // `%` is the kernel's index placeholder, which must never reach a rule.
         let too_long = "abcdefghijklmnop";
         assert_eq!(too_long.len(), 16);
-        for invalid in ["a/b", "rayfish%d", too_long, ".", "..", "ray fish"] {
+        for invalid in ["a/b", "iroh%d", too_long, ".", "..", "irohif fish"] {
             let err = apply_global(&mut cfg, GlobalKey::Interface, invalid, false).unwrap_err();
             assert!(
                 !err.to_string().is_empty(),
@@ -589,7 +589,7 @@ mod tests {
             );
             assert_eq!(cfg.interface, None, "{invalid:?} was stored anyway");
         }
-        let err = apply_global(&mut cfg, GlobalKey::Interface, "rayfish%d", false).unwrap_err();
+        let err = apply_global(&mut cfg, GlobalKey::Interface, "iroh%d", false).unwrap_err();
         assert!(
             err.to_string().contains("%") && err.to_string().contains("fixed"),
             "the error must name the placeholder and why it is refused: {err}"
@@ -631,7 +631,7 @@ mod tests {
         assert_eq!(cfg.download_dir.as_deref(), Some(absolute));
         assert_eq!(render_global(&cfg, GlobalKey::DownloadDir), absolute);
 
-        // Empty clears it (what `ray files download-dir --clear` sends).
+        // Empty clears it (what `irohif files download-dir --clear` sends).
         apply_global(&mut cfg, GlobalKey::DownloadDir, "", false).unwrap();
         assert_eq!(cfg.download_dir, None);
         assert_eq!(render_global(&cfg, GlobalKey::DownloadDir), "");

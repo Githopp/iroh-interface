@@ -11,15 +11,15 @@ table and a real peer to test at all.
 | Step | Coverage |
 |------|----------|
 | 2 | The daemon **holds the mesh address** for a port whose only listener is on `0.0.0.0`, within a rescan of that service starting. |
-| 3 | **The firewall is upstream of the bridge**: with the listener demonstrably up, a probe against a deny-by-default port still reads CLOSED. The bridge is not a way around `ray firewall`. |
+| 3 | **The firewall is upstream of the bridge**: with the listener demonstrably up, a probe against a deny-by-default port still reads CLOSED. The bridge is not a way around `irohif firewall`. |
 | 4 | **The headline**: once the port is allowed, `srv-a` reaches an IPv4-only service at `srv-b`'s mesh address. This is what did not work before. |
-| 5 | The bridge **carries a payload**, not just the handshake: HTTP 200 with a body, by mesh IP and by `.ray` name (Magic DNS + bridge together). |
-| 5b | **`ray v4-bridge --json`** lists the bridged port, and its `host_v4` is the client address the service logged for the bridged request. |
+| 5 | The bridge **carries a payload**, not just the handshake: HTTP 200 with a body, by mesh IP and by `.iroh` name (Magic DNS + bridge together). |
+| 5b | **`irohif v4-bridge --json`** lists the bridged port, and its `host_v4` is the client address the service logged for the bridged request. |
 | 6 | A **`127.0.0.1` service is never bridged**, even with its port allowed. Binding loopback is a choice to stay local, and the allow rule removes the only other reason the probe could fail. |
 | 7 | **No flap across rescans.** A bridged port is itself an IPv6 listener on the mesh address; a scan that does not recognise its own socket unbinds and rebinds it every cycle. That shipped once and left every bridged port answering half the time, which a single probe passes straight through. |
 | 8-9 | The bridge **follows the service**: stop it and the port is released, start it and the port comes back. |
-| 10 | **`ray config set v4-bridge off`/`on`** takes effect on a live daemon, no restart. |
-| 11 | The bridge **lives and dies with the data plane**: `ray down` releases the port (it binds an address that goes down with the TUN), `ray up` restores it. |
+| 10 | **`irohif config set v4-bridge off`/`on`** takes effect on a live daemon, no restart. |
+| 11 | The bridge **lives and dies with the data plane**: `irohif down` releases the port (it binds an address that goes down with the TUN), `irohif up` restores it. |
 | 12 | **The kernel reports the listener, a timer does not find it.** Where `sock:inet_sock_set_state` is readable the timer is only a 300s backstop, so taking a new port within seconds can have come from nothing else. On a host without tracefs the same step asserts the timer fallback instead, and says so rather than reporting the event path as covered. |
 
 Reachability is probed with the shared `fw_allows`/`fw_denies` helpers, so a

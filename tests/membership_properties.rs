@@ -10,12 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
-use proptest::prelude::*;
-use rayfish::hostname::{admission_hostname, is_valid_hostname, resolve_collision};
-use rayfish::membership::{
+use iroh_interface::hostname::{admission_hostname, is_valid_hostname, resolve_collision};
+use iroh_interface::membership::{
     ApprovedList, ExitFamilies, GroupBlob, Member, MemberList, canonical_group_bytes, derive_ipv6,
     group_blob_hash, is_overlay_ip,
 };
+use proptest::prelude::*;
 
 use iroh::EndpointId;
 
@@ -154,7 +154,7 @@ fn hostname_strategy() -> impl Strategy<Value = String> {
 
 proptest! {
     /// Collision resolution must always produce a free name: the whole point
-    /// is that two peers never end up answering to the same `*.ray` label.
+    /// is that two peers never end up answering to the same `*.iroh` label.
     #[test]
     fn resolve_collision_returns_a_free_name(
         desired in hostname_strategy(),

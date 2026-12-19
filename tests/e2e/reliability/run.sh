@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rayfish reliability (packet-loss) end-to-end test.
+# irohif reliability (packet-loss) end-to-end test.
 #
 # Topology:
 #   srv-a  coordinator of an OPEN network "reli"
@@ -9,21 +9,21 @@
 # direct QUIC connection. We then probe every unordered pair in BOTH directions,
 # over two paths:
 #   - direct   : the host's PUBLIC IP (raw provider link, the baseline)
-#   - rayfish  : the peer's 200::/7 TUN IP (iroh QUIC datagrams over the VPN)
+#   - irohif  : the peer's 200::/7 TUN IP (iroh QUIC datagrams over the VPN)
 #
 # Three probes per direction, each run over both paths:
 #   - ICMP burst : ping -c $PING_COUNT  -i 0.01      (100 pps)
 #   - ICMP flood : ping -f -c $FLOOD_COUNT           (as fast as the link allows)
 #   - iperf3 UDP : iperf3 -u -b $RATE -t $DURATION   (lost_packets / packets)
 #
-# rayfish carries datagrams unreliably (no retransmit), so any loss it ADDS on
+# irohif carries datagrams unreliably (no retransmit), so any loss it ADDS on
 # top of the raw link points at the protocol (congestion control, MTU, relay
-# fallback, reader backpressure). To avoid blaming rayfish for genuine internet
-# drops, a probe FAILs only when the rayfish-path loss exceeds the direct-path
+# fallback, reader backpressure). To avoid blaming irohif for genuine internet
+# drops, a probe FAILs only when the irohif-path loss exceeds the direct-path
 # loss by more than $MARGIN percentage points; direct loss is always reported.
 #
 # Reads tests/e2e/reliability/.servers (written by provision.sh). Does NOT modify
-# infra. Re-runnable (resets rayfish state each run unless KEEP_STATE=1).
+# infra. Re-runnable (resets irohif state each run unless KEEP_STATE=1).
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -35,7 +35,7 @@ RATE="${RATE:-50M}"             # iperf3 UDP target bitrate
 DURATION="${DURATION:-10}"      # iperf3 seconds per run
 PING_COUNT="${PING_COUNT:-1000}"   # ICMP burst packets at 0.01s interval
 FLOOD_COUNT="${FLOOD_COUNT:-10000}" # ICMP flood packets
-MARGIN="${MARGIN:-0.5}"         # rayfish loss may exceed direct by this many pp
+MARGIN="${MARGIN:-0.5}"         # irohif loss may exceed direct by this many pp
 
 # shellcheck source=../../lib/common.sh
 source "$ROOT/tests/lib/common.sh"
@@ -81,8 +81,8 @@ iperf_udp_loss(){
   echo "$json" | jq -r '(.end.sum.lost_percent // empty)' 2>/dev/null
 }
 
-# worse_by_margin <rayfish-loss> <direct-loss> : exit 0 if rayfish exceeds direct
-# by more than $MARGIN percentage points (treats empty rayfish loss as a failure
+# worse_by_margin <irohif-loss> <direct-loss> : exit 0 if irohif exceeds direct
+# by more than $MARGIN percentage points (treats empty irohif loss as a failure
 # to measure -> worse; empty direct as 0).
 worse_by_margin(){
   local r="$1" d="$2"
@@ -91,13 +91,13 @@ worse_by_margin(){
   awk -v r="$r" -v d="$d" -v m="$MARGIN" 'BEGIN{exit !(r > d + m)}'
 }
 
-# assert_loss <label> <rayfish-loss> <direct-loss> : PASS/FAIL by the margin rule.
+# assert_loss <label> <irohif-loss> <direct-loss> : PASS/FAIL by the margin rule.
 assert_loss(){
   local label="$1" r="$2" d="$3"
   if worse_by_margin "$r" "$d"; then
-    fail "$label  rayfish=${r:-?}%  direct=${d:-?}%  (> direct + ${MARGIN}pp)"
+    fail "$label  irohif=${r:-?}%  direct=${d:-?}%  (> direct + ${MARGIN}pp)"
   else
-    pass "$label  rayfish=${r:-?}%  direct=${d:-?}%"
+    pass "$label  irohif=${r:-?}%  direct=${d:-?}%"
   fi
 }
 
@@ -117,10 +117,10 @@ wait_daemons "${PUBS[@]}"
 # ---------------------------------------------------------------------------
 step "1. srv-a creates OPEN network '$NET'; srv-b/c/d join"
 A_PUB="${PUBS[0]}"
-CREATE="$(on "$A_PUB" "ray create --open --name $NET --hostname srv-a" | strip)"
+CREATE="$(on "$A_PUB" "irohif create --open --name $NET --hostname srv-a" | strip)"
 echo "$CREATE" | sed 's/^/   a| /'
-ROOM="$(echo "$CREATE" | sed -n 's/.*ray join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1)"
-[[ -n "$ROOM" ]] || ROOM="$(on "$A_PUB" 'ray status' | strip | sed -n 's/.*\([A-Za-z0-9]\{40,\}\).*/\1/p' | head -1)"
+ROOM="$(echo "$CREATE" | sed -n 's/.*irohif join \([A-Za-z0-9]\{20,\}\).*/\1/p' | head -1)"
+[[ -n "$ROOM" ]] || ROOM="$(on "$A_PUB" 'irohif status' | strip | sed -n 's/.*\([A-Za-z0-9]\{40,\}\).*/\1/p' | head -1)"
 [[ -n "$ROOM" ]] && pass "network '$NET' created (room ${ROOM:0:12}…)" || { fail "no room id"; summary; }
 
 # Join without --name so the joiner keeps the coordinator's network name
@@ -128,7 +128,7 @@ ROOM="$(echo "$CREATE" | sed -n 's/.*ray join \([A-Za-z0-9]\{20,\}\).*/\1/p' | h
 # the network and break `my_ip <ip> $NET` lookups below.)
 for i in 1 2 3; do
   L="${HOSTS[$i]}"
-  on "${PUBS[$i]}" "ray join $ROOM --hostname $L" 2>&1 | strip | sed "s/^/   ${L#srv-}| /"
+  on "${PUBS[$i]}" "irohif join $ROOM --hostname $L" 2>&1 | strip | sed "s/^/   ${L#srv-}| /"
 done
 
 # ---------------------------------------------------------------------------
@@ -153,7 +153,7 @@ done
 # test of the data path, not of the firewall, so allow the port explicitly.
 step "2b. allow iperf3 (tcp+udp 5201) inbound on all hosts"
 for i in "${!HOSTS[@]}"; do
-  on "${PUBS[$i]}" "ray firewall add in allow --proto tcp --port 5201 >/dev/null && ray firewall add in allow --proto udp --port 5201 >/dev/null" \
+  on "${PUBS[$i]}" "irohif firewall add in allow --proto tcp --port 5201 >/dev/null && irohif firewall add in allow --proto udp --port 5201 >/dev/null" \
     && echo "   iperf3 port open on ${HOSTS[$i]}"
 done
 
@@ -163,9 +163,9 @@ done
 step "2c. verify Linux TUN and mesh QUIC offload are disabled"
 for i in "${!HOSTS[@]}"; do
   if on "${PUBS[$i]}" 'curl -fsS http://127.0.0.1:9090/metrics' | awk '
-    $1 == "rayfish_tun_tcp_offload_enabled" ||
-    $1 == "rayfish_tun_udp_offload_enabled" ||
-    $1 == "rayfish_mesh_quic_segmentation_offload_enabled" {
+    $1 == "irohif_tun_tcp_offload_enabled" ||
+    $1 == "irohif_tun_udp_offload_enabled" ||
+    $1 == "irohif_mesh_quic_segmentation_offload_enabled" {
       seen++
       if ($2 != 0) enabled = 1
     }
@@ -181,7 +181,7 @@ done
 # Probe every unordered pair in both directions. Results also land in a report.
 RESDIR="$DIR/results"; mkdir -p "$RESDIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-RAW="$RESDIR/$STAMP.raw"; : > "$RAW"   # rows: from<TAB>to<TAB>probe<TAB>rayfish<TAB>direct
+RAW="$RESDIR/$STAMP.raw"; : > "$RAW"   # rows: from<TAB>to<TAB>probe<TAB>irohif<TAB>direct
 
 # probe_pair <from-idx> <to-idx> : run all three probes both paths, assert, record.
 probe_pair(){
@@ -203,7 +203,7 @@ probe_pair(){
   printf '%s\t%s\tudp\t%s\t%s\n' "$from" "$to" "${r:-?}" "${d:-?}" >> "$RAW"
 }
 
-step "3. packet-loss probes over every mesh pair (rayfish vs direct baseline)"
+step "3. packet-loss probes over every mesh pair (irohif vs direct baseline)"
 for i in "${!HOSTS[@]}"; do
   for ((j=i+1; j<${#HOSTS[@]}; j++)); do
     echo "   -- pair ${HOSTS[$i]} <-> ${HOSTS[$j]} --"
@@ -214,22 +214,22 @@ done
 
 step "4. mixed-size WebSocket bursts in both directions"
 STREAM_PORT=38923
-STREAM_REMOTE=/tmp/rayfish-stream-test.py
+STREAM_REMOTE=/tmp/irohif-stream-test.py
 for client in 0 1; do
   server=$((1-client))
   stream_result="$RESDIR/$STAMP.stream-$server-$client.json"
-  if on "${PUBS[$server]}" "ray firewall add in allow --proto tcp --port $STREAM_PORT >/dev/null" \
+  if on "${PUBS[$server]}" "irohif firewall add in allow --proto tcp --port $STREAM_PORT >/dev/null" \
     && scp "${SSH_OPTS[@]}" -i "$KEY" "$DIR/stream.py" "root@[${PUBS[$client]}]:$STREAM_REMOTE" >/dev/null \
     && scp "${SSH_OPTS[@]}" -i "$KEY" "$DIR/stream.py" "root@[${PUBS[$server]}]:$STREAM_REMOTE" >/dev/null \
-    && on "${PUBS[$server]}" "systemctl stop rayfish-stream-test 2>/dev/null; systemctl reset-failed rayfish-stream-test 2>/dev/null; systemd-run --unit=rayfish-stream-test --quiet python3 $STREAM_REMOTE server ${VPNS[$server]}" \
+    && on "${PUBS[$server]}" "systemctl stop irohif-stream-test 2>/dev/null; systemctl reset-failed irohif-stream-test 2>/dev/null; systemd-run --unit=irohif-stream-test --quiet python3 $STREAM_REMOTE server ${VPNS[$server]}" \
     && retry_until 30 "on '${PUBS[$server]}' 'ss -ltnH | grep -q :$STREAM_PORT'" \
     && on "${PUBS[$client]}" "timeout --kill-after=2s 180s python3 $STREAM_REMOTE client ${VPNS[$server]}" | tee "$stream_result"; then
     pass "${HOSTS[$server]} -> ${HOSTS[$client]} mixed-size WebSocket transfer completed"
   else
     fail "${HOSTS[$server]} -> ${HOSTS[$client]} mixed-size WebSocket transfer stalled or lost data"
-    on "${PUBS[$server]}" 'journalctl -u rayfish-stream-test -n 20 --no-pager' || true
+    on "${PUBS[$server]}" 'journalctl -u irohif-stream-test -n 20 --no-pager' || true
   fi
-  on "${PUBS[$server]}" "systemctl stop rayfish-stream-test 2>/dev/null; rm -f $STREAM_REMOTE" || true
+  on "${PUBS[$server]}" "systemctl stop irohif-stream-test 2>/dev/null; rm -f $STREAM_REMOTE" || true
   on "${PUBS[$client]}" "rm -f $STREAM_REMOTE" || true
 done
 
@@ -237,13 +237,13 @@ done
 step "report"
 REPORT="$RESDIR/$STAMP.md"
 {
-  echo "# Rayfish reliability — $STAMP"
+  echo "# irohif reliability — $STAMP"
   echo
   echo "Four droplets, OPEN network full mesh."
-  echo "Loss % per probe; a probe fails when rayfish exceeds direct by > ${MARGIN}pp."
+  echo "Loss % per probe; a probe fails when irohif exceeds direct by > ${MARGIN}pp."
   echo "icmp = ping -c $PING_COUNT -i 0.01; flood = ping -f -c $FLOOD_COUNT; udp = iperf3 -u -b $RATE -t ${DURATION}s."
   echo
-  printf '| From | To | Probe | Rayfish loss | Direct loss |\n'
+  printf '| From | To | Probe | irohif loss | Direct loss |\n'
   printf '|---|---|---|---:|---:|\n'
   while IFS=$'\t' read -r f t p r d; do
     printf '| %s | %s | %s | %s%% | %s%% |\n' "$f" "$t" "$p" "$r" "$d"

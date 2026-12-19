@@ -318,7 +318,7 @@ mod tests {
 
     #[tokio::test]
     async fn read_client_identity_matches_the_process_and_reverts_the_thread_token() {
-        let name = format!(r"\\.\pipe\rayfish-test-client-identity-{}", process::id());
+        let name = format!(r"\\.\pipe\irohif-test-client-identity-{}", process::id());
         let mut server = ServerOptions::new()
             .first_pipe_instance(true)
             .create(&name)

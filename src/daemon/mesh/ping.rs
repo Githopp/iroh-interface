@@ -217,7 +217,7 @@ mod tests {
         endpoint::{QuicTransportConfig, presets},
     };
 
-    const ALPN: &[u8] = b"rayfish-ping-test";
+    const ALPN: &[u8] = b"irohif-ping-test";
 
     async fn connection_pair(block_streams: bool) -> (Endpoint, Endpoint, Connection, Connection) {
         let mut server = Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]);

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use futures::stream::{self, BoxStream};
 use iroh::address_lookup::{AddressLookup, Error, Item};
 use iroh::{EndpointAddr, EndpointId, TransportAddr};
-use ray_proto::ipc::UnixTimestampSecs;
+use irohif_proto::ipc::UnixTimestampSecs;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::config::{self, AppConfig};
@@ -512,7 +512,7 @@ mod tests {
     fn startup_prunes_hints_when_persistence_fails() {
         use std::process::Command;
 
-        const CHILD_ENV: &str = "RAYFISH_TEST_HINT_WRITE_FAILURE";
+        const CHILD_ENV: &str = "IROHIF_TEST_HINT_WRITE_FAILURE";
         if std::env::var_os(CHILD_ENV).is_none() {
             let output = Command::new(std::env::current_exe().unwrap())
                 .args([

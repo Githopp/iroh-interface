@@ -15,18 +15,18 @@ real socket, a real root daemon.
 | Step | Coverage |
 |------|----------|
 | 2 | The daemon's config tree is unreadable to an unprivileged user, so anything they report has to have come over IPC rather than off disk. |
-| 3 | **Reads are open to any local user**: `status`, `firewall show`, `config get`, `connections`. The status a non-root user gets carries the daemon's roster, not an empty local view. A read creates **no config tree of its own** (`config_dir_for_read`, not `config_dir`) and leaves `/etc/rayfish` untouched. |
-| 4 | **Mutations are denied**: `config set`, `firewall add` and `down` all refuse, exit non-zero, and name the fix (`sudo ray set-operator`). The setting is unchanged afterwards and the node is still up. |
+| 3 | **Reads are open to any local user**: `status`, `firewall show`, `config get`, `connections`. The status a non-root user gets carries the daemon's roster, not an empty local view. A read creates **no config tree of its own** (`config_dir_for_read`, not `config_dir`) and leaves `/etc/irohif` untouched. |
+| 4 | **Mutations are denied**: `config set`, `firewall add` and `down` all refuse, exit non-zero, and name the fix (`sudo irohif set-operator`). The setting is unchanged afterwards and the node is still up. |
 | 5 | **A non-root user cannot grant itself operator** — the `SetOperator` arm is checked before the operator arm, so this holds even for a user who is already the operator (step 8). |
-| 6-7 | After `sudo ray set-operator alice`, alice's `config set` sticks in the daemon's config, and a firewall rule she installs **reaches the packet path**: a port closed to srv-b before her rule is open to srv-b after it. |
+| 6-7 | After `sudo irohif set-operator alice`, alice's `config set` sticks in the daemon's config, and a firewall rule she installs **reaches the packet path**: a port closed to srv-b before her rule is open to srv-b after it. |
 | 8 | The grant is **one UID**: mallory is still denied, still allowed to read, and alice cannot hand the grant on. |
-| 9 | The grant is persisted, not in-memory: it survives `systemctl restart rayfish`. |
+| 9 | The grant is persisted, not in-memory: it survives `systemctl restart irohif`. |
 | 10 | `set-operator` on an unknown user fails cleanly and leaves the existing operator alone. |
 
 The users are made with `useradd` and driven with `su -s /bin/bash <user> -c`
 (the node image has no sudo, and root needs no password). Assertions check the
 refusal *wording* as well as the exit status: a denial that does not name
-`ray set-operator` leaves the user with no way forward, which is the failure
+`irohif set-operator` leaves the user with no way forward, which is the failure
 this feature exists to avoid.
 
 ## Run

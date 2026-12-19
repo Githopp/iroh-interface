@@ -235,7 +235,7 @@ fn parse_private_body(binary: &[u8]) -> anyhow::Result<SecretKey> {
     let _kdf_options = outer.string()?;
     if cipher != b"none" || kdf != b"none" {
         anyhow::bail!(
-            "the key is encrypted with a passphrase; rayfish needs an unencrypted host key"
+            "the key is encrypted with a passphrase; irohif needs an unencrypted host key"
         );
     }
     let count = outer.u32()?;
@@ -488,7 +488,7 @@ SRmr1IfbjQG8QHwZP3omisyP92WYY8pcIyWcGQTvxhEy/q3aX0PMMFtb3yRrEZpi+yT4rP
         let err = parse_private_key(VEC1_ENCRYPTED).unwrap_err().to_string();
         assert_eq!(
             err,
-            "the key is encrypted with a passphrase; rayfish needs an unencrypted host key"
+            "the key is encrypted with a passphrase; irohif needs an unencrypted host key"
         );
     }
 

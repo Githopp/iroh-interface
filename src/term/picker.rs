@@ -15,7 +15,7 @@ use crossterm::{
     style::Print,
     terminal,
 };
-use ray_proto::{
+use irohif_proto::{
     firewall::{Direction, Protocol},
     ipc::FirewallRuleView,
 };
@@ -227,7 +227,7 @@ fn action_styled(action: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ray_proto::firewall::Action;
+    use irohif_proto::firewall::Action;
 
     use super::*;
 

@@ -168,7 +168,7 @@ impl MdnsDiscovery {
         tracing::info!(
             interval_secs = WINDOW_INTERVAL.as_secs(),
             window_secs = LISTEN_WINDOW.as_secs(),
-            "mDNS discovery enabled (advertising _rayfish._udp.local)"
+            "mDNS discovery enabled (advertising _irohif._udp.local)"
         );
         Ok(())
     }
@@ -176,7 +176,7 @@ impl MdnsDiscovery {
     /// Bind the mDNS sockets and start advertising and browsing.
     async fn open_window(&self) -> Result<Events> {
         let provider = MdnsAddressLookup::builder()
-            .service_name("rayfish")
+            .service_name("irohif")
             .discovery_cadence(QUERY_CADENCE)
             .advertise(true)
             .build(self.endpoint_id)
