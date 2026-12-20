@@ -564,6 +564,7 @@ tests, which are x86_64-linux only:
 | `nix build .#checks.x86_64-linux.vm-mesh` | Three VMs: two peers reach each other over the mesh by address and by `beta.home.iroh`, a port opened on the mesh interface is closed on the LAN, and a third VM with the same mesh name but no listing in the others' peer lists gets in nowhere. |
 | `nix build .#checks.x86_64-linux.vm-cache` | Two VMs: one serves its store with harmonia, the other substitutes a path from it through `irohif-cache`, and when the serving peer leaves the mesh the substituter stays up and answers 404. |
 | `nix build .#checks.x86_64-linux.vm-exit` | Three VMs on two VLANs: a client's internet traffic leaves through the gateway's uplink (the far end reports the gateway's address), the runtime switch away and back works, and Tor egress reaches a fake TransPort on the gateway. |
+| `nix build .#checks.x86_64-linux.vm-tor` | Nine VMs on one VLAN: two peers reach each other over the Tor transport — onion services dialled through a private Tor network (three directory authorities, four relays) the test brings itself, since the sandbox has no internet — while their VLAN firewalls let only the Tor VMs through, so no direct packet and no mDNS reaches the other peer. |
 
 ## License
 

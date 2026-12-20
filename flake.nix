@@ -51,6 +51,14 @@
 #                                gateway for Tor egress: no Tor network is
 #                                needed, because a fake TransPort on the gateway
 #                                is what the daemon's redirect has to reach.
+#   checks.x86_64-linux.vm-tor   nine NixOS VMs on one VLAN: two mesh peers
+#                                whose only path to each other is the Tor
+#                                transport, over a private Tor network — three
+#                                directory authorities and four relays — that
+#                                the test brings itself, because the sandbox
+#                                has no internet. The peers' VLAN firewalls let
+#                                only the Tor VMs through, so no direct packet
+#                                and no mDNS reaches the other peer.
 #
 # Supports x86_64-linux and aarch64-linux only; the VM test is wired for
 # x86_64-linux, the one system its driver is sure to run on here.
@@ -220,6 +228,17 @@
           # the gateway's Tor egress, which a fake TransPort stands in for
           # because the sandbox has no Tor network.
           vm-exit = import ./nix/tests/exit.nix {
+            inherit pkgs lib meshLib;
+            irohifModule = nixosModule;
+          };
+
+          # `vm-tor`: the same module with `tor.transport.enable` on two peers.
+          # Nine VMs on one VLAN — three directory authorities, four relays and
+          # the two peers — because the sandbox has no internet and the test
+          # brings its own private Tor network (the pinned nixpkgs recipe). The
+          # peers' VLAN firewalls let only the Tor VMs through, so Tor is the
+          # only path between them.
+          vm-tor = import ./nix/tests/tor.nix {
             inherit pkgs lib meshLib;
             irohifModule = nixosModule;
           };

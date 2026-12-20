@@ -14,7 +14,7 @@ P2P mesh VPN over [iroh](https://iroh.computer). Peers are addressed by cryptogr
   - `cache-module.nix`: `services.irohif-cache`.
   - `lib.nix`: the pure-Nix mesh address (`lib.meshAddress`, `lib.meshAddressFull`).
   - `package.nix`: the `irohif`/`irohif-cache` package, and the `withTor` build.
-  - `tests/`: the NixOS VM tests (`mesh.nix`, `cache.nix`, `exit.nix`).
+  - `tests/`: the NixOS VM tests (`mesh.nix`, `cache.nix`, `exit.nix`, `tor.nix`).
 - `examples/flake.nix`: a commented consumer flake.
 - The static-mesh core: `src/config/declarative.rs` (the `irohif daemon --config` file), `src/daemon/mesh/static_mesh.rs` (installing a static network), `StaticAcceptState` in `src/daemon/mesh/accept.rs` (the accept handler that seats a peer from the file and refuses the rest), `src/exit_node/tor.rs` (Tor egress rules).
 
@@ -30,7 +30,7 @@ cargo -q clippy --workspace --all-targets -- -D warnings
 cargo -q test --workspace
 tests/e2e.sh <scenario> # shell, not cargo; see tests/e2e/README.md
 nix fmt -- --check flake.nix nix/*.nix nix/tests/*.nix examples/flake.nix
-nix build .#checks.x86_64-linux.vm-mesh  # also vm-cache, vm-exit
+nix build .#checks.x86_64-linux.vm-mesh  # also vm-cache, vm-exit, vm-tor
 ```
 
 Benchmarks live in [rayfish/benchmarks](https://github.com/rayfish/benchmarks).
