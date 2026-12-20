@@ -333,7 +333,7 @@ async fn build_daemon_inner(
         .networks
         .iter()
         .any(|net| net.transport.as_ref().is_some_and(|t| t.is_tor()));
-    let (ep, warm_lookup, mainline) =
+    let (ep, warm_lookup, mainline, tor_guard) =
         transport::create_endpoint_with_discovery(key.clone(), alpns, use_tor, &app_config).await?;
     *endpoint_out = Some(ep.clone());
     stats
@@ -604,6 +604,7 @@ async fn build_daemon_inner(
             warm_lookup,
             pkarr_relay_url,
             mainline,
+            tor_guard,
             #[cfg(any(target_os = "android", target_os = "ios"))]
             suspended,
             #[cfg(any(target_os = "android", target_os = "ios"))]

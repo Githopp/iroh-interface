@@ -245,7 +245,7 @@ while True:
         },
         ..AppConfig::default()
     };
-    let (endpoint, _) = iroh_interface::transport::create_endpoint_with_alpns(
+    let (endpoint, _, _tor_guard) = iroh_interface::transport::create_endpoint_with_alpns(
         iroh::SecretKey::generate(),
         vec![b"test/1".to_vec()],
         false,

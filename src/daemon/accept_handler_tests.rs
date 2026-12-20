@@ -229,6 +229,7 @@ pub(crate) fn sample_registry(
                 warm_lookup: WarmLookup::default(),
                 pkarr_relay_url: dht::pkarr_relay_url(&config::ServerOverride::default()),
                 mainline: None,
+                tor_guard: Default::default(),
             },
         )
         .expect("test endpoint is open"),

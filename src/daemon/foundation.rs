@@ -13,6 +13,7 @@
 use super::*;
 use crate::dht::mainline::Mainline;
 use crate::endpoint_hints::WarmLookup;
+use crate::transport::TorTransportGuard;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use iroh::{RelayMap, RelayUrl};
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -36,6 +37,8 @@ pub(crate) struct Transport {
     pub(crate) warm_lookup: WarmLookup,
     /// Signed record discovery shared by every publisher and resolver.
     pub(crate) pkarr: PkarrClient,
+    /// Keeps the Tor onion service published for the life of the endpoint.
+    pub(crate) _tor_guard: TorTransportGuard,
     /// Phones go outgoing-only after an idle period: mesh peer links close and
     /// the relay is dropped, so nothing unsolicited reaches the radio. Shared
     /// with mDNS, which skips its windows while this is set.
@@ -60,6 +63,7 @@ pub(crate) struct TransportBootstrap {
     pub(crate) warm_lookup: WarmLookup,
     pub(crate) pkarr_relay_url: Url,
     pub(crate) mainline: Option<Mainline>,
+    pub(crate) tor_guard: TorTransportGuard,
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub(crate) suspended: Arc<AtomicBool>,
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -84,6 +88,7 @@ impl Transport {
             lan_peers: bootstrap.lan_peers,
             warm_lookup: bootstrap.warm_lookup,
             pkarr,
+            _tor_guard: bootstrap.tor_guard,
             #[cfg(any(target_os = "android", target_os = "ios"))]
             suspended: bootstrap.suspended,
             #[cfg(any(target_os = "android", target_os = "ios"))]

@@ -293,29 +293,52 @@ const PUBLIC_ENCRYPTED_DNS: [IpAddr; 6] = [
     IpAddr::V6(Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0xfe)),
 ];
 
+/// Keeps the Tor custom transport alive for as long as the endpoint lives.
+///
+/// `TorCustomTransport` owns the Tor control-port connection, and iroh drops
+/// its list of custom-transport factories right after `bind()`. Without a
+/// surviving `Arc` the control connection closes and Tor deletes the
+/// non-detached ephemeral onion service created with ADD_ONION, leaving the
+/// node unreachable over Tor. Empty when the `tor` feature is off.
+#[derive(Clone, Default)]
+pub struct TorTransportGuard {
+    /// Held only to keep the control connection (and thus the onion service)
+    /// alive; never read.
+    #[cfg(feature = "tor")]
+    #[allow(dead_code)]
+    transport: Option<Arc<iroh_tor_transport::TorCustomTransport>>,
+}
+
 /// Creates an iroh endpoint with the N0 preset (NAT traversal + relay fallback).
 /// When `tor` is true and the `tor` feature is enabled, adds the Tor custom transport
 /// alongside the default relay transport.
 ///
 /// `settings` supplies the relay, discovery and DNS overrides, the warm path
 /// hints and the congestion controller, all read once for this bind.
+///
+/// The returned [`TorTransportGuard`] must be kept alive for as long as the
+/// endpoint: it owns the Tor control connection that keeps the onion service
+/// published.
 pub async fn create_endpoint_with_alpns(
     secret_key: SecretKey,
     alpns: Vec<Vec<u8>>,
     tor: bool,
     settings: &AppConfig,
-) -> Result<(Endpoint, WarmLookup)> {
-    let (endpoint, warm_lookup, _) =
+) -> Result<(Endpoint, WarmLookup, TorTransportGuard)> {
+    let (endpoint, warm_lookup, _, tor_guard) =
         create_endpoint_with_discovery(secret_key, alpns, tor, settings).await?;
-    Ok((endpoint, warm_lookup))
+    Ok((endpoint, warm_lookup, tor_guard))
 }
 
+/// Like [`create_endpoint_with_alpns`], but also returns the DHT mainline
+/// handle. The [`TorTransportGuard`] must be kept alive for the life of the
+/// endpoint, same as there.
 pub(crate) async fn create_endpoint_with_discovery(
     secret_key: SecretKey,
     alpns: Vec<Vec<u8>>,
     tor: bool,
     settings: &AppConfig,
-) -> Result<(Endpoint, WarmLookup, Option<Mainline>)> {
+) -> Result<(Endpoint, WarmLookup, Option<Mainline>, TorTransportGuard)> {
     // Bind the fixed port so the daemon is reachable on a known, forwardable UDP
     // port across restarts. The builder is consumed by `.bind()`, so we rebuild
     // it for the ephemeral fallback. Falling back to port 0 keeps the guarantee
@@ -348,8 +371,8 @@ pub(crate) async fn create_endpoint_with_discovery(
         quic_window: settings.quic_window_mib.bytes(),
         mesh_offload: settings.mesh_quic_offload_enabled(),
     };
-    let ep = match bind_endpoint(&bind, IROHIF_LISTEN_PORT).await {
-        Ok(ep) => ep,
+    let (ep, tor_guard) = match bind_endpoint(&bind, IROHIF_LISTEN_PORT).await {
+        Ok(ok) => ok,
         Err(e) => {
             tracing::warn!(
                 port = IROHIF_LISTEN_PORT,
@@ -364,7 +387,7 @@ pub(crate) async fn create_endpoint_with_discovery(
 
     tracing::info!(id = %ep.id().fmt_short(), "iroh endpoint ready");
 
-    Ok((ep, warm_lookup, mainline))
+    Ok((ep, warm_lookup, mainline, tor_guard))
 }
 
 /// Everything a bind attempt needs except the port. The port is the one value
@@ -390,6 +413,10 @@ struct BindConfig<'a> {
 /// requested + compiled in) the Tor custom transport. Factored out so the caller
 /// can retry with a different port after a collision. Port `0` means ephemeral.
 ///
+/// Returns the endpoint together with a [`TorTransportGuard`] that must be kept
+/// alive for as long as the endpoint: it owns the Tor control connection that
+/// keeps the onion service published.
+///
 /// Both families are bound, on the unspecified address of each: `0.0.0.0:port`
 /// and `[::]:port`. Clearing the preset's IP transports to pin the port drops
 /// *both* of the sockets it pre-configures, so re-adding only the v4 one would
@@ -397,7 +424,7 @@ struct BindConfig<'a> {
 /// published, and a peer on an IPv6-only network reachable through a relay only.
 /// The v6 bind is best-effort (`set_is_required(false)`), matching the preset,
 /// since a host with IPv6 disabled must still start.
-async fn bind_endpoint(cfg: &BindConfig<'_>, port: u16) -> Result<Endpoint> {
+async fn bind_endpoint(cfg: &BindConfig<'_>, port: u16) -> Result<(Endpoint, TorTransportGuard)> {
     let BindConfig {
         secret_key,
         alpns,
@@ -477,7 +504,7 @@ async fn bind_endpoint(cfg: &BindConfig<'_>, port: u16) -> Result<Endpoint> {
     builder = builder.address_lookup(warm_lookup.clone());
 
     #[cfg(feature = "tor")]
-    if tor {
+    let tor_transport: Option<Arc<iroh_tor_transport::TorCustomTransport>> = if tor {
         let tor_transport = iroh_tor_transport::TorCustomTransport::builder()
             .build(secret_key.clone())
             .await
@@ -488,14 +515,27 @@ async fn bind_endpoint(cfg: &BindConfig<'_>, port: u16) -> Result<Endpoint> {
             )
             .address_lookup(tor_transport.discovery());
         tracing::info!("Tor transport enabled");
-    }
+        Some(tor_transport)
+    } else {
+        None
+    };
 
     #[cfg(not(feature = "tor"))]
     if tor {
         anyhow::bail!("Tor support requires building with --features tor");
     }
 
-    builder.bind().await.context("failed to bind iroh endpoint")
+    let endpoint = builder
+        .bind()
+        .await
+        .context("failed to bind iroh endpoint")?;
+    Ok((
+        endpoint,
+        TorTransportGuard {
+            #[cfg(feature = "tor")]
+            transport: tor_transport,
+        },
+    ))
 }
 
 /// Tailscale's IPv6 ULA range. Its IPv4 half is inside `100.64.0.0/10`, which
@@ -1233,7 +1273,7 @@ mod tests {
             mesh_offload: AppConfig::default().mesh_quic_offload_enabled(),
         };
         timeout(Duration::from_secs(5), async {
-            let endpoint = bind_endpoint(&bind, 0).await.unwrap();
+            let (endpoint, _tor_guard) = bind_endpoint(&bind, 0).await.unwrap();
             let resolver = endpoint.dns_resolver().unwrap();
             assert!(
                 resolver
