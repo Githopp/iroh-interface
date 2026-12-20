@@ -30,7 +30,7 @@ cargo -q clippy --workspace --all-targets -- -D warnings
 cargo -q test --workspace
 tests/e2e.sh <scenario> # shell, not cargo; see tests/e2e/README.md
 nix fmt -- --check flake.nix nix/*.nix nix/tests/*.nix examples/flake.nix
-nix build .#checks.x86_64-linux.vm-mesh  # also vm-cache, vm-exit
+nix build .#checks.x86_64-linux.vm-mesh  # also vm-cache, vm-exit, vm-tor
 ```
 
 Benchmarks live in [rayfish/benchmarks](https://github.com/rayfish/benchmarks).
