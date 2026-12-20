@@ -402,6 +402,7 @@ needs no reachable address at all and works behind any NAT, at the cost of
 latency; a direct path is still preferred when one is available. The transport is
 cfg-gated behind the `tor` Cargo feature, so the module rebuilds the package with
 `withTor = true` — the same build the flake exports as `packages.irohif-tor`.
+The paths, the privacy limits and running your own relay are in [TOR.md](TOR.md).
 
 ### IPv4 bridge
 
