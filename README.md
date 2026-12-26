@@ -427,10 +427,28 @@ is always up, in front of the peers that are:
 - A narinfo request is fanned out to every live peer's cache at once and the
   first `200` wins; a peer that is slow or wedged costs at most `narinfoTimeout`
   and is then dropped from the race.
-- A path no peer has is a `404`, which Nix reads as "not here, try the next
-  substituter" — not a `5xx`, which would fail the build.
+- A path no peer has, or that its peer cannot deliver, is a `404`, which Nix reads
+  as "not here, try the next substituter" — not a `5xx`, which would fail the
+  build.
 - NARs are proxied through `/peer/<name>/...`, streamed rather than buffered,
-  because the path only exists in the store of the peer that announced it.
+  because the path only exists in the store of the peer that announced it. They
+  stay compressed on the way.
+
+What Nix makes of a peer that comes and goes:
+
+| Situation | What the build does |
+|---|---|
+| No peer is online | The router answers `404` at once, and Nix goes on to `cache.nixos.org` or builds. No error, no waiting. |
+| A peer shuts down | Its daemon says goodbye, and the router stops asking it at once. |
+| A peer vanishes without a word | The daemon notices after 30 to 35 seconds. Until then every lookup waits for `narinfoTimeout`. |
+| A peer vanishes during a download | The router ends the download after 30 seconds of silence. Nix prints an error, goes on to the next cache or builds the path, and leaves the router alone for 60 seconds. |
+| A peer comes back, or finishes a build | Nix remembers a miss for 60 seconds, then it asks again. |
+
+The last two rows need two Nix settings, which the module sets as defaults:
+`fallback = true`, because Nix otherwise stops the build when no other cache has
+the path, and `narinfo-cache-negative-ttl = 60`, because Nix otherwise remembers
+for an hour that a path was not there. Nix has no such settings per cache, so both
+apply to `cache.nixos.org` too.
 
 The peer list comes from the local daemon's status over its Unix socket, so it
 follows the mesh as peers come and go; `peers` pins it to a fixed subset if a
@@ -543,6 +561,8 @@ list, and nothing in a running mesh can change it. They are hidden from
   `networking.firewall.enable = false`, the per-interface rules do nothing and
   the mesh interface is unfiltered. The module warns when the options that would
   have written those rules are set anyway.
+- **The cache shares results, not work in progress.** A peer serves a path once it
+  is built. Two machines that build the same thing at the same time both build it.
 
 ## Development
 
@@ -563,7 +583,7 @@ tests, which are x86_64-linux only:
 | Check | What it proves |
 |---|---|
 | `nix build .#checks.x86_64-linux.vm-mesh` | Three VMs: two peers reach each other over the mesh by address and by `beta.home.iroh`, a port opened on the mesh interface is closed on the LAN, and a third VM with the same mesh name but no listing in the others' peer lists gets in nowhere. |
-| `nix build .#checks.x86_64-linux.vm-cache` | Two VMs: one serves its store with harmonia, the other substitutes a path from it through `irohif-cache`, and when the serving peer leaves the mesh the substituter stays up and answers 404. |
+| `nix build .#checks.x86_64-linux.vm-cache` | Two VMs: one serves its store with harmonia, the other substitutes a path from it through `irohif-cache`, compressed. A build goes through when the serving peer drops off in the middle of a download and when it is gone altogether, and Nix uses the peer again once it is back. |
 | `nix build .#checks.x86_64-linux.vm-exit` | Three VMs on two VLANs: a client's internet traffic leaves through the gateway's uplink (the far end reports the gateway's address), the runtime switch away and back works, and Tor egress reaches a fake TransPort on the gateway. |
 | `nix build .#checks.x86_64-linux.vm-tor` | Nine VMs on one VLAN: two peers reach each other over the Tor transport — onion services dialled through a private Tor network (three directory authorities, four relays) the test brings itself, since the sandbox has no internet — while their VLAN firewalls let only the Tor VMs through, so no direct packet and no mDNS reaches the other peer. |
 

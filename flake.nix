@@ -39,9 +39,10 @@
 #                                in.
 #   checks.x86_64-linux.vm-cache two NixOS VMs: one serves its store to the mesh
 #                                with harmonia, the other substitutes a path
-#                                from it through `irohif-cache`, and the cache
-#                                stays up (as a 404) when the serving peer goes
-#                                away.
+#                                from it through `irohif-cache`. Builds go
+#                                through when the serving peer drops off in the
+#                                middle of a download and when it is gone, and
+#                                Nix uses it again once it is back.
 #   checks.x86_64-linux.vm-exit  three NixOS VMs on two VLANs: a gateway that
 #                                offers itself as an exit node, a client that
 #                                routes its internet traffic through it, and an
@@ -215,7 +216,8 @@
 
           # `vm-cache`: the same module plus `services.irohif-cache` on two VMs, one
           # serving its store to the mesh with harmonia and the other
-          # substituting a path from it through the router.
+          # substituting from it through the router, while the first one drops
+          # off and comes back.
           vm-cache = import ./nix/tests/cache.nix {
             inherit pkgs lib meshLib;
             irohifModule = nixosModule;

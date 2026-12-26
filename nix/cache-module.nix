@@ -11,11 +11,12 @@
 #
 # That is why the substituter below is a loopback address rather than a mesh one.
 # The router is up as soon as its unit is, without a peer involved, and the set
-# of peers it asks changes underneath it as the mesh comes and goes. Nix never
-# sees a timeout, a half-open connection or a peer that dropped mid-build; it
-# sees one cache that either has the path or does not. The peers themselves are
-# read from the daemon's status over its Unix socket, which any local user may
-# read — so the router runs as an unprivileged `DynamicUser`, not as root.
+# of peers it asks changes underneath it as the mesh comes and goes. Nix sees one
+# cache that either has the path or does not, with one exception: a peer that
+# vanishes in the middle of a download. Two Nix settings below cover that case
+# and the peer that comes back later. The peers themselves are read from the
+# daemon's status over its Unix socket, which any local user may read — so the
+# router runs as an unprivileged `DynamicUser`, not as root.
 #
 # `serve.*` is the other half: this machine's own `/nix/store`, published to the
 # mesh by harmonia, so that the nodes are both clients and servers of the same
@@ -249,16 +250,31 @@ in
     # substituters adds them after this one, and one that wants a different
     # order can still say so.
     #
-    # None of the workarounds the old "point Nix at a mesh address" setup needed
-    # apply here, and they should not be copied back in. `connect-timeout`,
-    # `download-attempts` and `fallback` exist for a substituter that may be
-    # unreachable or half-up: Nix would block on the connect, retry the
-    # download, and fall back to the next cache. This substituter is on loopback
-    # and always up, and it only asks peers the daemon says are connected — an
-    # offline peer is simply not asked, so a lookup that would have timed out
-    # against a peer is a 404 here, immediately, and `fallback = true` would
-    # only have made Nix ignore that 404 and build locally.
+    # Two workarounds of the old "point Nix at a mesh address" setup are not
+    # needed here, and they should not be copied back in: `connect-timeout` and
+    # `download-attempts` exist for a substituter that may be unreachable, where
+    # Nix would block on the connect and retry the download. This substituter is
+    # on loopback and always up, and it only asks peers the daemon says are
+    # connected — an offline peer is simply not asked, so a lookup that would
+    # have timed out against a peer is a 404 here, immediately.
     nix.settings.substituters = lib.mkBefore [ "http://127.0.0.1:${toString cfg.port}" ];
+
+    # `fallback` is needed. A peer that goes away in the middle of a download
+    # leaves Nix with half a file, and no router can take that back. Nix then
+    # tries the next substituter, but what the mesh shares is mostly what no
+    # public cache has, and without `fallback` the build stops there ("some
+    # substitutes for the outputs of derivation … failed"). With it, Nix builds
+    # the path itself.
+    nix.settings.fallback = lib.mkDefault true;
+
+    # Nix remembers for an hour that a cache does not have a path, and does not
+    # ask again. That suits a public cache. Here the answer changes whenever a
+    # peer comes online or finishes a build, and Nix would go on building what
+    # the peer already has. A minute is still long enough for one build not to
+    # ask about the same path over and over. Nix has no such setting per
+    # substituter, so this one covers cache.nixos.org too: a path that no cache
+    # has costs one more small request per cache and build.
+    nix.settings.narinfo-cache-negative-ttl = lib.mkDefault 60;
 
     # The peers' caches sign their narinfos; these are the keys that make Nix
     # accept them. `mkBefore` puts them ahead of the NixOS defaults without

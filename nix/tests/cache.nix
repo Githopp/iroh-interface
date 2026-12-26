@@ -3,15 +3,17 @@
 # alpha serves its `/nix/store` to the mesh with harmonia, signing what it
 # serves with a throwaway key. beta runs `irohif-cache` — the loopback substituter
 # Nix on beta is pointed at — and substitutes a path it does not have from
-# alpha's cache, over the mesh, through the router. Then alpha's daemon is
-# stopped: the peer is gone, so the path is a 404 and the substituter stays up.
+# alpha's cache, over the mesh, through the router. Then alpha goes away in the
+# two ways a machine does: its network drops in the middle of a download, and
+# its daemon is stopped. Neither may fail a build on beta, and beta has to use
+# alpha's cache again once alpha is back.
 #
 # What the test pins is the shape of the module rather than the router's
 # behaviour: the substituter really is a loopback address, its advertised
 # priority really is the mesh's (ahead of cache.nixos.org's 40), the served
-# port really is reachable over the mesh and a path really crosses it — and a
-# peer leaving the mesh turns a path into a miss rather than into a failed
-# build.
+# port really is reachable over the mesh and a path really crosses it — and the
+# Nix settings around the router really carry a build through a peer that comes
+# and goes.
 #
 # The keys under `keys/` are the throwaway test vectors `mesh.nix` uses; the
 # signing key is a throwaway pair made for this test, committed on purpose.
@@ -37,6 +39,18 @@ let
   # The 32-character hash at the end of a store path, i.e. what follows
   # `/nix/store/` (11 characters), for the narinfo URL of that path.
   onlyOnAlphaHash = builtins.substring 11 32 (toString onlyOnAlpha);
+
+  # A second path only alpha has. beta first asks for it while alpha is away, so
+  # that Nix there has a miss to forget.
+  askedWhileAway = pkgs.writeText "asked-while-away" "still on alpha";
+
+  # A path that takes a while to download over a slow link, and that beta can
+  # build itself when the download breaks off.
+  slowDownload = {
+    name = "slow-download";
+    lines = 400000;
+  };
+  slowPath = import ./shell-path.nix slowDownload;
 
   # The signing key pair of alpha's cache, as
   # `nix-store --generate-binary-cache-key` writes it. alpha signs with the
@@ -120,9 +134,13 @@ pkgs.testers.runNixOSTest {
           };
         };
 
-        # Keeps the served path in the VM's store and its database, which is
-        # what makes it servable at all.
-        system.extraDependencies = [ onlyOnAlpha ];
+        # Keeps the served paths in the VM's store and its database, which is
+        # what makes them servable at all.
+        system.extraDependencies = [
+          onlyOnAlpha
+          askedWhileAway
+          slowPath
+        ];
 
         nix.enable = true;
       }
@@ -155,6 +173,8 @@ pkgs.testers.runNixOSTest {
           # defaults instead of extending them.
           settings.substituters = lib.mkForce [ "http://127.0.0.1:5005" ];
         };
+
+        environment.etc."shell-path.nix".source = ./shell-path.nix;
       }
     ];
   };
@@ -205,6 +225,43 @@ pkgs.testers.runNixOSTest {
     )
     assert code.strip() == "404", f"a path no peer has should be a 404, got {code!r}"
 
+    # A NAR crosses the mesh compressed when the client can unpack it, as Nix can.
+    url = beta.succeed(
+        "curl -sf http://127.0.0.1:5005/${builtins.substring 11 32 (toString slowPath)}.narinfo"
+        " | sed -n 's/^URL: //p'"
+    ).strip()
+    headers = beta.succeed(
+        f"curl -sf -o /dev/null -D - -H 'Accept-Encoding: zstd' 'http://127.0.0.1:5005/{url}'"
+    )
+    assert "content-encoding: zstd" in headers.lower(), headers
+
+    # alpha's network drops while beta downloads from it, as when a laptop lid
+    # closes: nothing tells beta. The link is slowed down first, so that the
+    # download is still running when that happens.
+    alpha.succeed("tc qdisc add dev eth1 root tbf rate 2mbit burst 64kb latency 400ms")
+    received = "cat /sys/class/net/iroh0/statistics/rx_bytes"
+    before = int(beta.succeed(received))
+    beta.succeed(
+        "systemd-run --unit=cut-download --property=Type=oneshot --remain-after-exit --no-block"
+        " --setenv=HOME=/root /run/current-system/sw/bin/nix-build /etc/shell-path.nix"
+        " --argstr name ${slowDownload.name} --arg lines ${toString slowDownload.lines}"
+        " --no-out-link --store /root/cut-store"
+    )
+    beta.wait_until_succeeds(f"test $({received}) -gt {before + 300_000}", timeout=timeout)
+    alpha.block()
+
+    # The build goes through all the same: the router gives the silent download
+    # up, and Nix builds the path itself. The wait is well under the 300 seconds
+    # after which Nix alone would have noticed.
+    beta.wait_for_unit("cut-download.service", timeout=dt.timedelta(seconds=150))
+    cut_log = beta.succeed("journalctl --unit=cut-download --output=cat")
+    assert "building '" in cut_log, f"beta should have built the path itself:\n{cut_log}"
+
+    # alpha is back, and so is its cache.
+    alpha.unblock()
+    alpha.succeed("tc qdisc del dev eth1 root")
+    beta.wait_until_succeeds("ping -6 -c1 -W2 ${alphaAddress}", timeout=timeout)
+
     # Now take the serving peer off the mesh. beta's router has to keep
     # answering — it is the one cache Nix is pointed at, so a peer leaving must
     # not become a 5xx or a dropped connection — and the path that peer served
@@ -222,5 +279,24 @@ pkgs.testers.runNixOSTest {
         "curl -sf --max-time 5 -o /dev/null http://127.0.0.1:5005/nix-cache-info",
         timeout=timeout,
     )
+
+    # With nobody online a build goes through, and without a complaint.
+    alone_log = beta.succeed(
+        "nix-build /etc/shell-path.nix --argstr name alone --arg lines 1"
+        " --no-out-link --store /root/alone-store 2>&1"
+    )
+    assert "error" not in alone_log and "warning" not in alone_log, alone_log
+
+    # Nix asks for a path while alpha is away and hears that nobody has it. When
+    # alpha is back, Nix has to ask again by itself. With its own default it
+    # would believe the old answer for an hour.
+    query = (
+        "nix --extra-experimental-features nix-command path-info"
+        " --store http://127.0.0.1:5005 ${askedWhileAway}"
+    )
+    beta.fail(query)
+    alpha.systemctl("start irohif.service")
+    beta.wait_until_succeeds("ping -6 -c1 -W2 ${alphaAddress}", timeout=timeout)
+    beta.wait_until_succeeds(query, timeout=timeout)
   '';
 }

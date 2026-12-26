@@ -316,7 +316,9 @@
             # on this machine asks first. It answers `/nix-cache-info` itself
             # and fans a narinfo lookup out to the caches of the peers the
             # daemon reports as connected, so Nix sees one cache that is either
-            # up or 404 — never a peer that is offline.
+            # up or 404 — never a peer that is offline. It also sets two Nix
+            # defaults that a cache of coming and going machines needs:
+            # `fallback = true` and `narinfo-cache-negative-ttl = 60`.
             enable = true;
 
             # `package`: the package providing `irohif-cache`. The default is
