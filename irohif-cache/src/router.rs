@@ -10,15 +10,18 @@
 //! - A narinfo is asked of every live upstream at once and the first `200`
 //!   wins. Sequentially, a single slow peer would add its latency to every
 //!   build step.
-//! - A narinfo that no peer has, or that no peer could answer, is a `404`, never
-//!   a `5xx`. Nix treats `404` as "not here", which lets the next substituter
-//!   answer, and treats an error as a failed build. That is the whole point of
-//!   the router: the mesh coming and going is invisible to Nix.
+//! - Whatever no peer has, or no peer could deliver, is a `404`, never a `5xx`,
+//!   for a narinfo and a NAR alike. Nix treats `404` as "not here" and moves on
+//!   to the next substituter or builds the path. It retries an error, and then
+//!   fails the build when no other cache has the path. That is the whole point
+//!   of the router: the mesh coming and going is invisible to Nix.
 //! - A narinfo's `URL:` line is rewritten to `/peer/<name>/<url>` and the NAR is
 //!   proxied, because a NAR exists only in the store of the peer that announced
 //!   it. The proxy streams the upstream body instead of buffering it: NARs are
 //!   the large part of a cache and buffering one per request would turn a small
-//!   router into a memory multiplier.
+//!   router into a memory multiplier. The price is that a peer that vanishes
+//!   *during* a NAR cannot become a `404` any more: the download breaks off, and
+//!   Nix needs its `fallback` setting to build the path instead.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -28,10 +31,10 @@ use std::time::Duration;
 use anyhow::Context as _;
 use bytes::Bytes;
 use futures::StreamExt as _;
-use futures::stream::FuturesUnordered;
+use futures::stream::{self, FuturesUnordered};
 use http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt as _, Full};
+use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -90,6 +93,8 @@ pub struct Router<S: PeerSource> {
     source: S,
     client: Client<HttpConnector, Full<Bytes>>,
     timeout: Duration,
+    /// The longest silence of a peer that a NAR download survives.
+    stall: Duration,
 }
 
 impl<S: PeerSource> Router<S> {
@@ -98,6 +103,7 @@ impl<S: PeerSource> Router<S> {
     /// that answers too late.
     pub fn new(config: Config, source: S) -> Self {
         let timeout = config.narinfo_timeout();
+        let stall = config.nar_stall_timeout();
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(timeout));
         let client = Client::builder(TokioExecutor::new()).build(connector);
@@ -106,6 +112,7 @@ impl<S: PeerSource> Router<S> {
             source,
             client,
             timeout,
+            stall,
         }
     }
 
@@ -252,6 +259,9 @@ impl<S: PeerSource> Router<S> {
     /// Serve `/peer/<name>/<rest>`: look the peer up, then stream its response
     /// back. The name is resolved against the *current* live peers, so a peer
     /// that left the mesh stops serving its NARs even if Nix still has the URL.
+    ///
+    /// A peer that cannot deliver what it announced is a `404` too: to Nix the
+    /// path is gone from this cache, which costs a warning and no retries.
     async fn proxy_request(
         &self,
         method: &Method,
@@ -281,7 +291,7 @@ impl<S: PeerSource> Router<S> {
             Ok(uri) => uri,
             Err(err) => {
                 tracing::warn!(peer = %name, error = %err, "bad upstream url");
-                return plain(StatusCode::BAD_GATEWAY, Bytes::new());
+                return plain(StatusCode::NOT_FOUND, Bytes::new());
             }
         };
         let request = match Request::builder()
@@ -292,19 +302,26 @@ impl<S: PeerSource> Router<S> {
             Ok(request) => request,
             Err(err) => {
                 tracing::warn!(peer = %name, error = %err, "bad upstream request");
-                return plain(StatusCode::BAD_GATEWAY, Bytes::new());
+                return plain(StatusCode::NOT_FOUND, Bytes::new());
             }
         };
 
-        match self.client.request(request).await {
-            Ok(response) => stream_upstream(method, response),
-            Err(err) => {
-                // A NAR the peer announced and cannot deliver: `502` lets Nix
-                // fall back to another substituter instead of failing outright.
-                tracing::warn!(peer = %name, error = %err, "proxy request failed");
-                plain(StatusCode::BAD_GATEWAY, Bytes::new())
+        let response = match timeout(self.stall, self.client.request(request)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(err)) => {
+                tracing::warn!(peer = %name, error = %err, "the peer cannot be reached for a NAR");
+                return plain(StatusCode::NOT_FOUND, Bytes::new());
             }
+            Err(_) => {
+                tracing::warn!(peer = %name, waited = ?self.stall, "the peer does not answer a NAR request");
+                return plain(StatusCode::NOT_FOUND, Bytes::new());
+            }
+        };
+        if response.status().is_server_error() {
+            tracing::warn!(peer = %name, status = %response.status(), "the peer failed to serve a NAR");
+            return plain(StatusCode::NOT_FOUND, Bytes::new());
         }
+        stream_upstream(method, response, name, self.stall)
     }
 
     /// The live peers, narrowed to the configured names. The filter applies to
@@ -321,14 +338,19 @@ impl<S: PeerSource> Router<S> {
     }
 }
 
-/// Pass an upstream response through, streaming the body. A `HEAD` gets the
+/// Pass the response of `peer` through, streaming the body. A `HEAD` gets the
 /// same status and headers with no body.
-fn stream_upstream(method: &Method, upstream: Response<Incoming>) -> Response<ResBody> {
+fn stream_upstream(
+    method: &Method,
+    upstream: Response<Incoming>,
+    peer: &str,
+    stall: Duration,
+) -> Response<ResBody> {
     let (parts, body) = upstream.into_parts();
     let body = if *method == Method::HEAD {
         full(Bytes::new())
     } else {
-        body.map_err(|err| -> BoxError { Box::new(err) }).boxed()
+        relay(body, peer.to_owned(), stall)
     };
     let mut response = Response::new(body);
     *response.status_mut() = parts.status;
@@ -338,6 +360,27 @@ fn stream_upstream(method: &Method, upstream: Response<Incoming>) -> Response<Re
         }
     }
     response
+}
+
+/// Stream a body from `peer`, and end it with an error when the peer breaks off
+/// or sends nothing for `stall`.
+///
+/// The error is what tells Nix that the NAR is incomplete: the server closes the
+/// connection before the promised length, or without the last chunk. The clock
+/// starts anew with every frame, and runs only while the client wants more, so
+/// neither a large NAR nor a client that reads slowly counts as silence.
+fn relay(body: Incoming, peer: String, stall: Duration) -> ResBody {
+    let frames = stream::try_unfold((body, peer), move |(mut body, peer)| async move {
+        let err: BoxError = match timeout(stall, body.frame()).await {
+            Ok(None) => return Ok(None),
+            Ok(Some(Ok(frame))) => return Ok(Some((frame, (body, peer)))),
+            Ok(Some(Err(err))) => err.into(),
+            Err(_) => format!("no data for {stall:?}").into(),
+        };
+        tracing::warn!(%peer, error = %err, "a NAR download broke off");
+        Err(err)
+    });
+    BodyExt::boxed(StreamBody::new(frames))
 }
 
 /// Read a narinfo body, refusing one larger than [`MAX_NARINFO`].

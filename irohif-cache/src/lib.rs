@@ -18,16 +18,17 @@
 //!
 //! - `/nix-cache-info` is answered locally, so the substituter is up and
 //!   healthy even when every peer is offline.
-//! - A narinfo lookup answers `404` unless some peer returned `200`. Nix reads
-//!   `404` as "not here, try the next substituter", while a `5xx` or a dropped
-//!   connection fails the build, so a narinfo never gets one.
+//! - Whatever no peer can deliver is a `404`, never a `5xx`. Nix reads `404` as
+//!   "not here, try the next substituter", while an error fails the build when
+//!   no other cache has the path.
 //!
 //! A narinfo names its NAR with a relative `URL:` line. Because the NAR must
 //! come from the peer that announced it (the path is only in that peer's
 //! store), the router rewrites that line into `/peer/<name>/<url>` and proxies
 //! the NAR through itself, streaming it rather than buffering it. A peer that
-//! then cannot deliver is a `502` on the NAR only: Nix falls back for a NAR,
-//! not for a narinfo.
+//! vanishes halfway through a NAR is the one failure that reaches Nix: the
+//! download breaks off, and Nix builds the path itself when its `fallback`
+//! setting is on. The NixOS module `services.irohif-cache` turns it on.
 
 pub mod config;
 pub mod daemon;

@@ -51,6 +51,13 @@ pub struct Config {
     /// most this much before the cache answers `404`.
     #[serde(default = "default_narinfo_timeout_ms")]
     pub narinfo_timeout_ms: u64,
+    /// How long a NAR download may go without a single byte from the peer, in
+    /// milliseconds. A peer that loses power or goes to sleep closes nothing, so
+    /// without a limit here the build would wait out Nix's own, 300 seconds. It
+    /// is no limit on the whole download: a slow peer that keeps sending is
+    /// never cut off.
+    #[serde(default = "default_nar_stall_timeout_ms")]
+    pub nar_stall_timeout_ms: u64,
     /// Fixed peer list, used instead of asking the daemon whenever it is
     /// non-empty. Empty (the default) means the peers come from the daemon.
     #[serde(default)]
@@ -87,6 +94,11 @@ impl Config {
     pub fn narinfo_timeout(&self) -> Duration {
         Duration::from_millis(self.narinfo_timeout_ms)
     }
+
+    /// The longest silence a NAR download survives.
+    pub fn nar_stall_timeout(&self) -> Duration {
+        Duration::from_millis(self.nar_stall_timeout_ms)
+    }
 }
 
 impl Default for Config {
@@ -99,6 +111,7 @@ impl Default for Config {
             mesh: None,
             socket: None,
             narinfo_timeout_ms: default_narinfo_timeout_ms(),
+            nar_stall_timeout_ms: default_nar_stall_timeout_ms(),
             static_peers: Vec::new(),
         }
     }
@@ -120,6 +133,13 @@ fn default_narinfo_timeout_ms() -> u64 {
     2000
 }
 
+/// As long as the mesh itself waits before it is sure that a peer is gone: iroh
+/// drops a direct path after 15 seconds of silence and a relayed one after 30. A
+/// shorter limit would end downloads that a change of path still saves.
+fn default_nar_stall_timeout_ms() -> u64 {
+    30_000
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +155,7 @@ mod tests {
         assert_eq!(config.socket, None, "the daemon's default socket");
         assert_eq!(config.narinfo_timeout_ms, 2000);
         assert_eq!(config.narinfo_timeout(), Duration::from_millis(2000));
+        assert_eq!(config.nar_stall_timeout(), Duration::from_secs(30));
         assert!(config.static_peers.is_empty());
     }
 
@@ -167,6 +188,7 @@ peers = ["b"]
 mesh = "work"
 socket = "/run/irohif/other.sock"
 narinfo_timeout_ms = 250
+nar_stall_timeout_ms = 9000
 
 [[static_peers]]
 name = "b"
@@ -184,6 +206,7 @@ url = "http://[2d4::2]:5001"
             Some(Path::new("/run/irohif/other.sock"))
         );
         assert_eq!(config.narinfo_timeout(), Duration::from_millis(250));
+        assert_eq!(config.nar_stall_timeout(), Duration::from_secs(9));
         assert_eq!(config.static_peers.len(), 1);
         assert_eq!(config.static_peers[0].name, "b");
         assert_eq!(config.static_peers[0].url, "http://[2d4::2]:5001");

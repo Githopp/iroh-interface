@@ -17,8 +17,10 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use irohif_cache::config::Config;
 use irohif_cache::router::{Router, StaticPeers, Upstream};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NARINFO_PATH: &str = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo";
@@ -145,6 +147,88 @@ impl Mock {
     }
 }
 
+/// An address that refuses every connection for as long as the socket is kept.
+/// The socket is bound and never listens. A port that is bound and released
+/// again would not do: a test running at the same time can get it for its mock.
+fn refusing_port() -> (TcpSocket, SocketAddr) {
+    let socket = TcpSocket::new_v4().expect("open a socket");
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .expect("reserve a port");
+    let addr = socket.local_addr().expect("the reserved address");
+    (socket, addr)
+}
+
+/// What a [`RawPeer`] does with the connection once it has sent everything.
+#[derive(Debug, Clone, Copy)]
+enum Then {
+    /// Close it, as a cache that crashes or restarts does.
+    Close,
+    /// Keep it open and send nothing more, as a machine that lost power or went
+    /// to sleep does: the other side is never told.
+    GoSilent,
+}
+
+/// A peer cache that writes raw bytes, for what a well-behaved server never
+/// does: stop halfway through a body, or go silent.
+struct RawPeer {
+    addr: SocketAddr,
+    task: JoinHandle<()>,
+}
+
+impl Drop for RawPeer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl RawPeer {
+    /// Answer every request with `parts`, waiting `pause` before each one.
+    async fn start(parts: &[&str], pause: Duration, then: Then) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a raw peer");
+        let addr = listener.local_addr().expect("raw peer address");
+        let parts: Vec<String> = parts.iter().map(|part| (*part).to_owned()).collect();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    continue;
+                };
+                let parts = parts.clone();
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => head.extend_from_slice(&chunk[..read]),
+                        }
+                    }
+                    for part in parts {
+                        tokio::time::sleep(pause).await;
+                        if stream.write_all(part.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                    match then {
+                        Then::Close => {}
+                        Then::GoSilent => std::future::pending().await,
+                    }
+                });
+            }
+        });
+        Self { addr, task }
+    }
+
+    fn upstream(&self, name: &str) -> Upstream {
+        Upstream {
+            name: name.to_owned(),
+            base: format!("http://{}", self.addr).parse().expect("peer uri"),
+        }
+    }
+}
+
 /// The router under test, on a loopback port.
 struct Service {
     addr: SocketAddr,
@@ -197,6 +281,34 @@ async fn ask(addr: SocketAddr, method: Method, path: &str) -> (StatusCode, Heade
 
 async fn get(addr: SocketAddr, path: &str) -> (StatusCode, HeaderMap, Bytes) {
     ask(addr, Method::GET, path).await
+}
+
+/// Download [`NAR_PATH`] from the peer `b` through the router, sending
+/// `headers`. The body is a `Result`: a download that breaks off is an answer
+/// the tests below assert on.
+async fn download(
+    addr: SocketAddr,
+    headers: &[(header::HeaderName, &str)],
+) -> (StatusCode, HeaderMap, Result<Bytes, hyper::Error>) {
+    let mut request = Request::builder().uri(format!("http://{addr}/peer/b{NAR_PATH}"));
+    for (name, value) in headers {
+        request = request.header(name, *value);
+    }
+    let request = request
+        .body(Full::new(Bytes::new()))
+        .expect("build a request");
+    let exchange = async {
+        let response = client()
+            .request(request)
+            .await
+            .expect("the router always answers");
+        let (parts, body) = response.into_parts();
+        let body = body.collect().await.map(|body| body.to_bytes());
+        (parts.status, parts.headers, body)
+    };
+    timeout(Duration::from_secs(10), exchange)
+        .await
+        .expect("the router ends every download, also one the peer abandoned")
 }
 
 fn content_type(headers: &HeaderMap) -> &str {
@@ -284,13 +396,7 @@ async fn narinfo_with_no_live_peers_is_a_404() {
 
 #[tokio::test]
 async fn a_refused_and_a_hung_peer_still_answer_404_in_time() {
-    let refused = {
-        // Bind a port, then drop the listener: nothing accepts there any more.
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind a to-be-dead peer");
-        listener.local_addr().expect("dead peer address")
-    };
+    let (_reserved, refused) = refusing_port();
     let hung = Mock::start(
         vec![(NARINFO_PATH, Route::ok(NARINFO_TYPE, narinfo()))],
         Some(Duration::from_secs(5)),
@@ -457,4 +563,179 @@ async fn the_peers_filter_hides_a_peer_that_has_the_path() {
 
     let (status, _, _) = get(service.addr, &format!("/peer/b{NAR_PATH}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "filtered out of the proxy");
+}
+
+#[tokio::test]
+async fn a_nar_from_an_unreachable_peer_is_a_404() {
+    let (_reserved, refused) = refusing_port();
+    let service = serve(
+        Config::default(),
+        vec![Upstream {
+            name: "b".to_owned(),
+            base: format!("http://{refused}").parse().expect("peer uri"),
+        }],
+    )
+    .await;
+
+    let (status, _, _) = download(service.addr, &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_nar_the_peer_fails_to_serve_is_a_404() {
+    for status in [
+        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::BAD_GATEWAY,
+        StatusCode::SERVICE_UNAVAILABLE,
+    ] {
+        let peer = Mock::start(
+            vec![(
+                NAR_PATH,
+                Route {
+                    status,
+                    ..Route::default()
+                },
+            )],
+            None,
+        )
+        .await;
+        let service = serve(Config::default(), vec![peer.upstream("b")]).await;
+
+        let (answered, _, _) = download(service.addr, &[]).await;
+        assert_eq!(answered, StatusCode::NOT_FOUND, "the peer said {status}");
+    }
+}
+
+#[tokio::test]
+async fn a_peer_that_never_answers_a_nar_request_is_a_404() {
+    let peer = RawPeer::start(&[], Duration::ZERO, Then::GoSilent).await;
+    let service = serve(
+        Config {
+            nar_stall_timeout_ms: 300,
+            ..Config::default()
+        },
+        vec![peer.upstream("b")],
+    )
+    .await;
+
+    let (status, _, _) = download(service.addr, &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_peer_that_goes_silent_halfway_ends_the_download() {
+    let peer = RawPeer::start(
+        &["HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly the start"],
+        Duration::ZERO,
+        Then::GoSilent,
+    )
+    .await;
+    let service = serve(
+        Config {
+            nar_stall_timeout_ms: 300,
+            ..Config::default()
+        },
+        vec![peer.upstream("b")],
+    )
+    .await;
+
+    let (status, _, body) = download(service.addr, &[]).await;
+    assert_eq!(status, StatusCode::OK, "the headers were already sent");
+    body.expect_err("the half that never came is an error, not a short NAR");
+}
+
+#[tokio::test]
+async fn a_slow_peer_is_not_cut_off() {
+    // Ten bytes, one every 100 ms: the whole download takes about three times
+    // the limit, but no single gap comes near it.
+    let peer = RawPeer::start(
+        &[
+            "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n",
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+        ],
+        Duration::from_millis(100),
+        Then::Close,
+    )
+    .await;
+    let service = serve(
+        Config {
+            nar_stall_timeout_ms: 400,
+            ..Config::default()
+        },
+        vec![peer.upstream("b")],
+    )
+    .await;
+
+    let (status, _, body) = download(service.addr, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.expect("a complete NAR"), "0123456789");
+}
+
+#[tokio::test]
+async fn a_client_that_reads_slowly_is_not_cut_off() {
+    // More than the socket buffers on the way hold, so that the router has to
+    // wait for the client, as it does while Nix unpacks to a slow disk.
+    let nar: Bytes = vec![7u8; 32 * 1024 * 1024].into();
+    let peer = Mock::start(
+        vec![(NAR_PATH, Route::ok("application/x-nix-nar", nar.clone()))],
+        None,
+    )
+    .await;
+    let service = serve(
+        Config {
+            nar_stall_timeout_ms: 200,
+            ..Config::default()
+        },
+        vec![peer.upstream("b")],
+    )
+    .await;
+
+    let request = Request::builder()
+        .uri(format!("http://{}/peer/b{NAR_PATH}", service.addr))
+        .body(Full::new(Bytes::new()))
+        .expect("build a request");
+    let response = client()
+        .request(request)
+        .await
+        .expect("the router always answers");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("the peer was never silent, the client was")
+        .to_bytes();
+    assert_eq!(body.len(), nar.len());
+}
+
+#[tokio::test]
+async fn a_nar_cut_halfway_does_not_look_complete() {
+    for (framing, answer) in [
+        (
+            "with a length",
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly the start",
+        ),
+        // What harmonia sends when it compresses: the length is not known in
+        // advance, and only the missing last chunk says that the body is cut.
+        (
+            "in chunks",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\ne\r\nonly the start\r\n",
+        ),
+    ] {
+        let peer = RawPeer::start(&[answer], Duration::ZERO, Then::Close).await;
+        let service = serve(Config::default(), vec![peer.upstream("b")]).await;
+
+        let (status, _, body) = download(service.addr, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{framing}");
+        assert!(body.is_err(), "{framing}: {body:?}");
+    }
 }
