@@ -35,8 +35,9 @@
 #   checks.x86_64-linux.vm-mesh  three NixOS VMs on a test VLAN: two peers that
 #                                must reach each other over the mesh and by
 #                                name, a port open on the mesh interface and
-#                                nowhere else, and an intruder that must not get
-#                                in.
+#                                nowhere else, a peer without the NixOS firewall
+#                                that irohif's own must guard, and an intruder
+#                                that must not get in.
 #   checks.x86_64-linux.vm-cache two NixOS VMs: one serves its store to the mesh
 #                                with harmonia, the other substitutes a path
 #                                from it through `irohif-cache`. Builds go

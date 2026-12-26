@@ -245,6 +245,13 @@ in
       }
     ];
 
+    # irohif's own firewall filters the mesh interface and nothing else, so
+    # without the NixOS firewall it cannot stand in for the rule that keeps
+    # harmonia's `[::]` off the other networks.
+    warnings = lib.optional (cfg.serve.enable && !config.networking.firewall.enable) ''
+      services.irohif-cache.serve.enable is set, but networking.firewall.enable is false. harmonia listens on every address of this machine, so anyone on any network it is connected to can reach port ${toString cfg.serve.port} and download this machine's /nix/store. Enable networking.firewall, or block the port on every interface but ${config.services.irohif.interface} and lo with a rule of your own.
+    '';
+
     # The mesh is the first substituter, before cache.nixos.org's implicit 40.
     # `mkBefore` rather than `mkForce`: a configuration that lists more
     # substituters adds them after this one, and one that wants a different

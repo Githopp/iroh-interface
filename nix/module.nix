@@ -63,8 +63,12 @@ let
   # module's: the firewall rules below are written against it and an assertion
   # refuses a setting that disagrees.
   #
-  # `"firewall.enabled"` is off because the NixOS firewall guards the interface,
-  # so irohif's own is redundant.
+  # `"firewall.enabled"` is off while something else decides what the mesh may
+  # reach: the NixOS firewall, which guards the interface with the rules below,
+  # so irohif's own is redundant, or `firewall.trusted`, which opens all of it on
+  # purpose. With neither, nothing would stand between the peers and the ports of
+  # this machine, so irohif's own stays on: it drops inbound TCP and UDP and lets
+  # ping through.
   #
   # `"on-demand"` is off, the opposite of the daemon's own default, because a
   # static mesh keeps a connection to every peer in its list — and reconnects in
@@ -75,7 +79,8 @@ let
   # sent it a packet, so a substituter would find no cache to ask, and the first
   # packet to a sleeping peer would pay for the dial.
   daemonSettings = {
-    "firewall.enabled" = "off";
+    "firewall.enabled" =
+      if config.networking.firewall.enable || cfg.firewall.trusted then "off" else "on";
     "on-demand" = "off";
   }
   // cfg.settings
@@ -117,18 +122,24 @@ let
   # first, and either way one client half is all it takes.
   torEnabled = cfg.tor.exitEgress.enable || cfg.tor.transport.enable;
 
-  # Whether this configuration asks for any of the firewall rules the module
-  # writes. They are all `networking.firewall` rules — the UDP port
-  # `openFirewall` opens, the two port lists and the trusted interface — so a
-  # configuration that turns that firewall off is left with rules that do
-  # nothing, and the warning below says so. `services.irohif-cache` publishes its
-  # cache by setting `firewall.allowedTCPPorts`, so a cache served to the mesh
-  # is one of these too, with no separate check.
-  firewallRulesDeclared =
-    cfg.openFirewall
-    || cfg.firewall.allowedTCPPorts != [ ]
-    || cfg.firewall.allowedUDPPorts != [ ]
-    || cfg.firewall.trusted;
+  # Whether this configuration opens ports to the mesh that stay closed all the
+  # same. The two port lists are `networking.firewall` rules, so with that
+  # firewall off they do nothing, and irohif's own firewall drops what arrives
+  # for them; the warning below says so. A configuration that turns irohif's
+  # firewall off too, in any spelling the daemon takes (`parse_bool` in
+  # `src/config/settings.rs`), filters the interface itself or not at all, and
+  # needs no warning. `services.irohif-cache` publishes its cache by setting
+  # `firewall.allowedTCPPorts`, so a cache served to the mesh is one of these
+  # too, with no separate check.
+  portsStayClosed =
+    !config.networking.firewall.enable
+    && !(lib.elem (lib.toLower daemonSettings."firewall.enabled") [
+      "off"
+      "false"
+      "no"
+      "0"
+    ])
+    && (cfg.firewall.allowedTCPPorts != [ ] || cfg.firewall.allowedUDPPorts != [ ]);
 
   # The build the unit runs. A mesh carried over Tor needs the `tor` Cargo
   # feature, which the ordinary build does not have, so the package is rebuilt
@@ -424,6 +435,10 @@ in
         This is how a service is published to the mesh: it listens on `::` (or
         on the mesh addresses), and this list lets the other nodes through the
         NixOS firewall. Nothing else on the machine becomes reachable.
+
+        The list needs `networking.firewall.enable`. With that firewall off, the
+        module warns, and the ports stay closed until `irohif firewall add` opens
+        them.
       '';
     };
 
@@ -477,7 +492,10 @@ in
         option (a setting that disagrees with it is refused, because the
         firewall rules are written against the option). `firewall.enabled`
         defaults to `"off"` because the NixOS firewall guards the interface
-        instead of irohif's own. `on-demand` defaults to `"off"` — the opposite
+        instead of irohif's own — and to `"on"` when `networking.firewall.enable`
+        is false, so that the mesh is never left without a firewall unasked. Set
+        it to `"off"` there if you filter the interface with rules of your own.
+        `on-demand` defaults to `"off"` — the opposite
         of the daemon's own default — because a static mesh holds a connection
         to every peer and reconnects in the background, which is what lets `irohif
         status` (and `services.irohif-cache`) tell who is online; with on-demand
@@ -646,11 +664,10 @@ in
     # Two configurations that work until a packet has to cross a firewall, and
     # that nothing else would report.
     warnings =
-      # The rules this module writes are `networking.firewall` rules, and the
-      # daemon's own firewall is off in their favour — so with the NixOS
-      # firewall off there is no guard on the mesh interface at all.
-      lib.optional (!config.networking.firewall.enable && firewallRulesDeclared) ''
-        services.irohif is set to open the mesh's firewall — openFirewall, firewall.allowedTCPPorts, firewall.allowedUDPPorts or firewall.trusted — but networking.firewall.enable is false, so none of those rules is applied, and with the daemon's own firewall off as well ("firewall.enabled" = "off") the mesh interface is unfiltered: every port on this machine is reachable from every peer in mesh.peers. Either enable networking.firewall, which is what makes these rules real, or set services.irohif.settings."firewall.enabled" = "on" and manage the mesh interface with `irohif firewall` rules at runtime — which is not declarative, and does not follow this configuration.
+      # The port lists are `networking.firewall` rules. With that firewall off,
+      # irohif's own is on instead, and it does not know the lists.
+      lib.optional portsStayClosed ''
+        services.irohif.firewall.allowedTCPPorts or allowedUDPPorts is set, but networking.firewall.enable is false, so those ports stay closed to the mesh: they are rules of the NixOS firewall, and irohif's own firewall, which is on instead, does not know them. Either enable networking.firewall; or open each port once on this machine with `irohif firewall add in allow --proto tcp --port <port>`, which the daemon keeps across restarts; or, if you filter ${cfg.interface} with rules of your own, set services.irohif.settings."firewall.enabled" = "off".
       ''
       # Mullvad's firewall is not the NixOS one: it drops what it does not
       # route into its tunnel, and `mullvad.enable` is the option that lets the

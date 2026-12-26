@@ -240,8 +240,9 @@ in
     };
 
     # Node settings, by the name `irohif config` gives them. Values are strings.
-    # `interface`, `firewall.enabled` (off) and `on-demand` (off) are set by the
-    # module unless overridden here; every other key it omits is a default.
+    # `interface`, `firewall.enabled` (off while networking.firewall is on) and
+    # `on-demand` (off) are set by the module unless overridden here; every other
+    # key it omits is a default.
     settings = {
       mdns = "on";
       dns = "on";
@@ -327,9 +328,13 @@ cover the interface. Setting it back to `"on"` adds rule-by-rule filtering with
 `firewall.reject`.
 
 **Important:** these per-interface rules are part of `networking.firewall`. With
-`networking.firewall.enable = false` they do nothing, and irohif's own firewall
-is off as well, so the mesh is unfiltered. The module warns when any of these
-options is set in that configuration.
+`networking.firewall.enable = false` they do nothing, so the module leaves irohif's
+own firewall on instead: it drops inbound TCP and UDP from the mesh and lets ping
+through. Ports in `allowedTCPPorts` and `allowedUDPPorts` then stay closed, and
+the module warns about them. Open each one once with
+`irohif firewall add in allow --proto tcp --port <port>`; the daemon keeps the
+rule. If you filter the mesh interface with rules of your own, set
+`settings."firewall.enabled" = "off"`.
 
 **Mullvad.** Mullvad's firewall drops every packet that does not go through its
 tunnel, and its local network sharing allows private ranges only, so the mesh
@@ -455,7 +460,9 @@ follows the mesh as peers come and go; `peers` pins it to a fixed subset if a
 peer is slow, metered or less trusted. `serve.enable` is the other half: harmonia
 publishes this machine's own `/nix/store` on its mesh address, signing narinfos
 with `serve.signKeyPaths`, and the peers accept them because they list the
-matching public key in `trustedPublicKeys`.
+matching public key in `trustedPublicKeys`. harmonia listens on every address, and
+the NixOS firewall is what limits it to the mesh; the module warns when that
+firewall is off.
 
 **Future.** There is no load spreading: the first peer to answer wins, so the
 same fast peer serves every path it has while the others are asked anyway. Per
@@ -557,10 +564,10 @@ list, and nothing in a running mesh can change it. They are hidden from
 - **Every node must run the same release.** The mesh protocol is version 1 and
   older versions are no longer spoken: an older peer fails the ALPN handshake
   rather than half-decoding frames.
-- **The firewall rules need the NixOS firewall.** With
-  `networking.firewall.enable = false`, the per-interface rules do nothing and
-  the mesh interface is unfiltered. The module warns when the options that would
-  have written those rules are set anyway.
+- **The port options need the NixOS firewall.** With
+  `networking.firewall.enable = false`, `firewall.allowedTCPPorts` and
+  `.allowedUDPPorts` open nothing, and irohif's own firewall keeps the mesh out.
+  The module warns when ports are declared anyway.
 - **The cache shares results, not work in progress.** A peer serves a path once it
   is built. Two machines that build the same thing at the same time both build it.
 
@@ -582,7 +589,7 @@ tests, which are x86_64-linux only:
 
 | Check | What it proves |
 |---|---|
-| `nix build .#checks.x86_64-linux.vm-mesh` | Three VMs: two peers reach each other over the mesh by address and by `beta.home.iroh`, a port opened on the mesh interface is closed on the LAN, and a third VM with the same mesh name but no listing in the others' peer lists gets in nowhere. |
+| `nix build .#checks.x86_64-linux.vm-mesh` | Three VMs: two peers reach each other over the mesh by address and by `beta.home.iroh`, a port opened on the mesh interface is closed on the LAN, a peer without the NixOS firewall is still guarded by irohif's own, and a third VM with the same mesh name but no listing in the others' peer lists gets in nowhere. |
 | `nix build .#checks.x86_64-linux.vm-cache` | Two VMs: one serves its store with harmonia, the other substitutes a path from it through `irohif-cache`, compressed. A build goes through when the serving peer drops off in the middle of a download and when it is gone altogether, and Nix uses the peer again once it is back. |
 | `nix build .#checks.x86_64-linux.vm-exit` | Three VMs on two VLANs: a client's internet traffic leaves through the gateway's uplink (the far end reports the gateway's address), the runtime switch away and back works, and Tor egress reaches a fake TransPort on the gateway. |
 | `nix build .#checks.x86_64-linux.vm-tor` | Nine VMs on one VLAN: two peers reach each other over the Tor transport — onion services dialled through a private Tor network (three directory authorities, four relays) the test brings itself, since the sandbox has no internet — while their VLAN firewalls let only the Tor VMs through, so no direct packet and no mDNS reaches the other peer. |

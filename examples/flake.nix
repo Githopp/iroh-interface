@@ -281,7 +281,8 @@
             # fails the daemon at startup instead of being ignored.
             #
             # `interface` belongs to the option above, `firewall.enabled`
-            # defaults to "off" (the NixOS firewall guards the interface) and
+            # defaults to "off" (the NixOS firewall guards the interface; it is
+            # "on" where `networking.firewall.enable` is false) and
             # `on-demand` defaults to "off" (a static mesh holds a connection
             # to every peer, which is what lets `irohif status` — and `irohif-cache`
             # — say who is online). Those three are the module's; override any
@@ -376,9 +377,10 @@
 
           # `networking.firewall.enable`: the mesh-interface rules above are
           # `networking.firewall.interfaces.<interface>` rules, and turning
-          # this firewall off silently turns them off with it — the mesh
-          # interface is then unfiltered. The module's own userspace firewall
-          # is off in favour of these, so this is the only guard there is.
+          # this firewall off turns them off with it. irohif's own firewall then
+          # stays on in its place and keeps every port closed to the mesh, port
+          # 22 above included, until `irohif firewall add` opens it. The module
+          # warns about that.
           networking.firewall.enable = true;
         };
     in

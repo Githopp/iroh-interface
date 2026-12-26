@@ -10,7 +10,8 @@
 # What the test also pins is the module's shape rather than the daemon's
 # behaviour: the interface is the one the `interface` option names, the address
 # `irohif addr` prints for a key is the address Nix computed for that key, a port in
-# `firewall.allowedTCPPorts` is reachable over the mesh and closed on the LAN.
+# `firewall.allowedTCPPorts` is reachable over the mesh and closed on the LAN — and
+# a machine without the NixOS firewall, which alpha is, still has one on the mesh.
 #
 # The keys under `keys/` are throwaway test vectors, committed on purpose: they
 # identify three VMs that exist only inside this test.
@@ -43,6 +44,19 @@ let
 
   alphaAddress = addressOf "alpha";
   betaAddress = addressOf "beta";
+
+  # A web server on every address of the machine, so that nothing but a firewall
+  # decides who reaches it.
+  webServer = {
+    systemd.services.mesh-http = {
+      description = "the file the mesh test fetches";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.python3}/bin/python3 -m http.server 8080 --bind ::";
+        WorkingDirectory = pkgs.writeTextDir "hello" "mesh-ok";
+      };
+    };
+  };
 
   # A node of the test mesh: the module under test, its own key as the node
   # identity, the peers it knows about, and the key files the test script reads.
@@ -109,13 +123,23 @@ pkgs.testers.runNixOSTest {
   name = "irohif-mesh";
 
   nodes = {
-    alpha = meshNode {
-      key = ./keys/alpha;
-      peers = [
-        "alpha"
-        "beta"
-      ];
-    };
+    alpha = lib.mkMerge [
+      (meshNode {
+        key = ./keys/alpha;
+        peers = [
+          "alpha"
+          "beta"
+        ];
+      })
+      webServer
+
+      {
+        # No NixOS firewall, and a port declared as if there were one: the
+        # module has to warn, and the port has to stay closed to the mesh.
+        networking.firewall.enable = false;
+        services.irohif.firewall.allowedTCPPorts = [ 8080 ];
+      }
+    ];
 
     beta = lib.mkMerge [
       (meshNode {
@@ -125,20 +149,12 @@ pkgs.testers.runNixOSTest {
           "beta"
         ];
       })
+      webServer
 
       {
         # A service only the mesh may reach: the module opens 8080 on the mesh
         # interface, and the NixOS firewall keeps it closed everywhere else.
         services.irohif.firewall.allowedTCPPorts = [ 8080 ];
-
-        systemd.services.mesh-http = {
-          description = "the file the mesh test fetches";
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig = {
-            ExecStart = "${pkgs.python3}/bin/python3 -m http.server 8080 --bind ::";
-            WorkingDirectory = pkgs.writeTextDir "hello" "mesh-ok";
-          };
-        };
       }
     ];
 
@@ -159,7 +175,12 @@ pkgs.testers.runNixOSTest {
     let
       # The file the daemon on alpha is started with, from the module.
       alphaConfigFile = nodes.alpha.services.irohif.configFile;
+
+      # Whether the module says about `node` that its declared ports stay closed.
+      warnsAboutPorts = node: lib.any (lib.hasInfix "those ports stay closed") node.warnings;
     in
+    assert warnsAboutPorts nodes.alpha;
+    assert !warnsAboutPorts nodes.beta;
     ''
       import datetime as dt
       import json
@@ -196,6 +217,17 @@ pkgs.testers.runNixOSTest {
       # The same port on beta's LAN address is closed: the interface option
       # narrows the rule, it does not open the port to the network.
       alpha.fail("curl -sf --max-time 5 http://beta:8080/hello")
+
+      # alpha has no NixOS firewall, so irohif's own has to stand in for it: ping
+      # went through above, and the web server that listens on every address is
+      # out of reach until the command the warning names opens its port.
+      alpha.wait_until_succeeds("curl -sf http://[::1]:8080/hello | grep mesh-ok", timeout=timeout)
+      beta.fail("curl -sf --max-time 5 http://[${alphaAddress}]:8080/hello")
+      alpha.succeed("irohif firewall add in allow --proto tcp --port 8080")
+      beta.wait_until_succeeds(
+          "curl -sf --max-time 5 http://[${alphaAddress}]:8080/hello | grep mesh-ok",
+          timeout=timeout,
+      )
 
       # Magic DNS: `<peer>.<mesh>.iroh`, answered by systemd-resolved.
       alpha.wait_until_succeeds("ping -6 -c1 -W2 beta.home.iroh", timeout=timeout)
