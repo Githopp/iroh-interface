@@ -32,7 +32,9 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use futures::StreamExt as _;
 use futures::stream::{self, FuturesUnordered};
-use http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header};
+use http::{
+    HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri, header,
+};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::Incoming;
@@ -86,6 +88,21 @@ type ResBody = BoxBody<Bytes, BoxError>;
 /// A narinfo is a handful of lines. A peer that streams more than this is
 /// either broken or hostile; buffering it would be a memory leak per request.
 const MAX_NARINFO: usize = 1024 * 1024;
+
+/// What Nix says about a NAR request that the peer has to know. Without
+/// `Accept-Encoding` the peer sends the NAR uncompressed, more than twice the
+/// bytes over the mesh; `Range` is how Nix resumes a download.
+static NAR_REQUEST_HEADERS: [HeaderName; 2] = [header::ACCEPT_ENCODING, header::RANGE];
+
+/// What the peer says about a NAR that Nix has to know to read the bytes: they
+/// pass through as they are, so their encoding and range have to come along.
+static NAR_RESPONSE_HEADERS: [HeaderName; 5] = [
+    header::CONTENT_TYPE,
+    header::CONTENT_LENGTH,
+    header::CONTENT_ENCODING,
+    header::ACCEPT_RANGES,
+    header::CONTENT_RANGE,
+];
 
 /// The always-up substituter in front of the mesh.
 pub struct Router<S: PeerSource> {
@@ -153,7 +170,8 @@ impl<S: PeerSource> Router<S> {
         } else if let Some(hash) = narinfo_hash(&path) {
             self.narinfo(&method, hash).await
         } else if let Some(rest) = path.strip_prefix("/peer/") {
-            self.proxy_request(&method, rest, query.as_deref()).await
+            self.proxy_request(&method, rest, query.as_deref(), request.headers())
+                .await
         } else {
             tracing::debug!(%path, "not found");
             plain(StatusCode::NOT_FOUND, Bytes::new())
@@ -267,6 +285,7 @@ impl<S: PeerSource> Router<S> {
         method: &Method,
         rest: &str,
         query: Option<&str>,
+        headers: &HeaderMap,
     ) -> Response<ResBody> {
         let Some((name, path)) = rest.split_once('/') else {
             tracing::debug!("peer request without a path");
@@ -294,7 +313,7 @@ impl<S: PeerSource> Router<S> {
                 return plain(StatusCode::NOT_FOUND, Bytes::new());
             }
         };
-        let request = match Request::builder()
+        let mut request = match Request::builder()
             .method(Method::GET)
             .uri(uri)
             .body(Full::new(Bytes::new()))
@@ -305,6 +324,7 @@ impl<S: PeerSource> Router<S> {
                 return plain(StatusCode::NOT_FOUND, Bytes::new());
             }
         };
+        copy_headers(&NAR_REQUEST_HEADERS, headers, request.headers_mut());
 
         let response = match timeout(self.stall, self.client.request(request)).await {
             Ok(Ok(response)) => response,
@@ -354,11 +374,11 @@ fn stream_upstream(
     };
     let mut response = Response::new(body);
     *response.status_mut() = parts.status;
-    for name in [header::CONTENT_TYPE, header::CONTENT_LENGTH] {
-        if let Some(value) = parts.headers.get(&name) {
-            response.headers_mut().insert(name, value.clone());
-        }
-    }
+    copy_headers(
+        &NAR_RESPONSE_HEADERS,
+        &parts.headers,
+        response.headers_mut(),
+    );
     response
 }
 
@@ -381,6 +401,15 @@ fn relay(body: Incoming, peer: String, stall: Duration) -> ResBody {
         Err(err)
     });
     BodyExt::boxed(StreamBody::new(frames))
+}
+
+/// Copy the headers in `names` from one message to another.
+fn copy_headers(names: &[HeaderName], from: &HeaderMap, to: &mut HeaderMap) {
+    for name in names {
+        for value in from.get_all(name) {
+            to.append(name, value.clone());
+        }
+    }
 }
 
 /// Read a narinfo body, refusing one larger than [`MAX_NARINFO`].

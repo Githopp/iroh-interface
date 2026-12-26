@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -170,9 +171,11 @@ enum Then {
 }
 
 /// A peer cache that writes raw bytes, for what a well-behaved server never
-/// does: stop halfway through a body, or go silent.
+/// does: stop halfway through a body, or go silent. It also keeps the requests
+/// it was sent, so a test can assert on what the router forwarded.
 struct RawPeer {
     addr: SocketAddr,
+    requests: Arc<Mutex<Vec<String>>>,
     task: JoinHandle<()>,
 }
 
@@ -190,12 +193,15 @@ impl RawPeer {
             .expect("bind a raw peer");
         let addr = listener.local_addr().expect("raw peer address");
         let parts: Vec<String> = parts.iter().map(|part| (*part).to_owned()).collect();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
         let task = tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     continue;
                 };
                 let parts = parts.clone();
+                let seen = Arc::clone(&seen);
                 tokio::spawn(async move {
                     let mut head = Vec::new();
                     let mut chunk = [0u8; 1024];
@@ -205,6 +211,8 @@ impl RawPeer {
                             Ok(read) => head.extend_from_slice(&chunk[..read]),
                         }
                     }
+                    let head = String::from_utf8_lossy(&head).to_lowercase();
+                    seen.lock().expect("the request log").push(head);
                     for part in parts {
                         tokio::time::sleep(pause).await;
                         if stream.write_all(part.as_bytes()).await.is_err() {
@@ -218,7 +226,11 @@ impl RawPeer {
                 });
             }
         });
-        Self { addr, task }
+        Self {
+            addr,
+            requests,
+            task,
+        }
     }
 
     fn upstream(&self, name: &str) -> Upstream {
@@ -226,6 +238,13 @@ impl RawPeer {
             name: name.to_owned(),
             base: format!("http://{}", self.addr).parse().expect("peer uri"),
         }
+    }
+
+    /// The one request the peer was sent, in lowercase.
+    fn request(&self) -> String {
+        let requests = self.requests.lock().expect("the request log");
+        assert_eq!(requests.len(), 1, "one request: {requests:?}");
+        requests[0].clone()
     }
 }
 
@@ -738,4 +757,86 @@ async fn a_nar_cut_halfway_does_not_look_complete() {
         assert_eq!(status, StatusCode::OK, "{framing}");
         assert!(body.is_err(), "{framing}: {body:?}");
     }
+}
+
+#[tokio::test]
+async fn a_nar_stays_compressed_on_its_way_through() {
+    // The router never looks inside a NAR, so the body need not be real zstd.
+    let peer = RawPeer::start(
+        &[
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-nix-archive\r\n\
+           Content-Encoding: zstd\r\nContent-Length: 10\r\n\r\ncompressed",
+        ],
+        Duration::ZERO,
+        Then::Close,
+    )
+    .await;
+    let service = serve(Config::default(), vec![peer.upstream("b")]).await;
+
+    let (status, headers, body) = download(
+        service.addr,
+        &[(header::ACCEPT_ENCODING, "deflate, gzip, br, zstd")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(header::CONTENT_ENCODING)
+            .expect("without it Nix would unpack compressed bytes as a NAR"),
+        "zstd"
+    );
+    assert_eq!(body.expect("a complete NAR"), "compressed");
+    let request = peer.request();
+    assert!(
+        request.contains("accept-encoding: deflate, gzip, br, zstd\r\n"),
+        "the peer is told what Nix can unpack: {request}"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_is_not_asked_to_compress_for_a_client_that_cannot_unpack() {
+    let peer = RawPeer::start(
+        &["HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplain"],
+        Duration::ZERO,
+        Then::Close,
+    )
+    .await;
+    let service = serve(Config::default(), vec![peer.upstream("b")]).await;
+
+    let (status, headers, body) = download(service.addr, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(body.expect("a complete NAR"), "plain");
+    let request = peer.request();
+    assert!(!request.contains("accept-encoding"), "{request}");
+}
+
+#[tokio::test]
+async fn a_resumed_download_reaches_the_peer_as_a_range() {
+    let peer = RawPeer::start(
+        &["HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\n\
+           Content-Range: bytes 5-9/10\r\nContent-Length: 5\r\n\r\n56789"],
+        Duration::ZERO,
+        Then::Close,
+    )
+    .await;
+    let service = serve(Config::default(), vec![peer.upstream("b")]).await;
+
+    let (status, headers, body) = download(service.addr, &[(header::RANGE, "bytes=5-")]).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        headers
+            .get(header::CONTENT_RANGE)
+            .expect("which part it is"),
+        "bytes 5-9/10"
+    );
+    assert_eq!(
+        headers
+            .get(header::ACCEPT_RANGES)
+            .expect("Nix resumes only when the cache says it can"),
+        "bytes"
+    );
+    assert_eq!(body.expect("a complete part"), "56789");
+    let request = peer.request();
+    assert!(request.contains("range: bytes=5-\r\n"), "{request}");
 }
