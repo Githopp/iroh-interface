@@ -58,6 +58,11 @@ pub struct Config {
     /// never cut off.
     #[serde(default = "default_nar_stall_timeout_ms")]
     pub nar_stall_timeout_ms: u64,
+    /// How long a peer that missed an answer is left out of the narinfo lookups,
+    /// at most, in milliseconds. It is asked again sooner when it answers sooner.
+    /// 0 asks every peer every time.
+    #[serde(default = "default_silent_peer_pause_ms")]
+    pub silent_peer_pause_ms: u64,
     /// Fixed peer list, used instead of asking the daemon whenever it is
     /// non-empty. Empty (the default) means the peers come from the daemon.
     #[serde(default)]
@@ -99,6 +104,11 @@ impl Config {
     pub fn nar_stall_timeout(&self) -> Duration {
         Duration::from_millis(self.nar_stall_timeout_ms)
     }
+
+    /// The longest time a silent peer is left out of the lookups.
+    pub fn silent_peer_pause(&self) -> Duration {
+        Duration::from_millis(self.silent_peer_pause_ms)
+    }
 }
 
 impl Default for Config {
@@ -112,6 +122,7 @@ impl Default for Config {
             socket: None,
             narinfo_timeout_ms: default_narinfo_timeout_ms(),
             nar_stall_timeout_ms: default_nar_stall_timeout_ms(),
+            silent_peer_pause_ms: default_silent_peer_pause_ms(),
             static_peers: Vec::new(),
         }
     }
@@ -140,6 +151,14 @@ fn default_nar_stall_timeout_ms() -> u64 {
     30_000
 }
 
+/// The mesh takes about 30 seconds to notice a machine that vanished. With this
+/// pause only two or three lookups wait for it in that time, instead of all. It
+/// is a limit at all so that a peer is never left out for good because it does
+/// not answer the one question the router asks meanwhile.
+fn default_silent_peer_pause_ms() -> u64 {
+    10_000
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +175,7 @@ mod tests {
         assert_eq!(config.narinfo_timeout_ms, 2000);
         assert_eq!(config.narinfo_timeout(), Duration::from_millis(2000));
         assert_eq!(config.nar_stall_timeout(), Duration::from_secs(30));
+        assert_eq!(config.silent_peer_pause(), Duration::from_secs(10));
         assert!(config.static_peers.is_empty());
     }
 

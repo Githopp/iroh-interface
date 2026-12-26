@@ -128,7 +128,9 @@ in
         peer that is connected but wedged (a hung cache, a stalled TCP window
         over the mesh) costs this much and no more before the router stops
         waiting on it and moves on; when no peer answers in time, the path is a
-        404 and Nix tries the next substituter.
+        404 and Nix tries the next substituter. The peer is then left out until
+        it answers again, for 10 seconds at most, so that not every lookup of a
+        build waits for it.
 
         The budget is per peer, and the peers are asked concurrently, so this is
         also the worst case for one lookup: 2000 is a couple of round trips over

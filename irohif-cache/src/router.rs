@@ -10,6 +10,9 @@
 //! - A narinfo is asked of every live upstream at once and the first `200`
 //!   wins. Sequentially, a single slow peer would add its latency to every
 //!   build step.
+//! - A peer that misses an answer is left out of the lookups until it answers
+//!   again. A machine that loses its network does not say so, and the mesh needs
+//!   half a minute to notice; without this, every lookup would wait for it.
 //! - Whatever no peer has, or no peer could deliver, is a `404`, never a `5xx`,
 //!   for a narinfo and a NAR alike. Nix treats `404` as "not here" and moves on
 //!   to the next substituter or builds the path. It retries an error, and then
@@ -23,9 +26,10 @@
 //!   *during* a NAR cannot become a `404` any more: the download breaks off, and
 //!   Nix needs its `fallback` setting to build the path instead.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -44,7 +48,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::net::TcpListener;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use crate::config::Config;
 
@@ -104,14 +108,20 @@ static NAR_RESPONSE_HEADERS: [HeaderName; 5] = [
     header::CONTENT_RANGE,
 ];
 
+/// The client the router asks the peers with.
+type PeerClient = Client<HttpConnector, Full<Bytes>>;
+
 /// The always-up substituter in front of the mesh.
 pub struct Router<S: PeerSource> {
     config: Config,
     source: S,
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: PeerClient,
     timeout: Duration,
     /// The longest silence of a peer that a NAR download survives.
     stall: Duration,
+    /// The names of the peers that missed an answer and are left out of the
+    /// lookups for now, see [`Router::leave_out`].
+    silent: Arc<Mutex<HashSet<String>>>,
 }
 
 impl<S: PeerSource> Router<S> {
@@ -130,6 +140,7 @@ impl<S: PeerSource> Router<S> {
             client,
             timeout,
             stall,
+            silent: Arc::default(),
         }
     }
 
@@ -201,7 +212,11 @@ impl<S: PeerSource> Router<S> {
     }
 
     async fn narinfo(&self, method: &Method, hash: &str) -> Response<ResBody> {
-        let peers = self.live_peers().await;
+        let mut peers = self.live_peers().await;
+        {
+            let silent = self.silent.lock().unwrap();
+            peers.retain(|peer| !silent.contains(&peer.name));
+        }
         if peers.is_empty() {
             tracing::debug!(hash, "narinfo miss: no live peers to ask");
             return plain(StatusCode::NOT_FOUND, Bytes::new());
@@ -240,38 +255,60 @@ impl<S: PeerSource> Router<S> {
     }
 
     /// Ask one peer for one narinfo, giving up after the configured budget. Any
-    /// failure — timeout, refused connection, `404` — is the same as no answer.
+    /// failure — timeout, refused connection, `404` — is a miss for this lookup.
+    /// A timeout also keeps the next lookups from waiting for the same peer.
     async fn lookup(&self, upstream: &Upstream, hash: &str) -> Option<(String, String)> {
-        match timeout(self.timeout, self.fetch_narinfo(upstream, hash)).await {
-            Ok(Ok(body)) => Some((upstream.name.clone(), body)),
-            Ok(Err(err)) => {
+        match in_time(self.timeout, fetch_narinfo(&self.client, upstream, hash)).await {
+            Some(Ok(body)) => Some((upstream.name.clone(), body)),
+            Some(Err(err)) => {
                 tracing::debug!(peer = %upstream.name, error = %err, "narinfo lookup failed");
                 None
             }
-            Err(_) => {
+            None => {
                 tracing::debug!(peer = %upstream.name, "narinfo lookup timed out");
+                self.leave_out(upstream, hash);
                 None
             }
         }
     }
 
-    async fn fetch_narinfo(&self, upstream: &Upstream, hash: &str) -> anyhow::Result<String> {
-        let uri = join_uri(&upstream.base, &format!("{hash}.narinfo"))?;
-        let request = Request::builder()
-            .method(Method::GET)
-            .uri(uri)
-            .body(Full::new(Bytes::new()))
-            .context("building a narinfo request")?;
-        let response = self
-            .client
-            .request(request)
-            .await
-            .context("requesting a narinfo")?;
-        if response.status() != StatusCode::OK {
-            anyhow::bail!("upstream answered {}", response.status());
+    /// Leave a peer that did not answer the lookup of `hash` out of the next ones
+    /// until it answers, for [`Config::silent_peer_pause`] at most.
+    ///
+    /// The pause must not outlast the silence. What the router answers without
+    /// the peer is a miss, Nix remembers it, and builds what the peer has. So
+    /// the router repeats the lookup in the background, and a network that drops
+    /// out for a moment costs that moment, not the whole pause. It has to be the
+    /// same question: a cache that is stuck on its store still answers easier
+    /// ones, such as `nix-cache-info`.
+    fn leave_out(&self, peer: &Upstream, hash: &str) {
+        let pause = self.config.silent_peer_pause();
+        if pause.is_zero() {
+            return;
         }
-        let body = read_narinfo(response.into_body()).await?;
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        if !self.silent.lock().unwrap().insert(peer.name.clone()) {
+            // A lookup at the same time was faster, and is asking already.
+            return;
+        }
+        tracing::info!(peer = %peer.name, "the peer does not answer, leaving it out for up to {pause:?}");
+
+        let (silent, client) = (Arc::clone(&self.silent), self.client.clone());
+        let (peer, hash, budget) = (peer.clone(), hash.to_owned(), self.timeout);
+        tokio::spawn(async move {
+            // Every attempt that fails takes the whole budget, so this loop
+            // needs no sleep of its own.
+            let answer = async {
+                while in_time(budget, fetch_narinfo(&client, &peer, &hash))
+                    .await
+                    .is_none()
+                {}
+            };
+            let answered = timeout(pause, answer).await.is_ok();
+            silent.lock().unwrap().remove(&peer.name);
+            if answered {
+                tracing::info!(peer = %peer.name, "the peer answers again");
+            }
+        });
     }
 
     /// Serve `/peer/<name>/<rest>`: look the peer up, then stream its response
@@ -356,6 +393,39 @@ impl<S: PeerSource> Router<S> {
             .filter(|upstream| self.config.peers.contains(&upstream.name))
             .collect()
     }
+}
+
+/// Run one exchange with a peer. `None` means that the peer was silent for the
+/// whole `budget`. An error that comes sooner, such as a refused connection, is
+/// an answer: it costs no time, so there is no reason to stop asking.
+async fn in_time<T>(budget: Duration, exchange: impl Future<Output = T>) -> Option<T> {
+    let started = Instant::now();
+    let outcome = timeout(budget, exchange).await.ok()?;
+    // The connector gives up on a connection after the same time, and its error
+    // can win the race against the timeout above.
+    (started.elapsed() < budget).then_some(outcome)
+}
+
+async fn fetch_narinfo(
+    client: &PeerClient,
+    upstream: &Upstream,
+    hash: &str,
+) -> anyhow::Result<String> {
+    let uri = join_uri(&upstream.base, &format!("{hash}.narinfo"))?;
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .body(Full::new(Bytes::new()))
+        .context("building a narinfo request")?;
+    let response = client
+        .request(request)
+        .await
+        .context("requesting a narinfo")?;
+    if response.status() != StatusCode::OK {
+        anyhow::bail!("upstream answered {}", response.status());
+    }
+    let body = read_narinfo(response.into_body()).await?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Pass the response of `peer` through, streaming the body. A `HEAD` gets the

@@ -430,8 +430,9 @@ is always up, in front of the peers that are:
   configured `priority`, so Nix never waits on a peer to decide the cache is
   healthy.
 - A narinfo request is fanned out to every live peer's cache at once and the
-  first `200` wins; a peer that is slow or wedged costs at most `narinfoTimeout`
-  and is then dropped from the race.
+  first `200` wins; a peer that is slow or wedged costs at most `narinfoTimeout`.
+  A peer that missed an answer is then left out until it answers again, for 10
+  seconds at most.
 - A path no peer has, or that its peer cannot deliver, is a `404`, which Nix reads
   as "not here, try the next substituter" — not a `5xx`, which would fail the
   build.
@@ -445,7 +446,7 @@ What Nix makes of a peer that comes and goes:
 |---|---|
 | No peer is online | The router answers `404` at once, and Nix goes on to `cache.nixos.org` or builds. No error, no waiting. |
 | A peer shuts down | Its daemon says goodbye, and the router stops asking it at once. |
-| A peer vanishes without a word | The daemon notices after 30 to 35 seconds. Until then every lookup waits for `narinfoTimeout`. |
+| A peer vanishes without a word | The daemon notices after 30 to 35 seconds. Until then the router waits `narinfoTimeout` for the peer once every 10 seconds, not on every lookup. |
 | A peer vanishes during a download | The router ends the download after 30 seconds of silence. Nix prints an error, goes on to the next cache or builds the path, and leaves the router alone for 60 seconds. |
 | A peer comes back, or finishes a build | Nix remembers a miss for 60 seconds, then it asks again. |
 

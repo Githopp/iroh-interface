@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ use tokio::time::timeout;
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NARINFO_PATH: &str = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo";
+const OTHER_NARINFO_PATH: &str = "/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo";
 const NARINFO_TYPE: &str = "text/x-nix-narinfo";
 const NAR_PATH: &str = "/nar/xyz.nar.xz";
 
@@ -176,6 +178,9 @@ enum Then {
 struct RawPeer {
     addr: SocketAddr,
     requests: Arc<Mutex<Vec<String>>>,
+    /// While set, a narinfo lookup is taken and never answered. Other requests
+    /// are, as by a cache that is stuck on its store.
+    silent: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -195,6 +200,8 @@ impl RawPeer {
         let parts: Vec<String> = parts.iter().map(|part| (*part).to_owned()).collect();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
+        let silent = Arc::new(AtomicBool::new(false));
+        let mute = Arc::clone(&silent);
         let task = tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -202,6 +209,7 @@ impl RawPeer {
                 };
                 let parts = parts.clone();
                 let seen = Arc::clone(&seen);
+                let mute = Arc::clone(&mute);
                 tokio::spawn(async move {
                     let mut head = Vec::new();
                     let mut chunk = [0u8; 1024];
@@ -212,7 +220,11 @@ impl RawPeer {
                         }
                     }
                     let head = String::from_utf8_lossy(&head).to_lowercase();
+                    let lookup = head.contains(".narinfo ");
                     seen.lock().expect("the request log").push(head);
+                    if lookup && mute.load(Ordering::SeqCst) {
+                        std::future::pending::<()>().await;
+                    }
                     for part in parts {
                         tokio::time::sleep(pause).await;
                         if stream.write_all(part.as_bytes()).await.is_err() {
@@ -229,8 +241,33 @@ impl RawPeer {
         Self {
             addr,
             requests,
+            silent,
             task,
         }
+    }
+
+    /// Answer with `body`, but no narinfo lookup until told so.
+    async fn silent(body: &str) -> Self {
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let peer = Self::start(&[&answer], Duration::ZERO, Then::Close).await;
+        peer.go_silent(true);
+        peer
+    }
+
+    fn go_silent(&self, silent: bool) {
+        self.silent.store(silent, Ordering::SeqCst);
+    }
+
+    /// How often the peer was asked for `path`.
+    fn requests_for(&self, path: &str) -> usize {
+        let requests = self.requests.lock().expect("the request log");
+        requests
+            .iter()
+            .filter(|request| request.starts_with(&format!("get {path} ")))
+            .count()
     }
 
     fn upstream(&self, name: &str) -> Upstream {
@@ -446,6 +483,104 @@ async fn a_refused_and_a_hung_peer_still_answer_404_in_time() {
         elapsed < budget + Duration::from_secs(1),
         "answered in {elapsed:?}, budget {budget:?}"
     );
+}
+
+/// A router that waits `budget` for a narinfo and leaves a silent peer out for
+/// `pause` at most.
+async fn serve_with_pause(budget: Duration, pause: Duration, peer: &RawPeer) -> Service {
+    serve(
+        Config {
+            narinfo_timeout_ms: budget.as_millis() as u64,
+            silent_peer_pause_ms: pause.as_millis() as u64,
+            ..Config::default()
+        },
+        vec![peer.upstream("b")],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lookups_wait_only_once_for_a_silent_peer() {
+    let peer = RawPeer::silent(&narinfo()).await;
+    let budget = Duration::from_millis(500);
+    let service = serve_with_pause(budget, Duration::from_secs(60), &peer).await;
+
+    let started = Instant::now();
+    let (status, _, _) = get(service.addr, NARINFO_PATH).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(started.elapsed() >= budget, "the first lookup waits");
+
+    let started = Instant::now();
+    for _ in 0..20 {
+        let (status, _, _) = get(service.addr, OTHER_NARINFO_PATH).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let elapsed = started.elapsed();
+    assert!(elapsed < 4 * budget, "the next 20 do not: {elapsed:?}");
+    assert_eq!(peer.requests_for(OTHER_NARINFO_PATH), 0);
+}
+
+#[tokio::test]
+async fn a_silent_peer_is_asked_again_as_soon_as_it_answers() {
+    let peer = RawPeer::silent(&narinfo()).await;
+    let pause = Duration::from_secs(60);
+    let service = serve_with_pause(Duration::from_millis(200), pause, &peer).await;
+    let (status, _, _) = get(service.addr, NARINFO_PATH).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    peer.go_silent(false);
+    let back = async {
+        while get(service.addr, NARINFO_PATH).await.0 != StatusCode::OK {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), back)
+        .await
+        .expect("the peer is back long before the pause is over");
+}
+
+#[tokio::test]
+async fn a_silent_peer_is_asked_again_after_the_pause() {
+    let peer = RawPeer::silent(&narinfo()).await;
+    let pause = Duration::from_millis(300);
+    let service = serve_with_pause(Duration::from_millis(100), pause, &peer).await;
+    get(service.addr, NARINFO_PATH).await;
+
+    // It never answers, so only the end of the pause can bring it back.
+    let asked_again = async {
+        while peer.requests_for(OTHER_NARINFO_PATH) == 0 {
+            get(service.addr, OTHER_NARINFO_PATH).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), asked_again)
+        .await
+        .expect("a peer is never left out for good");
+}
+
+#[tokio::test]
+async fn a_pause_of_zero_asks_a_silent_peer_every_time() {
+    let peer = RawPeer::silent(&narinfo()).await;
+    let service = serve_with_pause(Duration::from_millis(100), Duration::ZERO, &peer).await;
+
+    for _ in 0..3 {
+        let (status, _, _) = get(service.addr, NARINFO_PATH).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(peer.requests_for(NARINFO_PATH), 3);
+}
+
+#[tokio::test]
+async fn a_peer_that_answers_with_an_error_is_not_left_out() {
+    let failure = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
+    let peer = RawPeer::start(&[failure], Duration::ZERO, Then::Close).await;
+    let service = serve_with_pause(Duration::from_secs(5), Duration::from_secs(60), &peer).await;
+
+    for _ in 0..3 {
+        let (status, _, _) = get(service.addr, NARINFO_PATH).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(peer.requests_for(NARINFO_PATH), 3);
 }
 
 #[tokio::test]
